@@ -1,17 +1,8 @@
 // ratingService.js — React Native client for the eligibility-driven rating flow.
-// ---------------------------------------------------------------------------
-// All rules (5-min call OR 20 messages, 48h delay, once-per-counselor,
-// remind-later 7d, never-again) are enforced by the backend. This client just
-// asks "should I show a popup?" and relays the user's choice.
-// ---------------------------------------------------------------------------
 
 import api from "../axiosConfig";
 
-/**
- * Ask the backend whether a rating popup should be shown right now.
- * Returns: { showPopup, counselorId, counselorName, counselorPhoto,
- *            eligibleReason, daysRemaining }
- */
+
 export async function checkEligibility() {
   try {
     const { data } = await api.get("/api/ratings/check-eligibility");
@@ -22,10 +13,6 @@ export async function checkEligibility() {
   }
 }
 
-/**
- * Submit a rating. Backend: POST /api/ratings/submit
- * Returns { success, averageRating, totalRatings }.
- */
 export async function submitRating({ counselorId, rating, review = "" }) {
   if (!counselorId || counselorId === "undefined" || counselorId === "null") {
     throw new Error("counselorId is required");

@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
+import usePullToRefresh from '../../../../../../hooks/usePullToRefresh';
 
 import RealVideoCallModal from '../CallModal/VideoCallModal';
 import RealVoiceCallModal from '../CallModal/VoiceCallModal';
@@ -590,6 +591,9 @@ const CallHistory = () => {
     </View>
   );
 
+  // Pull down on the list to reload it.
+  const { refreshControl } = usePullToRefresh(fetchCallHistory, { color: '#00652C' });
+
   const renderEmptyState = () => {
     if (isLoadingCalls) {
       return (
@@ -698,6 +702,7 @@ const CallHistory = () => {
         contentContainerStyle={styles.callsList}
         showsVerticalScrollIndicator={false}
         stickySectionHeadersEnabled={false}
+        refreshControl={refreshControl}
       />
 
       <RealVideoCallModal

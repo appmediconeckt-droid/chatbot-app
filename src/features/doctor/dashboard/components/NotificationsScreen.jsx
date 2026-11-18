@@ -14,6 +14,8 @@ import AppIcon from '../icons/AppIcon';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { colors, createDoctorStyles } from '../theme';
 import axiosInstance from '../../../../axiosConfig';
+import usePullToRefresh from '../../../../hooks/usePullToRefresh';
+import { isLocalNotificationId, markAllLocalNotificationsRead, markLocalNotificationRead, removeLocalNotification } from '../../../../services/localNotifications';
 import { doctorNotificationTarget, fetchNotificationList, subscribeToNewNotifications, withRealPatientNames } from '../api/doctorNotifications';
 
 // Doctors don't use chat, so message notifications are not shown here.
@@ -108,6 +110,9 @@ export default function NotificationsScreen({ onBack, onOpen }) {
 
   useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
 
+  // Pull down on the list to reload it.
+  const { refreshControl } = usePullToRefresh(() => fetchNotifications({ silent: true }));
+
   // Real time: a new notification from the server reloads the list in place.
   useEffect(() => subscribeToNewNotifications(() => fetchNotifications({ silent: true })), [fetchNotifications]);
 
@@ -120,17 +125,26 @@ export default function NotificationsScreen({ onBack, onOpen }) {
 
   const markAllRead = async () => {
     if (unreadCount === 0) return;
+    const previousNotifications = notifications;
     setNotifications((cur) => cur.map((n) => ({ ...n, read: true })));
     try {
+      // Persist the server notifications before touching local storage.
+      // markAllLocalNotificationsRead emits LOCAL_NOTIFICATION_EVENT, which
+      // immediately reloads this screen. Emitting it first used to race the
+      // PATCH below and restore the doctor's still-unread server items.
       await axiosInstance.patch('/api/notifications/read-all');
+      await markAllLocalNotificationsRead();
     } catch (err) {
       console.error('Error marking all notifications read:', err);
+      setNotifications(previousNotifications);
+      showToast('Could not mark notifications as read');
     }
   };
 
   const markRead = async (id) => {
     setNotifications((cur) => cur.map((n) => (n.id === id ? { ...n, read: true } : n)));
     try {
+      if (isLocalNotificationId(id)) { await markLocalNotificationRead(id); return; }
       await axiosInstance.patch(`/api/notifications/${id}/read`);
     } catch (err) {
       console.error('Error marking notification read:', err);
@@ -141,6 +155,7 @@ export default function NotificationsScreen({ onBack, onOpen }) {
     const prev = notifications;
     setNotifications((cur) => cur.filter((n) => n.id !== id));
     try {
+      if (isLocalNotificationId(id)) { await removeLocalNotification(id); return; }
       await axiosInstance.delete(`/api/notifications/${id}`);
     } catch (err) {
       console.error('Error deleting notification:', err);
@@ -161,7 +176,7 @@ export default function NotificationsScreen({ onBack, onOpen }) {
         </View>
       </View>
 
-      <ScrollView style={s.scrollArea} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView style={s.scrollArea} contentContainerStyle={s.content} showsVerticalScrollIndicator={false} refreshControl={refreshControl}>
         <View style={s.statsRow}>
           <StatCard icon="warning" tone="red" value={String(counts.Urgent)} label="Urgent" />
           <StatCard icon="calendar" tone="blue" value={String(counts.Appointments)} label="Appointments" />

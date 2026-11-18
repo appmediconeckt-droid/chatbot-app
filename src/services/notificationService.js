@@ -13,6 +13,7 @@ import {
 } from './callNotificationBridge';
 import { startIncomingRingtone } from '../hooks/useRingtone';
 import { shouldDeliverNotification } from './notificationPreferences';
+import { addLocalNotification } from './localNotifications';
 
 // Notification icon: only the small icon (res/drawable-*/ic_notification.png,
 // a white silhouette) is used. With no large icon, Android 12+ draws it inside a
@@ -20,7 +21,9 @@ import { shouldDeliverNotification } from './notificationPreferences';
 // the logo with its background. A large icon would move to the right side and
 // the small icon would lose that circle.
 
-const NOTIFICATION_CHANNEL_ID = 'humaeli-default';
+// v2: Android keeps a channel's sound/importance from its first creation, so a
+// new id makes sure installs that had an older silent channel get sound again.
+const NOTIFICATION_CHANNEL_ID = 'humaeli-default-v2';
 const INCOMING_CALL_CHANNEL_ID = 'humaeli-incoming-calls-v3';
 const DOWNLOADS_CHANNEL_ID = 'humaeli-downloads';
 export const FILE_DOWNLOAD_NOTIFICATION_TYPE = 'FILE_DOWNLOAD';
@@ -741,24 +744,16 @@ export const listenForForegroundNotifications = () => {
     }
 
     // Android/iOS do not automatically show FCM notification payloads while
-    // the app is foregrounded, so display normal user-facing pushes ourselves.
-    if (shouldDisplayForegroundNotification(data)) {
-      await displaySystemNotification(remoteMessage);
-      return;
-    }
-
-    // Doctors: the type list above missed server types such as follow-up,
-    // booking or queue updates, so those never showed while the app was open.
-    // Show any push that carries visible text; the doctor's notification
-    // preferences still apply inside displaySystemNotification.
+    // the app is foregrounded, so display user-facing pushes ourselves. Any
+    // push with visible text is shown for every role (users, doctors,
+    // receptionists): the type list alone missed booking and appointment
+    // pushes. Greetings and doctor notification preferences still apply
+    // inside displaySystemNotification.
     const hasVisibleText = Boolean(
       remoteMessage?.notification?.title || remoteMessage?.notification?.body ||
       data?.title || data?.body || data?.message,
     );
-    // Receptionists get the same: booking / walk-in / queue pushes were
-    // dropped while their app was open.
-    const role = String((await AsyncStorage.getItem('userRole')) || '').toLowerCase();
-    if (hasVisibleText && ['doctor', 'receptionist', 'staff'].includes(role)) {
+    if (shouldDisplayForegroundNotification(data) || hasVisibleText) {
       await displaySystemNotification(remoteMessage);
       return;
     }
@@ -876,6 +871,65 @@ export const displayMissedCallNotification = async (callData = {}, reason = 'mis
       },
     },
   });
+};
+
+/**
+ * Local alert with sound on this device, e.g. right after an appointment is
+ * booked. The doctor's side needs a server push; this covers the booking
+ * user's own phone.
+ */
+export const displayLocalAlertNotification = async ({
+  title, body, type = 'APPOINTMENT', appointmentId, saveInApp = true,
+}) => {
+  // Also list it in the in-app Notifications tab.
+  if (saveInApp) {
+    await addLocalNotification({ title, message: body, type: String(type).toLowerCase(), appointmentId });
+  }
+  const notificationApi = getNotifeeApi();
+  const notifee = notificationApi?.default || notificationApi;
+  const AndroidImportance = notificationApi?.AndroidImportance || {};
+  if (!notifee?.displayNotification) return;
+
+  try {
+    if (Platform.OS === 'android') {
+      await notifee.createChannel({
+        id: NOTIFICATION_CHANNEL_ID,
+        name: 'Humaeli notifications',
+        description: 'Messages, appointments and account notifications',
+        importance: AndroidImportance.HIGH,
+        sound: 'default',
+        vibration: true,
+      });
+    }
+
+    await notifee.displayNotification({
+      title: String(title),
+      body: String(body),
+      data: { type: String(type) },
+      android: {
+        smallIcon: 'ic_notification',
+        color: '#309B92', // Humaeli logo bubble colour
+        channelId: NOTIFICATION_CHANNEL_ID,
+        importance: AndroidImportance.HIGH,
+        sound: 'default',
+        vibration: true,
+        pressAction: { id: 'default' },
+        autoCancel: true,
+      },
+      ios: {
+        sound: 'default',
+        foregroundPresentationOptions: {
+          alert: true,
+          badge: true,
+          sound: true,
+          banner: true,
+          list: true,
+        },
+      },
+    });
+  } catch (error) {
+    console.log('[Push] Local alert failed:', error?.message || error);
+  }
 };
 
 /**

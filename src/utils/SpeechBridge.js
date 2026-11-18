@@ -11,10 +11,6 @@ const getEmitter = () => {
   return emitter;
 };
 
-// ── TTS ──────────────────────────────────────────────────────────────────────
-// Replies are voiced by the backend (/api/ai-chat/tts, OpenAI "onyx" male
-// voice), which speaks every app language on every phone without needing
-// voice data installed. The phone's own TTS is only the offline fallback.
 
 const SERVER_CHUNK_CHARS = 300; // keeps the GET URL short even for Devanagari
 let playback = null; // { cancelled, sound, finish }

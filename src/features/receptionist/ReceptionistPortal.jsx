@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, BackHandler, Image, Modal, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { alertNewBookings } from '../../services/newBookingAlerts';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../components/TranslatedText';
 import { AlertBox, Avatar, PatientDetailsSheet, REC } from './receptionistUi';
@@ -95,6 +96,15 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
         if (cancelled) return;
         setData(result);
         writeScreenCache('receptionist-dashboard', result);
+        // Local alert (with sound) for appointments booked since the last poll.
+        alertNewBookings({
+          role: 'receptionist',
+          userId: String(profile?._id || profile?.id || clinic || 'desk'),
+          items: (Array.isArray(result?.appointments) ? result.appointments : []).map((row) => ({
+            id: row?._id || row?.id || row?.appointment_id || row?.appointmentId,
+            body: 'A new appointment was booked for today. Open the Dashboard to see it.',
+          })),
+        }).catch((error) => console.warn('[Alerts] new booking check failed:', error?.message));
         const rows = result?.clinics || [];
         setClinics(rows);
         setError('');

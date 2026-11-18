@@ -14,6 +14,8 @@ import { downloadConsultationPrescriptionPdf } from '../utils/consultationPrescr
 import { formatAppointment } from '../api/doctorAppointments';
 import useDoctorPrescriptionDocument from '../useDoctorPrescriptionDocument';
 import ConsultationPrescriptionDocument from '../../../../screens/user/Component/UserDashboard/Tab/Prescription/ConsultationPrescriptionDocument';
+import VitalsSummary from '../../../../components/VitalsSummary';
+import { hasAppointmentVitals } from '../../../../utils/appointmentVitals';
 
 const isSet = (value) => {
   const v = value === undefined || value === null ? '' : String(value).trim();
@@ -40,6 +42,9 @@ const STATUS_TONES = {
 
 export default function VisitDetailScreen({ patient, record, onBack }) {
   const [downloading, setDownloading] = useState(false);
+  // The recorded vitals of this visit, shown on request.
+  const [showVitals, setShowVitals] = useState(false);
+  const hasVitals = hasAppointmentVitals(record);
   const appointment = useMemo(() => formatAppointment(record.__raw || { ...record, patient }), [record, patient]);
   const { data: prescription, error, retry } = useDoctorPrescriptionDocument(appointment);
 
@@ -139,24 +144,38 @@ export default function VisitDetailScreen({ patient, record, onBack }) {
           </View>
         )}
 
-        {visitTiles.length > 0 && (
-          <Card title="Visit Information" icon="calendar">
-            {/* No "Consulting Doctor" row: the doctor reading this is that doctor. */}
-            <View style={s.infoGrid}>
-              {visitTiles.map((tile) => (
-                <View key={tile.label} style={s.infoTile}>
-                  <View style={s.infoTileIcon}><AppIcon name={tile.icon} size={15} color="#0D9488" strokeWidth={2.1} /></View>
-                  <View style={s.flex}>
-                    <Text style={s.infoTileLabel}>{tile.label}</Text>
-                    <Text translate={false} style={s.infoTileValue} numberOfLines={2}>{tile.value}</Text>
-                  </View>
+        <Card title="Visit Information" icon="calendar">
+          {/* No "Consulting Doctor" row: the doctor reading this is that doctor. */}
+          <View style={s.infoGrid}>
+            {visitTiles.map((tile) => (
+              <View key={tile.label} style={s.infoTile}>
+                <View style={s.infoTileIcon}><AppIcon name={tile.icon} size={15} color="#0D9488" strokeWidth={2.1} /></View>
+                <View style={s.flex}>
+                  <Text style={s.infoTileLabel}>{tile.label}</Text>
+                  <Text translate={false} style={s.infoTileValue} numberOfLines={2}>{tile.value}</Text>
                 </View>
-              ))}
-            </View>
-          </Card>
-        )}
-
-        {/* No vitals here: the patient's page shows the latest recorded ones. */}
+              </View>
+            ))}
+            {/* Vitals: small tile beside "Booked via". Hidden until tapped. */}
+            <Pressable
+              onPress={() => setShowVitals((open) => !open)}
+              style={({ pressed }) => [s.vitalsTile, pressed && s.pressed]}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showVitals }}
+            >
+              <View style={s.infoTileIcon}><AppIcon name="pulse" size={15} color="#0D9488" strokeWidth={2.1} /></View>
+              <View style={s.flex}>
+                <Text style={s.infoTileLabel}>Vitals</Text>
+                <Text style={s.vitalsTileValue}>{showVitals ? 'Hide' : 'View'}</Text>
+              </View>
+              <AppIcon name="chevron-down" size={13} color="#0D9488" style={showVitals ? s.flipped : null} />
+            </Pressable>
+          </View>
+        </Card>
+        {/* Vitals open below the card. A visit without recorded vitals says so. */}
+        {showVitals && (hasVitals
+          ? <VitalsSummary appointment={record} title="Recorded vitals" />
+          : <Text style={s.noVitals}>No vitals were recorded for this visit.</Text>)}
 
         {/* No complaint or diagnosis card here: the prescription below already
             carries the diagnosis. */}
@@ -246,6 +265,10 @@ const s = createDoctorStyles({
   statusChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
   statusChipText: { fontSize: 12.5, fontWeight: '800' },
+  vitalsTile: { width: '48.5%', flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 14, backgroundColor: '#F6FBFA', borderWidth: 1, borderColor: '#CDE7E3' },
+  vitalsTileValue: { fontSize: 12.5, fontWeight: '800', color: '#0D9488', marginTop: 1 },
+  flipped: { transform: [{ rotate: '180deg' }] },
+  noVitals: { fontSize: 13, color: '#667085', marginTop: 10, paddingHorizontal: 4 },
   emergency: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 14, padding: 12, marginTop: 12 },
   emergencyTitle: { fontSize: 14, fontWeight: '800', color: '#B42318' },
   emergencyText: { fontSize: 13, lineHeight: 18, color: '#7A271A', marginTop: 2 },

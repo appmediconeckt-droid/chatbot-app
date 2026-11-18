@@ -216,58 +216,54 @@ const pageNumbers = (current, total) => {
 const Pagination = ({ page, total, onChange }) => {
   const { t } = useLanguageRender();
   const pages = pageCountOf(total);
-  if (pages <= 1) return null;
+  // Shown whenever the list has rows, also on a single page, so the count
+  // and the pager are always where the counselor expects them.
+  if (!total) return null;
+  const first = (page - 1) * PAGE_SIZE + 1;
+  const last = Math.min(page * PAGE_SIZE, total);
+  const atStart = page <= 1;
+  const atEnd = page >= pages;
 
-  const items = [
-    { key: 'prev', type: 'prev' },
-    ...pageNumbers(page, pages).map((n) => ({ key: String(n), type: 'num', n })),
-    { key: 'next', type: 'next' },
-  ];
-
+  // "1–5 of 12" on the left; ‹ 1 2 3 › on the right.
   return (
-    <View style={styles.pagination}>
-      {items.map((item, idx) => (
-        <React.Fragment key={item.key}>
-          {idx > 0 && <View style={styles.pagerDivider} />}
-          {item.type === 'prev' && (
-            <TouchableOpacity
-              style={styles.pagerItem}
-              disabled={page <= 1}
-              onPress={() => onChange(page - 1)}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.pagerText, page <= 1 && styles.pagerTextDisabled]}>
-                {t('Previous')}
-              </Text>
-            </TouchableOpacity>
-          )}
-          {item.type === 'next' && (
-            <TouchableOpacity
-              style={styles.pagerItem}
-              disabled={page >= pages}
-              onPress={() => onChange(page + 1)}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.pagerText, page >= pages && styles.pagerTextDisabled]}>
-                {t('Next')}
-              </Text>
-            </TouchableOpacity>
-          )}
-          {item.type === 'num' && (
-            <TouchableOpacity
-              style={styles.pagerItem}
-              onPress={() => onChange(item.n)}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.pagerNumBox, item.n === page && styles.pagerNumBoxActive]}>
-                <Text style={[styles.pagerNumText, item.n === page && styles.pagerNumTextActive]}>
-                  {item.n}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
-        </React.Fragment>
-      ))}
+    <View style={styles.pagerWrap}>
+      <Text style={styles.pagerInfo} numberOfLines={1}>
+        {`${first}–${last} ${t('of')} ${total}`}
+      </Text>
+      <View style={styles.pagerControls}>
+        <TouchableOpacity
+          style={[styles.pagerBtn, atStart && styles.pagerBtnDisabled]}
+          disabled={atStart}
+          onPress={() => onChange(page - 1)}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={t('Previous page')}
+        >
+          <Feather name="chevron-left" size={16} color={atStart ? '#CBD5E1' : '#334155'} />
+        </TouchableOpacity>
+        {pageNumbers(page, pages).map((n) => (
+          <TouchableOpacity
+            key={n}
+            style={[styles.pagerBtn, n === page && styles.pagerBtnActive]}
+            onPress={() => onChange(n)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityState={{ selected: n === page }}
+          >
+            <Text style={[styles.pagerNumText, n === page && styles.pagerNumTextActive]}>{n}</Text>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity
+          style={[styles.pagerBtn, atEnd && styles.pagerBtnDisabled]}
+          disabled={atEnd}
+          onPress={() => onChange(page + 1)}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={t('Next page')}
+        >
+          <Feather name="chevron-right" size={16} color={atEnd ? '#CBD5E1' : '#334155'} />
+        </TouchableOpacity>
+      </View>
     </View>
   );
 };
@@ -900,11 +896,11 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
         </View>
 
         {/* Earning history */}
-        <View style={styles.card}>
+        <View style={[styles.card, styles.historyCard]}>
           <Text style={styles.cardTitle}>{t('Earning history')}</Text>
           {earnings.length ? (
-            pagedEarnings.map((earning) => (
-              <View key={String(earning._id)} style={styles.earnRow}>
+            pagedEarnings.map((earning, index) => (
+              <View key={String(earning._id)} style={[styles.earnRow, index === 0 && styles.firstRow]}>
                 <View style={styles.earnHead}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.earnUser}>
@@ -959,10 +955,10 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
             {t('Approved means the payout is being processed. Paid appears after the bank transfer completes.')}
           </Text>
           {withdrawals.length ? (
-            pagedWithdrawals.map((item) => {
+            pagedWithdrawals.map((item, index) => {
               const meta = STATUS_META[item.status] || STATUS_META.pending;
               return (
-                <View key={String(item._id)} style={styles.histRow}>
+                <View key={String(item._id)} style={[styles.histRow, index === 0 && styles.firstRow]}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.histAmount}>
                       {money(item.metadata?.netAmount ?? item.amount)}
@@ -1011,38 +1007,31 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
 const styles = StyleSheet.create({
   // Fixed-width pill (PAGE_WINDOW caps it at 3 number buttons) so it always
   // fits inside the card and never needs to scroll or spill outside it.
-  pagination: {
-    marginTop: 14,
+  pagerWrap: {
+    marginTop: 16,
     flexDirection: 'row',
-    alignItems: 'stretch',
-    alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  pagerInfo: { flexShrink: 1, fontSize: 12.5, fontWeight: '600', color: '#64748b' },
+  // Room between Earning history and the Withdrawal requests card below it.
+  historyCard: { marginBottom: 24, paddingBottom: 18 },
+  pagerControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pagerBtn: {
+    minWidth: 32,
+    height: 32,
+    paddingHorizontal: 6,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  pagerDivider: { width: 1, backgroundColor: '#E2E8F0' },
-  pagerItem: {
-    minHeight: 38,
-    paddingHorizontal: 12,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pagerText: { fontSize: 13, fontWeight: '700', color: '#004AC6' },
-  pagerTextDisabled: { color: '#B7C3DB' },
-  pagerNumBox: {
-    minWidth: 26,
-    height: 26,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  // Active page carries the counselor blue so it reads as the same family as
-  // the earnings card.
-  pagerNumBoxActive: { backgroundColor: '#004AC6' },
-  pagerNumText: { fontSize: 13, fontWeight: '700', color: '#33456B' },
+  pagerBtnActive: { backgroundColor: '#004AC6', borderColor: '#004AC6' },
+  pagerBtnDisabled: { backgroundColor: '#F8FAFC' },
+  pagerNumText: { fontSize: 13, fontWeight: '700', color: '#334155' },
   pagerNumTextActive: { color: '#FFFFFF' },
 
   safe: { flex: 1, backgroundColor: '#f4f7ff' },
@@ -1075,14 +1064,17 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 14,
     right: 14,
+    // zIndex keeps it above the card's text for taps. No `elevation`: on a
+    // see-through button Android drew its shadow as a dark halo around it.
     zIndex: 3,
-    elevation: 3,
     width: 34,
     height: 34,
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
   },
   // Small dot so an active filter is visible without opening the panel.
   filterActiveDot: {
@@ -1272,6 +1264,8 @@ const styles = StyleSheet.create({
   splitTrack: { height: 8, borderRadius: 999, overflow: 'hidden', marginTop: 12 },
   splitFill: { height: '100%', borderRadius: 999 },
   earnRow: { borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingVertical: 12 },
+  // First row: no divider right under the card title, a little space instead.
+  firstRow: { borderTopWidth: 0, marginTop: 6 },
   earnHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   earnUser: { fontSize: 14, fontWeight: '800', color: '#0f172a', textTransform: 'capitalize' },
   earnMeta: { fontSize: 11, color: '#64748b', marginTop: 2, textTransform: 'capitalize' },

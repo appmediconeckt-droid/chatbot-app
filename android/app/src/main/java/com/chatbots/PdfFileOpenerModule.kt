@@ -1,12 +1,28 @@
 package com.chatbots
 
+import android.content.ClipData
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
 import java.io.File
+import java.io.FileOutputStream
 
 class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
@@ -72,6 +88,149 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(true)
     } catch (error: Exception) {
       promise.reject("FILE_OPEN_FAILED", error.message, error)
+    }
+  }
+
+  private fun opt(map: ReadableMap, key: String): String =
+    if (map.hasKey(key) && !map.isNull(key)) map.getString(key) ?: "" else ""
+
+  private fun parseColor(value: String, fallback: Int): Int =
+    try { if (value.isBlank()) fallback else Color.parseColor(value) } catch (_: Exception) { fallback }
+
+  // Centred, wrapped text block; returns its height.
+  private fun drawCentered(canvas: Canvas, text: String, paint: TextPaint, width: Int, top: Float, maxLines: Int): Float {
+    if (text.isBlank()) return 0f
+    val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+      .setAlignment(Layout.Alignment.ALIGN_CENTER)
+      .setMaxLines(maxLines)
+      .setEllipsize(TextUtils.TruncateAt.END)
+      .build()
+    canvas.save()
+    canvas.translate((canvas.width - width) / 2f, top)
+    layout.draw(canvas)
+    canvas.restore()
+    return layout.height.toFloat()
+  }
+
+  // Clinic walk-in QR as a ready-to-scan card (like a payment QR card):
+  // brand + clinic header, the QR in a framed box, "scan" caption and footer.
+  // Renders a PNG into the cache and opens the share sheet with the image and
+  // `message` as its caption (WhatsApp sends both together).
+  @ReactMethod
+  fun shareQrCard(options: ReadableMap, promise: Promise) {
+    try {
+      val qrFile = File(opt(options, "qrPath").removePrefix("file://"))
+      val qr = BitmapFactory.decodeFile(qrFile.absolutePath)
+      if (qr == null) {
+        promise.reject("QR_NOT_FOUND", "The QR image could not be read.")
+        return
+      }
+      val from = parseColor(opt(options, "gradientFrom"), Color.parseColor("#0F766E"))
+      val to = parseColor(opt(options, "gradientTo"), Color.parseColor("#14B8A6"))
+      val accent = from
+      val ink = Color.parseColor("#0F172A")
+      val muted = Color.parseColor("#64748B")
+
+      val w = 1080
+      val h = 1560
+      val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bitmap)
+      canvas.drawColor(Color.parseColor("#F1F5F9"))
+
+      // Header
+      val headerH = 470f
+      val header = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(0f, 0f, w.toFloat(), headerH, from, to, Shader.TileMode.CLAMP)
+      }
+      canvas.drawRect(0f, 0f, w.toFloat(), headerH, header)
+
+      val brand = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; alpha = 220; textSize = 34f; letterSpacing = 0.3f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      }
+      var y = 70f
+      y += drawCentered(canvas, opt(options, "brand").ifBlank { "HUMAELI" }.uppercase(), brand, w - 160, y, 1) + 26f
+      val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = 62f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      }
+      y += drawCentered(canvas, opt(options, "clinicName"), title, w - 160, y, 2) + 14f
+      val sub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 230; textSize = 38f }
+      drawCentered(canvas, opt(options, "doctorName"), sub, w - 160, y, 1)
+
+      // QR box overlapping the header, with a soft shadow.
+      val box = 800f
+      val boxLeft = (w - box) / 2f
+      val boxTop = 330f
+      val boxRect = RectF(boxLeft, boxTop, boxLeft + box, boxTop + box)
+      val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        setShadowLayer(28f, 0f, 10f, Color.argb(60, 15, 23, 42))
+      }
+      canvas.drawRoundRect(boxRect, 44f, 44f, shadow)
+      val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 6f; color = accent
+      }
+      canvas.drawRoundRect(RectF(boxRect.left + 26f, boxRect.top + 26f, boxRect.right - 26f, boxRect.bottom - 26f), 30f, 30f, frame)
+      val qrSize = 680
+      // Nearest-neighbour scaling keeps the modules sharp for scanners.
+      val scaled = Bitmap.createScaledBitmap(qr, qrSize, qrSize, false)
+      canvas.drawBitmap(scaled, boxLeft + (box - qrSize) / 2f, boxTop + (box - qrSize) / 2f, null)
+
+      // Room pill
+      y = boxRect.bottom + 48f
+      val room = opt(options, "room")
+      if (room.isNotBlank()) {
+        val pillText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+          color = accent; textSize = 36f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val label = "Room $room"
+        val tw = pillText.measureText(label)
+        val pill = RectF((w - tw) / 2f - 34f, y, (w + tw) / 2f + 34f, y + 64f)
+        val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(28, Color.red(accent), Color.green(accent), Color.blue(accent)) }
+        canvas.drawRoundRect(pill, 32f, 32f, pillBg)
+        canvas.drawText(label, (w - tw) / 2f, y + 45f, pillText)
+        y += 64f + 34f
+      }
+
+      val caption = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ink; textSize = 48f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      }
+      y += drawCentered(canvas, opt(options, "caption"), caption, w - 140, y, 2) + 14f
+      val hint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = muted; textSize = 34f }
+      drawCentered(canvas, opt(options, "hint"), hint, w - 160, y, 2)
+
+      // Footer
+      val footerTop = h - 96f
+      val line = Paint().apply { color = Color.parseColor("#E2E8F0"); strokeWidth = 2f }
+      canvas.drawLine(80f, footerTop, w - 80f, footerTop, line)
+      val footer = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = muted; textSize = 30f }
+      drawCentered(canvas, opt(options, "footer"), footer, w - 160, footerTop + 28f, 1)
+
+      val dir = File(reactContext.cacheDir, "shared").apply { mkdirs() }
+      val name = opt(options, "fileName").ifBlank { "clinic-qr" }.replace(Regex("[^A-Za-z0-9_-]+"), "-")
+      val out = File(dir, "$name.png")
+      FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      if (scaled !== qr) scaled.recycle()
+      qr.recycle()
+      bitmap.recycle()
+
+      val uri = FileProvider.getUriForFile(reactContext, "${reactContext.packageName}.fileprovider", out)
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        val message = opt(options, "message")
+        if (message.isNotBlank()) putExtra(Intent.EXTRA_TEXT, message)
+        clipData = ClipData.newRawUri("", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      val chooser = Intent.createChooser(send, opt(options, "title").ifBlank { "Share QR" }).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      reactContext.startActivity(chooser)
+      promise.resolve(out.absolutePath)
+    } catch (error: Exception) {
+      promise.reject("QR_SHARE_FAILED", error.message, error)
     }
   }
 }

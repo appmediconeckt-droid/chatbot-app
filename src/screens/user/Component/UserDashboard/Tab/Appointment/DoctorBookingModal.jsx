@@ -20,11 +20,15 @@ import Text from '../../../../../../components/TranslatedText';
 import ZoomableImageViewer from '../../../../../../components/common/ZoomableImageViewer';
 import { PATIENT, PATIENT_GRADIENT } from '../../../../../../theme/palette';
 import api from '../../../../../../axiosConfig';
-import { bookedSlotKeys, bookingWindowDays } from '../../../../../../utils/doctorSlots';
+import { displayLocalAlertNotification } from '../../../../../../services/notificationService';
+import { bookedSlotKeys } from '../../../../../../utils/doctorSlots';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { feeCurrencyOf, formatFee } from '../../../../../../utils/consultationCurrency';
 import { isOnlinePayment, isWalletPayment, methodRefused, paymentDisplayMethodsForBooking, paymentMethodGroups, paymentMethodsForBooking, payForAppointment, SLOT_RELEASED, useProviderPaymentOptions, useWalletBalance } from '../../../../../../utils/providerPayments';
 import displayLocale from '../../../../../../utils/displayLocale';
+
+// How many days ahead the date strip offers.
+const BOOKING_DAYS = 7;
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -365,9 +369,8 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
   };
   const slotsForDate = (date) => (date ? buildSlots(date.iso, date.weekday) : []);
 
-  // Today through the last day of next month (India time), so the patient
-  // can book into next month too.
-  const calendarDates = useMemo(() => Array.from({ length: bookingWindowDays() }, (_, i) => {
+  // The next 7 days from today (India time): a patient books within a week.
+  const calendarDates = useMemo(() => Array.from({ length: BOOKING_DAYS }, (_, i) => {
     const d = new Date(`${todayIndia()}T12:00:00`);
     d.setDate(d.getDate() + i);
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -650,11 +653,19 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
       return;
     }
     const data = res.data?.data || res.data || {};
-    setToken(pickFirst(data.token, data.token_number, data.queue_token, data.appointment?.token_number) ?? null);
+    const bookedToken = pickFirst(data.token, data.token_number, data.queue_token, data.appointment?.token_number) ?? null;
+    const bookedId = pickFirst(data._id, data.id, data.appointment?._id, data.appointment?.id);
+    const tokenText = bookedToken ? ` Token Number: ${bookedToken}.` : '';
+    setToken(bookedToken);
     if (!onlinePayment) {
       setBooking(false);
       setStep('success');
       onBooked?.();
+      displayLocalAlertNotification({
+        title: 'Appointment booked',
+        body: `Your appointment request has been sent to the doctor.${tokenText}`,
+        appointmentId: bookedId,
+      });
       return;
     }
     // Card / UPI: the appointment is reserved; it's booked once paid.
@@ -668,6 +679,11 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
       await pay(appointmentId);
       setStep('success');
       onBooked?.();
+      displayLocalAlertNotification({
+        title: 'Appointment booked',
+        body: `Payment received. Your appointment request has been sent to the doctor.${tokenText}`,
+        appointmentId: bookedId,
+      });
     } catch (err) {
       await handlePaymentFailure(appointmentId, err);
     } finally {

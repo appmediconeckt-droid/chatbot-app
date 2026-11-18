@@ -67,6 +67,10 @@ const CountryStateSelect = ({
   accentColor = '#0D9488',
   onFocus,
   editable = true,
+  // Optional leading icon, drawn like the icon of the form's other inputs.
+  icon,
+  iconColor = '#64748b',
+  chevronColor,
 }) => {
   const { countries, fromApi, loading, retry } = useCountryStates();
   const [open, setOpen] = useState(false);
@@ -80,7 +84,7 @@ const CountryStateSelect = ({
     [countries, country, value, isCountry],
   );
   // States come from a list for this country (else they're typed by hand).
-  const listedStates = fromApi && countryOption?.states.length ? countryOption.states : null;
+  const listedStates = countryOption?.states.length ? countryOption.states : null;
   const cityState = isCity && listedStates ? findStateOption(countryOption, state) : '';
   const cityList = useCities(cityState ? countryOption : null, cityState);
 
@@ -112,20 +116,22 @@ const CountryStateSelect = ({
   // What the field needs first, if anything.
   let needs = '';
   if (!isCountry && !hasCountry) needs = NEEDS_FIRST.country;
-  else if (isCity && listedStates && !hasState) needs = NEEDS_FIRST.state;
+  else if (isCity && !hasState) needs = NEEDS_FIRST.state;
+  // A state that isn't one from the list (typed long ago, misspelt) counts as
+  // not chosen: the city list can only be loaded for a listed state.
+  else if (isCity && listedStates && !cityState) needs = NEEDS_FIRST.state;
 
-  const waiting = !needs && ((!isCountry && loading) || (isCity && cityList.loading));
-  // Typed by hand when there is no list for it.
-  const freeText = !isCountry && !needs && !waiting && (
-    kind === 'state'
-      ? !listedStates
-      : !listedStates || !cityState || !cityList.ok || !cityList.cities.length
-  );
+  const waiting = !needs && kind === 'state' && loading && !listedStates;
+  // State remains editable for countries whose state list is unavailable.
+  // City always stays a dropdown: even when the API has no rows, its search
+  // box lets the user type and select a custom city.
+  const freeText = kind === 'state' && !needs && !waiting && !listedStates;
+  const noCityList = isCity && !cityList.loading && !options.length;
 
   if (freeText) {
-    return (
+    const input = (
       <TextInput
-        style={[styles.trigger, style, styles.textInput, textStyle]}
+        style={icon ? [styles.textInput, textStyle, styles.iconInput] : [styles.trigger, style, styles.textInput, textStyle]}
         value={value || ''}
         onChangeText={(text) => onChange?.(text, false)}
         onFocus={onFocus}
@@ -134,11 +140,21 @@ const CountryStateSelect = ({
         editable={editable}
       />
     );
+    if (!icon) return input;
+    return (
+      <View style={[styles.trigger, style, styles.triggerRow]}>
+        <Icon name={icon} size={20} color={iconColor} style={styles.leadingIcon} />
+        {input}
+      </View>
+    );
   }
 
-  const disabled = !editable || Boolean(needs) || waiting;
+  // The field always shows its own placeholder ("City", "State") and can be
+  // opened; when something has to be chosen first, the list says so instead
+  // of the field being greyed out with an instruction in it.
+  const disabled = !editable || waiting;
   const shown = String(value || '').trim();
-  const hint = needs || (waiting ? copy.loading : placeholder || copy.select);
+  const hint = waiting ? copy.loading : placeholder || copy.select;
 
   const close = () => {
     setOpen(false);
@@ -160,6 +176,7 @@ const CountryStateSelect = ({
         accessibilityRole="button"
         accessibilityLabel={shown || translatePhrase(hint)}
       >
+        {!!icon && <Icon name={icon} size={20} color={iconColor} style={styles.leadingIcon} />}
         <Text
           numberOfLines={1}
           style={[styles.triggerText, textStyle, !shown && { color: placeholderTextColor }]}
@@ -169,7 +186,7 @@ const CountryStateSelect = ({
         {waiting ? (
           <ActivityIndicator size="small" color={accentColor} />
         ) : (
-          <Icon name="chevron-down" size={20} color={disabled ? '#cbd5e1' : accentColor} />
+          <Icon name="chevron-down" size={20} color={disabled ? '#cbd5e1' : chevronColor || accentColor} />
         )}
       </TouchableOpacity>
 
@@ -217,6 +234,12 @@ const CountryStateSelect = ({
                 </Text>
               </TouchableOpacity>
             )}
+            {isCity && cityList.loading && (
+              <View style={styles.notice}>
+                <ActivityIndicator size="small" color={accentColor} />
+                <Text style={styles.noticeText}>{copy.loading}</Text>
+              </View>
+            )}
             <FlatList
               keyboardShouldPersistTaps="handled"
               data={rows}
@@ -250,7 +273,9 @@ const CountryStateSelect = ({
                 </TouchableOpacity>
               ) : null}
               ListEmptyComponent={typedCity ? null : (
-                <Text style={styles.emptyText}>{copy.empty}</Text>
+                <Text style={styles.emptyText}>
+                  {needs || (noCityList ? 'Type your city name above to add it' : copy.empty)}
+                </Text>
               )}
             />
           </View>
@@ -276,6 +301,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   triggerDisabled: { opacity: 0.6 },
+  leadingIcon: { marginRight: 8 },
+  iconInput: { flex: 1, minWidth: 0, paddingVertical: 0, paddingHorizontal: 0, borderWidth: 0, backgroundColor: 'transparent' },
   triggerText: {
     flex: 1,
     minWidth: 0,

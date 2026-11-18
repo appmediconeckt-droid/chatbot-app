@@ -4,6 +4,7 @@
 // rest, so the bar reads as one consistent row.
 import React from 'react';
 import { Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '../../../../components/TranslatedText';
 import AppIcon from '../icons/AppIcon';
 import { colors, typography, createDoctorStyles } from '../theme';
@@ -19,6 +20,9 @@ const routes = [
 ];
 
 export default function DoctorBottomNavigation({ active = 'Home', onChange }) {
+  // The white bar continues under the phone's gesture / button bar, so no
+  // grey strip shows below it (Samsung, gesture navigation).
+  const insets = useSafeAreaInsets();
   const renderItem = ([icon, value, label = value]) => {
     const selected = active === value;
     return (
@@ -38,20 +42,20 @@ export default function DoctorBottomNavigation({ active = 'Home', onChange }) {
     );
   };
 
-  return <View style={styles.bar}>{routes.map(renderItem)}</View>;
+  return (
+    <View style={[styles.bar, { paddingBottom: insets.bottom }]}>
+      <View style={styles.row}>{routes.map(renderItem)}</View>
+    </View>
+  );
 }
 
 const INACTIVE = '#6B7280';
 
 const styles = createDoctorStyles({
   bar: {
-    height: 70,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
     borderTopColor: '#EEF0F3',
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
     paddingHorizontal: 6,
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: -2 },
@@ -59,6 +63,7 @@ const styles = createDoctorStyles({
     shadowRadius: 8,
     elevation: 10,
   },
+  row: { height: 70, flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   item: { flex: 1, maxWidth: 180, height: '100%', alignItems: 'center', justifyContent: 'center' },
   itemPressed: { opacity: 0.6 },
   iconWrap: { width: 56, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },

@@ -8,7 +8,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import TextInput from '../../../components/TranslatedTextInput';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../../components/TranslatedText';
-import { AlertBox, Card, DetailFields, Notice, NoticeText, REC, RecButton } from '../receptionistUi';
+import { AlertBox, Card, REC, RecButton } from '../receptionistUi';
 import { apiError, changePassword } from '../receptionistApi';
 import { PASSWORD_RULES } from '../receptionistUtils';
 
@@ -17,6 +17,34 @@ const FIELDS = [
   ['newPassword', 'New password'],
   ['confirmation', 'Confirm new password'],
 ];
+
+const shown = (value) => {
+  const text = String(value ?? '').trim();
+  return text && text !== 'undefined' && text !== 'null' ? text : '';
+};
+
+const initialsOf = (name) => shown(name)
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map((part) => part[0].toUpperCase())
+  .join('') || 'R';
+
+// One account detail: icon tile, label, and the value (wraps, never cut).
+function InfoRow({ icon, label, value, last }) {
+  const text = shown(value);
+  return (
+    <View style={[s.infoRow, !last && s.infoRowDivider]}>
+      <View style={s.infoIcon}><Ionicons name={icon} size={17} color={REC.primary} /></View>
+      <View style={s.flex}>
+        <Text style={s.infoLabel}>{label}</Text>
+        <Text translate={false} style={[s.infoValue, !text && s.infoEmpty]} selectable>
+          {text || 'Not provided'}
+        </Text>
+      </View>
+    </View>
+  );
+}
 
 function SectionTitle({ icon, tone, title, subtitle, right }) {
   return (
@@ -31,7 +59,7 @@ function SectionTitle({ icon, tone, title, subtitle, right }) {
   );
 }
 
-export default function SettingsSection({ profile, onNavigate, onPasswordChanged }) {
+export default function SettingsSection({ profile, onPasswordChanged }) {
   const [passwords, setPasswords] = useState({ oldPassword: '', newPassword: '', confirmation: '' });
   const [visible, setVisible] = useState({});
   const [busy, setBusy] = useState(false);
@@ -76,23 +104,43 @@ export default function SettingsSection({ profile, onNavigate, onPasswordChanged
           tone={{ bg: '#E3F6F2', fg: '#1C9686' }}
           title="Account information"
           subtitle="Your receptionist account and clinic assignment."
-          right={(
-            <Pressable onPress={() => onNavigate('profile')} hitSlop={6}>
-              <Text style={s.link}>View profile</Text>
-            </Pressable>
-          )}
         />
-        <DetailFields fields={[
-          ['Full name', profile.fullName],
-          ['Email address', profile.email],
-          ['Phone number', formatPhoneNumber(profile.phoneNumber || profile.phone, profile.phoneCountryCode)],
-          ['Role', 'Receptionist'],
-          ['Assigned doctor', profile.assignedDoctorName],
-          ['Assigned clinic', profile.clinic_name],
-        ]} />
-        <Notice icon="shield-checkmark-outline">
-          <NoticeText>Your doctor manages your account details, staff role and clinic assignment.</NoticeText>
-        </Notice>
+        <View style={s.profileHeader}>
+          <View style={s.avatar}>
+            <Text translate={false} style={s.avatarText}>{initialsOf(profile.fullName)}</Text>
+          </View>
+          <View style={s.flex}>
+            <Text translate={false} style={s.profileName} numberOfLines={2}>
+              {shown(profile.fullName) || 'Receptionist'}
+            </Text>
+            <View style={s.badgeRow}>
+              <View style={s.roleBadge}>
+                <Ionicons name="id-card-outline" size={12} color={REC.primary} />
+                <Text style={s.roleBadgeText}>Receptionist</Text>
+              </View>
+              {!!shown(profile.clinic_name) && (
+                <Text translate={false} style={s.profileClinic} numberOfLines={1}>{shown(profile.clinic_name)}</Text>
+              )}
+            </View>
+          </View>
+        </View>
+
+        <Text style={s.groupLabel}>Contact</Text>
+        <View style={s.infoGroup}>
+          <InfoRow icon="mail-outline" label="Email address" value={profile.email} />
+          <InfoRow
+            icon="call-outline"
+            label="Phone number"
+            value={formatPhoneNumber(profile.phoneNumber || profile.phone, profile.phoneCountryCode)}
+            last
+          />
+        </View>
+
+        <Text style={s.groupLabel}>Assignment</Text>
+        <View style={s.infoGroup}>
+          <InfoRow icon="medkit-outline" label="Assigned doctor" value={profile.assignedDoctorName} />
+          <InfoRow icon="business-outline" label="Assigned clinic" value={profile.clinic_name} last />
+        </View>
       </Card>
 
       <Card>
@@ -152,13 +200,28 @@ export default function SettingsSection({ profile, onNavigate, onPasswordChanged
 
 const s = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
+  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 14, backgroundColor: '#F2FAF8', borderWidth: 1, borderColor: '#DDF0EB' },
+  avatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: REC.primary, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 20, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5 },
+  profileName: { fontSize: 17, fontWeight: '800', color: REC.ink },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 },
+  roleBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#BFE4DC' },
+  roleBadgeText: { fontSize: 11.5, fontWeight: '700', color: REC.primary },
+  profileClinic: { flexShrink: 1, fontSize: 12, color: REC.muted },
+  groupLabel: { fontSize: 11, fontWeight: '800', color: REC.muted, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 18, marginBottom: 8 },
+  infoGroup: { borderRadius: 12, borderWidth: 1, borderColor: REC.line, backgroundColor: '#FFFFFF', paddingHorizontal: 12 },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
+  infoRowDivider: { borderBottomWidth: 1, borderBottomColor: '#EEF2F5' },
+  infoIcon: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#E3F6F2', alignItems: 'center', justifyContent: 'center' },
+  infoLabel: { fontSize: 11.5, color: REC.muted, marginBottom: 2 },
+  infoValue: { fontSize: 14, fontWeight: '600', color: REC.ink, lineHeight: 19 },
+  infoEmpty: { fontWeight: '500', color: '#9AA8B5', fontStyle: 'italic' },
   gap: { marginTop: 12 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
   titleIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 16, fontWeight: '700', color: REC.ink },
   subtitle: { fontSize: 12, color: REC.muted, marginTop: 2 },
-  link: { fontSize: 13, fontWeight: '700', color: REC.primary },
   field: { marginBottom: 12 },
   fieldLabel: { fontSize: 12, fontWeight: '600', color: REC.muted, marginBottom: 6 },
   passwordInput: { height: 46, borderWidth: 1, borderColor: '#D8E1E8', borderRadius: 9, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8 },

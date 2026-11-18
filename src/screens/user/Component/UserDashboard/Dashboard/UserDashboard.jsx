@@ -34,9 +34,12 @@ import { useNavigation, useIsFocused, useRoute } from "@react-navigation/native"
 import axios from "axios";
 import axiosInstance, { API_BASE_URL } from "../../../../../axiosConfig";
 import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../../components/common/DateOfBirthPicker';
 import socketService from "../../../../../services/socketService";
 import { createIncomingCallPollGate, createPollGate } from "../../../../../utils/incomingCallPollGate";
 import { readScreenCache, writeScreenCache } from "../../../../../utils/screenCache";
+import usePullToRefresh from "../../../../../hooks/usePullToRefresh";
+import { loadLocalWalkins, mergeLocalWalkins, onWalkinBooked, repairLocalWalkins } from "../../../../../utils/localWalkinAppointments";
 import Icon from "react-native-vector-icons/FontAwesome5";
 import MaterialIcons from "react-native-vector-icons/MaterialIcons";
 import Ionicons from "react-native-vector-icons/Ionicons";
@@ -51,6 +54,8 @@ import {
 } from "../../../../../hooks/useRingtone";
 import { isGlobalCallUiActive } from "../../../../../services/callNotificationBridge";
 import { displayMissedCallNotification } from "../../../../../services/notificationService";
+import { DeviceEventEmitter } from 'react-native';
+import { LOCAL_NOTIFICATION_EVENT, getLocalNotifications } from "../../../../../services/localNotifications";
 import { useToast } from "../../../../../components/common/ToastProvider";
 import ChatInterface from "../Tab/chatbot/ChatInterface";
 import CounselorTable from "../Tab/Appointment/BookAppointment";
@@ -146,6 +151,15 @@ const AI_CHAT_TITLE_SUFFIX = 'AI Assistant';
 
 const AI_WELCOME_MESSAGE = "Hello, I'm Humaelio AI. How are you feeling today?";
 const AI_OPENING_EVENT = "__humaelio_ai_opening__";
+// The text of an AI-chat reply that carries no answer: the server's own
+// explanation (e.g. the free-message limit), wherever it put it.
+const aiServerMessage = (body) => {
+  const inner = body?.data && typeof body.data === 'object' ? body.data : {};
+  return [
+    inner.aiResponse, inner.response, inner.reply, inner.message, inner.error,
+    body?.aiResponse, body?.message, body?.error, body?.msg,
+  ].find((value) => typeof value === 'string' && value.trim()) || '';
+};
 const INCOMING_CALL_POLL_TABS = new Set(["Chat", "Counselor", "Appointment"]);
 
 const isGeneratedUserAvatarUrl = (raw) => {
@@ -201,15 +215,26 @@ const ChatPopup = ({
     clearTranscript,
   } = useSpeechToText({ language: selectedLang });
   const speechInputBaseRef = useRef('');
+  const latestMessageRef = useRef(newMessage || '');
+
+  useEffect(() => {
+    latestMessageRef.current = newMessage || '';
+  }, [newMessage]);
+
+  const handleMessageChange = useCallback((text) => {
+    latestMessageRef.current = text;
+    setNewMessage(text);
+  }, [setNewMessage]);
 
   const handleAiSend = useCallback(() => {
-    const text = (newMessage || "").trim();
-    if (!text) return;
+    const text = String(latestMessageRef.current || '').trim();
+    if (!text || isLoading) return;
+    latestMessageRef.current = '';
     sendMessage(text, null);
     requestAnimationFrame(() => inputRef.current?.focus());
     setTimeout(() => inputRef.current?.focus(), 80);
     setTimeout(() => inputRef.current?.focus(), 220);
-  }, [newMessage, sendMessage]);
+  }, [isLoading, sendMessage]);
 
   useEffect(() => {
     let isMounted = true;
@@ -243,7 +268,9 @@ const ChatPopup = ({
     if (spokenText) {
       const baseText = speechInputBaseRef.current;
       const spacer = baseText && !/\s$/.test(baseText) ? ' ' : '';
-      setNewMessage(`${baseText}${spacer}${spokenText}`);
+      const nextText = `${baseText}${spacer}${spokenText}`;
+      latestMessageRef.current = nextText;
+      setNewMessage(nextText);
     }
   }, [transcript, setNewMessage]);
 
@@ -257,32 +284,20 @@ const ChatPopup = ({
     if (isListening) {
       stopListening();
     } else {
-      speechInputBaseRef.current = newMessage || '';
+      speechInputBaseRef.current = latestMessageRef.current || '';
       clearTranscript();
       inputRef.current?.focus();
       startListening(selectedLang);
     }
-  }, [clearTranscript, isListening, newMessage, selectedLang, startListening, stopListening]);
+  }, [clearTranscript, isListening, selectedLang, startListening, stopListening]);
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  // Android only: how much of this popup the keyboard covers. The app runs
-  // edge-to-edge (gradle edgeToEdgeEnabled) and this Modal is translucent, so
-  // Android no longer shrinks the window for the keyboard (adjustResize is
-  // ignored there) and the keyboard used to sit on top of the input box.
+
   const [keyboardInset, setKeyboardInset] = useState(0);
-  // The KeyboardAvoidingView reports the actual space available to the popup
-  // via onLayout. On Android, KAV's own behavior is disabled (see below) and
-  // the AndroidManifest's windowSoftInputMode="adjustResize" already shrinks
-  // this area natively when the keyboard opens, so this single measurement
-  // covers both the "no keyboard" and "keyboard open" sizing cases without us
-  // re-deriving keyboard height ourselves — doing that too (on top of
-  // adjustResize, or on top of KAV's own compensation) double-counted the
-  // reserved space and left a visible gap above the keyboard.
+  
   const [overlayHeight, setOverlayHeight] = useState(height);
   const syncKeyboardMetrics = useCallback(() => {
-    // Android-only safety net: if the input gets focused while the keyboard
-    // was already open (e.g. re-focusing after a dismiss that didn't fully
-    // close it), keyboardDidShow may not refire — this catches that case.
+   
     if (Platform.OS !== 'android') return;
     if (Keyboard.metrics?.()) setKeyboardVisible(true);
   }, []);
@@ -293,9 +308,7 @@ const ChatPopup = ({
   }, []);
   // Keep the popup clear of the status bar / notch.
   const insets = useSafeAreaInsets();
-  // Translucent Android modals can report a zero top inset even though the
-  // status bar is still visible. Fall back to the native status-bar height and
-  // reserve it in the overlay itself so the popup can never cover system icons.
+  
   const topSafeInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0,
@@ -307,17 +320,9 @@ const ChatPopup = ({
     ? Math.max(0, Math.min(80, screenHeight - height - topSafeInset))
     : 0;
   const bottomSafeInset = Math.max(insets.bottom, androidBottomInsetFallback, 12);
-  // The nav bar (gesture pill or 3-button bar) stays put even once the
-  // keyboard opens — it doesn't get covered by the IME, the IME sits above
-  // it — so its height still has to be reserved even with the keyboard up.
-  // Skipping it there (an earlier version of this) left a visible white
-  // strip between the input and the keyboard, exactly the nav bar's height.
-  // When the popup is lifted by `keyboardInset`, the keyboard already covers
-  // the nav bar area, so only a small gap is kept under the input.
+
   const bottomSafeInsetKeyboardOpen = keyboardInset > 0 ? 0 : Math.max(insets.bottom, 0);
-  // The popup fits in the room left above the keyboard. (It used to be forced
-  // to at least 520px while the keyboard was open, which pushed the input
-  // under the keyboard on phones where less room was left.)
+
   const popupAvailableHeight = Math.max(
     0,
     availHeight - (keyboardVisible ? bottomSafeInsetKeyboardOpen + 12 : bottomSafeInset + 12),
@@ -325,11 +330,7 @@ const ChatPopup = ({
 
   // Detect tablet: width >= 600 is typically tablet range
   const isTablet = width >= 600;
-  // Same target height whether the keyboard is open or not — growing it while
-  // the keyboard is visible (this used to jump to 700) made the popup taller
-  // right when it should stay put, so the box appeared to jump up far more
-  // than the keyboard itself accounts for. popupAvailableHeight below still
-  // shrinks it to fit above the keyboard on smaller screens.
+
   const popupBaseHeight = isTablet ? 750 : 630;
   const chatPopupFooterKeyboardStyle = {
     paddingBottom: keyboardVisible ? Math.max(bottomSafeInsetKeyboardOpen, 8) : bottomSafeInset + 8,
@@ -337,10 +338,7 @@ const ChatPopup = ({
   const inputRef = useRef(null);
   const scrollViewRef = useRef(null);
 
-  // Just track visibility now — on Android the OS's own adjustResize handles
-  // the actual resize/positioning (KeyboardAvoidingView stays iOS-only, see
-  // above), so we no longer need to independently measure and re-apply the
-  // keyboard height ourselves.
+  
   const overlayHeightRef = useRef(height);
   overlayHeightRef.current = overlayHeight;
   useEffect(() => {
@@ -352,12 +350,7 @@ const ChatPopup = ({
     );
     const show = Keyboard.addListener(showEvt, (event) => {
       if (Platform.OS === 'android') {
-        // Overlap between the keyboard and this full-screen popup overlay.
-        // If the OS did resize the window, the overlay already ends above
-        // the keyboard and the overlap is 0, so nothing is counted twice.
-        // getKeyboardCoverage also covers RN's first-open event, which reports
-        // a keyboard still sliding in (height ≈ 2) — that used to leave the
-        // input under the keyboard the first time the assistant was used.
+        
         const coverage = getKeyboardCoverage(event);
         const overlap = Math.max(0, overlayHeightRef.current - (Dimensions.get('screen').height - coverage));
         animate();
@@ -366,9 +359,7 @@ const ChatPopup = ({
     });
     const hide = Keyboard.addListener(hideEvt, () => {
       if (Platform.OS === 'android') {
-        // keyboardDidHide only arrives once the keyboard has finished sliding
-        // away, so the popup drops at once — animating it as well made closing
-        // the keyboard feel slow on 3-button-nav phones.
+       ``
         setKeyboardInset(0);
       }
       setKeyboardVisible(false);
@@ -376,8 +367,6 @@ const ChatPopup = ({
     return () => { show.remove(); hide.remove(); };
   }, []);
 
-  // Auto-scroll to bottom whenever a new message arrives, AI starts typing,
-  // or the keyboard opens (so the latest message stays above the input).
   useEffect(() => {
     const id = setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 60);
     return () => clearTimeout(id);
@@ -667,7 +656,7 @@ const ChatPopup = ({
               placeholder={aiInputPlaceholder}
               placeholderTextColor="#94a3b8"
               value={newMessage}
-              onChangeText={setNewMessage}
+              onChangeText={handleMessageChange}
               onSubmitEditing={handleAiSend}
               returnKeyType="send"
               multiline
@@ -1069,6 +1058,44 @@ const getProviderIdentity = (apt) => {
   if (id) return `provider:${id}`;
   return `name:${String(counselor?.fullName || counselor?.name || 'provider').trim().toLowerCase()}`;
 };
+const getAppointmentDateKey = (apt) => {
+  const source = apt?.appointment_date || apt?.appointmentDate || apt?.date;
+  const timestamp = Date.parse(source);
+  if (!Number.isFinite(timestamp)) return '';
+  // Appointment days belong to the India clinic/user flow, regardless of the
+  // phone's current time zone.
+  return new Date(timestamp + 330 * 60 * 1000).toISOString().slice(0, 10);
+};
+const dateKeyToDate = (key) => {
+  const parsed = new Date(`${key}T12:00:00`);
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+};
+const pickerDateKey = (date) => (
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+);
+
+const PROVIDER_STATUS_FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'confirmed', label: 'Confirmed' },
+  { key: 'in-progress', label: 'In progress' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'cancelled', label: 'Cancelled' },
+  { key: 'no-show', label: 'No-show' },
+];
+
+// Appointment and queue APIs use a few different words for the same patient-
+// facing state. Keep the filter stable even for older bookings.
+const getProviderAppointmentStatus = (apt) => {
+  const values = [apt?.status, apt?.appointment_status, apt?.appointmentStatus, apt?.queue_status, apt?.queueStatus]
+    .map((value) => normalizeAptStatus(value).replace(/[ _]+/g, '-'));
+  if (values.some((value) => ['cancelled', 'rejected'].includes(value))) return 'cancelled';
+  if (values.some((value) => ['no-show', 'noshow'].includes(value))) return 'no-show';
+  if (values.some((value) => ['completed', 'complete', 'done'].includes(value))) return 'completed';
+  if (values.some((value) => ['in-progress', 'in-consultation', 'consulting', 'called'].includes(value))) return 'in-progress';
+  if (values.some((value) => ['confirmed', 'accepted', 'approved', 'booked', 'scheduled'].includes(value))) return 'confirmed';
+  return 'pending';
+};
 
 // In-clinic (OPD / walk-in / emergency) doctor visits happen in person, so they
 // get the live token queue instead of video / voice / chat. DoctorBookingModal
@@ -1135,6 +1162,17 @@ const RateButton = ({ label, icon = 'star', rated, onPress, t }) => (
       {rated ? `${t('Rated')} (${Number(rated.stars ?? rated.rating) || 0}/5)` : label}
     </Text>
   </TouchableOpacity>
+);
+
+// "Doctor" / "Consultant" tag, so the two kinds of appointment are easy to
+// tell apart in the list.
+const RoleBadge = ({ doctor, t, style }) => (
+  <View style={[styles.roleBadge, style]}>
+    <View style={[styles.roleBadgeDot, doctor ? styles.roleBadgeDotDoctor : styles.roleBadgeDotConsultant]} />
+    <Text style={styles.roleBadgeText} numberOfLines={1}>
+      {doctor ? t('Doctor') : t('Consultant')}
+    </Text>
+  </View>
 );
 
 const canCancelUserAppointment = (appointment) => {
@@ -1433,8 +1471,28 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const [appointments, setAppointments] = useState([]);
   const [loadingAppointments, setLoadingAppointments] = useState(true);
   const [activeTab, setActiveTab] = useState("All");
+  const [appointmentSearch, setAppointmentSearch] = useState("");
   const [selectedApt, setSelectedApt] = useState(null);
   const [selectedProviderKey, setSelectedProviderKey] = useState(null);
+  const [providerDate, setProviderDate] = useState('');
+  const [providerStatus, setProviderStatus] = useState('all');
+  const [providerStatusOpen, setProviderStatusOpen] = useState(false);
+  const providerStatusAnchorRef = useRef(null);
+  const [providerDatePicker, setProviderDatePicker] = useState(false);
+  // Appointment table (inside a doctor / consultant): the Excel-style header
+  // menu that is open ('date' | 'status'), where it sits, the sort, and the
+  // row whose actions are showing.
+  const [providerMenu, setProviderMenu] = useState(null);
+  const [providerMenuPos, setProviderMenuPos] = useState({ left: 16, top: 160, width: 220 });
+  const [providerSort, setProviderSort] = useState({ column: 'date', dir: 'desc' });
+  const providerDateHeaderRef = useRef(null);
+  // Ten appointments a page; back to page 1 when the list being shown changes.
+  const [providerPage, setProviderPage] = useState(1);
+  useEffect(() => {
+    setProviderPage(1);
+  }, [selectedProviderKey, providerDate, providerStatus, providerSort]);
+  // Sideways scroll position of the appointment list, for the hint under it.
+  const [aptScroll, setAptScroll] = useState({ x: 0, content: 0, view: 0 });
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   // Doctor / consultant photo opened full screen (WhatsApp-style).
   const [photoViewerUri, setPhotoViewerUri] = useState(null);
@@ -1446,6 +1504,10 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const [emergencyBusy, setEmergencyBusy] = useState(false);
   const [emergencyError, setEmergencyError] = useState('');
   const [doctorIds, setDoctorIds] = useState(() => new Set());
+  // The doctor / consultant directory and the latest fetchAppointments, for
+  // completing walk-ins saved on this device (see localWalkinAppointments).
+  const providerDirectoryRef = useRef([]);
+  const fetchAppointmentsRef = useRef(null);
   // Average rating per doctor / consultant id (only those with one).
   const [providerRatings, setProviderRatings] = useState({});
   const providerRatingOf = (apt) => {
@@ -1488,8 +1550,8 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
       setAppointments((rows) => rows.map((row) => (
         getAppointmentIdentity(row) === appointmentId ? { ...row, [field]: saved } : row
       )));
+      // The thank-you screen closes itself (or on Done) via onDone.
       setRatingSuccess(true);
-      setTimeout(() => setRatingApt(null), 1500);
     } catch (err) {
       const status = err?.response?.status;
       // Already rated (e.g. from another device): mark it so the button locks.
@@ -1512,6 +1574,9 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
       .then((res) => {
         const list = res.data?.counsellors || res.data?.data || (Array.isArray(res.data) ? res.data : []);
         if (cancelled) return;
+        // Saved walk-ins get the doctor's real name / photo from the directory.
+        providerDirectoryRef.current = list;
+        repairLocalWalkins(list).then((changed) => { if (changed && !cancelled) fetchAppointmentsRef.current?.(true); });
         setDoctorIds(new Set(list
           .filter((c) => String(c?.role || '').toLowerCase() === 'doctor')
           .map((c) => String(c._id || c.id))));
@@ -1573,11 +1638,19 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const fetchAppointments = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoadingAppointments(true);
-      const response = await axiosInstance.get('/api/appointments');
+      const [response, localWalkins] = await Promise.all([
+        axiosInstance.get('/api/appointments'),
+        loadLocalWalkins(),
+      ]);
       const rawApts = Array.isArray(response.data) ? response.data : [];
       // A deleted consultant/doctor account leaves its appointments behind with
       // no professional record, so they rendered as a nameless placeholder card.
-      const apts = rawApts.filter((apt) => !isProfessionalAccountDeleted(apt));
+      // Walk-ins booked by QR are not in the server list, so the copies saved
+      // on this device are added (see localWalkinAppointments).
+      const apts = mergeLocalWalkins(
+        rawApts.filter((apt) => !isProfessionalAccountDeleted(apt)),
+        localWalkins,
+      );
       appointmentsFetchedRef.current = true;
       setAppointments(apts);
       writeScreenCache('patient-appointments', apts);
@@ -1638,6 +1711,18 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
       setEmergencyBusy(false);
     }
   };
+
+  // A walk-in just booked from the QR scanner shows up straight away, with the
+  // doctor's profile completed from the directory first.
+  fetchAppointmentsRef.current = fetchAppointments;
+  // Pull down on the list to reload it.
+  const { refreshControl: appointmentsRefreshControl } = usePullToRefresh(
+    () => fetchAppointments(true),
+    { color: PATIENT.primary },
+  );
+  useEffect(() => onWalkinBooked(() => {
+    repairLocalWalkins(providerDirectoryRef.current).finally(() => fetchAppointments(true));
+  }), [fetchAppointments]);
 
   // Queue / appointment changes refresh at once; the timer is only a backup.
   useLiveRefresh(() => fetchAppointments(true), [
@@ -1700,7 +1785,44 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     return true;
   }).sort((a, b) => (Date.parse(b.createdAt || b.created_at) || aptTimestamp(b)) - (Date.parse(a.createdAt || a.created_at) || aptTimestamp(a)));
 
-  const displayApts = periodApts;
+  const normalizedAppointmentSearch = appointmentSearch.trim().toLowerCase();
+  const displayApts = normalizedAppointmentSearch
+    ? periodApts.filter((appointment) => {
+      const provider = appointment?.counselor || appointment?.doctor || {};
+      const appointmentDate = Number.isFinite(Date.parse(appointment?.date))
+        ? new Date(appointment.date)
+        : null;
+      const searchValues = [
+        getAppointmentIdentity(appointment),
+        provider?.fullName,
+        provider?.name,
+        isDoctorAppointment(appointment, doctorIds) ? 'doctor' : 'consultant counselor',
+        ...getSpecializationList(provider?.specialization),
+        appointment?.status,
+        appointment?.appointment_status,
+        appointment?.queue_status,
+        getAptConsultMode(appointment),
+        getAptClinicName(appointment),
+        appointment?.clinic?.address,
+        appointment?.clinic?.location,
+        appointment?.clinic_address,
+        appointment?.location,
+        appointment?.date,
+        appointmentDate?.toLocaleDateString(displayLocale('en-US'), {
+          weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+        }),
+        appointmentDate?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        appointment?.token_number,
+        appointment?.tokenNumber,
+        appointment?.queue_token,
+      ];
+      return searchValues
+        .filter((value) => value !== undefined && value !== null && value !== '')
+        .join(' ')
+        .toLowerCase()
+        .includes(normalizedAppointmentSearch);
+    })
+    : periodApts;
 
   const providerGroups = Object.values(displayApts.reduce((groups, appointment) => {
     const key = getProviderIdentity(appointment);
@@ -1709,7 +1831,85 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     return groups;
   }, {}));
   const selectedProvider = providerGroups.find((group) => group.key === selectedProviderKey) || null;
-  const selectedProviderAppointments = selectedProvider?.appointments || [];
+  const selectedProviderAppointmentsAll = selectedProvider?.appointments || [];
+  const selectedProviderAppointments = selectedProviderAppointmentsAll.filter((appointment) => {
+    const key = getAppointmentDateKey(appointment);
+    if (providerDate && key !== providerDate) return false;
+    if (providerStatus !== 'all' && getProviderAppointmentStatus(appointment) !== providerStatus) return false;
+    return true;
+  });
+  const hasProviderFilters = Boolean(providerDate || providerStatus !== 'all');
+  // Header menus list only what this provider's appointments actually contain.
+  const providerDateOptions = [...new Set(selectedProviderAppointmentsAll.map(getAppointmentDateKey).filter(Boolean))]
+    .sort()
+    .reverse();
+  const providerStatusOptions = PROVIDER_STATUS_FILTERS.filter((option) => option.key === 'all'
+    || selectedProviderAppointmentsAll.some((appointment) => getProviderAppointmentStatus(appointment) === option.key));
+  const formatProviderDateKey = (key) => dateKeyToDate(key)
+    .toLocaleDateString(displayLocale('en-US'), { day: 'numeric', month: 'short', year: 'numeric' });
+  // Plain comparisons: Hermes has no usable localeCompare.
+  const sortedProviderAppointments = [...selectedProviderAppointments].sort((a, b) => {
+    const direction = providerSort.dir === 'asc' ? 1 : -1;
+    if (providerSort.column === 'status') {
+      const first = getProviderAppointmentStatus(a);
+      const second = getProviderAppointmentStatus(b);
+      if (first !== second) return (first < second ? -1 : 1) * direction;
+      return aptTimestamp(b) - aptTimestamp(a);
+    }
+    return (aptTimestamp(a) - aptTimestamp(b)) * direction;
+  });
+  const PROVIDER_PAGE_SIZE = 10;
+  const providerTotal = sortedProviderAppointments.length;
+  const providerPageCount = Math.max(1, Math.ceil(providerTotal / PROVIDER_PAGE_SIZE));
+  const providerPageSafe = Math.min(providerPage, providerPageCount);
+  const providerPageStart = (providerPageSafe - 1) * PROVIDER_PAGE_SIZE;
+  const pagedProviderAppointments = sortedProviderAppointments.slice(providerPageStart, providerPageStart + PROVIDER_PAGE_SIZE);
+  // 1 … 4 5 6 … 12: first, last and the pages around the current one.
+  const providerPageItems = [...new Set([1, providerPageSafe - 1, providerPageSafe, providerPageSafe + 1, providerPageCount])]
+    .filter((page) => page >= 1 && page <= providerPageCount)
+    .sort((a, b) => a - b)
+    .reduce((items, page) => {
+      const previous = items[items.length - 1];
+      if (typeof previous === 'number' && page - previous > 1) items.push(`gap-${page}`);
+      items.push(page);
+      return items;
+    }, []);
+  const aptScrollMax = Math.max(0, aptScroll.content - aptScroll.view);
+  const aptScrollX = Math.min(Math.max(aptScroll.x, 0), aptScrollMax);
+  const aptScrollAtEnd = aptScrollMax > 0 && aptScrollX >= aptScrollMax - 4;
+  const providerMenuSortOptions = providerMenu === 'status'
+    ? [{ dir: 'asc', label: 'Sort A to Z', icon: 'arrow-down' }, { dir: 'desc', label: 'Sort Z to A', icon: 'arrow-up' }]
+    : [{ dir: 'desc', label: 'Newest first', icon: 'arrow-down' }, { dir: 'asc', label: 'Oldest first', icon: 'arrow-up' }];
+  const providerMenuFilterOptions = providerMenu === 'status'
+    ? providerStatusOptions.map((option) => ({ key: option.key, label: option.label, translate: true }))
+    : [
+      { key: '', label: 'All dates', translate: true },
+      ...providerDateOptions.map((key) => ({ key, label: formatProviderDateKey(key), translate: false })),
+    ];
+  const providerMenuValue = providerMenu === 'status' ? providerStatus : providerDate;
+  const selectProviderMenuFilter = (key) => {
+    if (providerMenu === 'status') setProviderStatus(key);
+    else setProviderDate(key);
+    setProviderMenu(null);
+  };
+
+  const openProviderMenu = (column) => {
+    const anchor = (column === 'status' ? providerStatusAnchorRef : providerDateHeaderRef).current;
+    const optionCount = column === 'status' ? providerStatusOptions.length : providerDateOptions.length + 1;
+    const menuWidth = Math.min(230, screenWidth - 32);
+    const menuHeight = (2 + Math.min(optionCount, 6)) * 44 + 34;
+    if (!anchor?.measureInWindow) {
+      setProviderMenu(column);
+      return;
+    }
+    anchor.measureInWindow((x, y, width, height) => {
+      const left = Math.min(Math.max(16, x), screenWidth - menuWidth - 16);
+      const below = y + height + 4;
+      const top = below + menuHeight <= screenHeight - 16 ? below : Math.max(16, y - menuHeight - 4);
+      setProviderMenuPos({ left, top, width: menuWidth });
+      setProviderMenu(column);
+    });
+  };
 
   useEffect(() => {
     if (selectedProviderKey && !selectedProvider) setSelectedProviderKey(null);
@@ -1868,24 +2068,57 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
             </TouchableOpacity>
           ))}
         </View>
+        {!selectedProviderKey && (
+          <View style={styles.appointmentSearchBox}>
+            <Ionicons name="search-outline" size={19} color={PATIENT.textSecondary} />
+            <TextInput
+              value={appointmentSearch}
+              onChangeText={setAppointmentSearch}
+              placeholder={t('Search by name, status, date or mode')}
+              placeholderTextColor="#94A3B8"
+              style={styles.appointmentSearchInput}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {!!appointmentSearch && (
+              <TouchableOpacity
+                onPress={() => setAppointmentSearch('')}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={t('Clear search')}
+              >
+                <Ionicons name="close-circle" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.appointmentsList} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.appointmentsList}
+        showsVerticalScrollIndicator={false}
+        refreshControl={appointmentsRefreshControl}
+      >
         {loadingAppointments ? (
           <AppointmentsSkeleton />
         ) : displayApts.length === 0 ? (
           <View style={styles.appointmentEmptyCard}>
-            <MaterialIcons name="event-busy" size={40} color="#A7E3BE" />
-            <Text style={styles.appointmentEmptyTitle}>{t('No appointments found')}</Text>
+            <MaterialIcons name={normalizedAppointmentSearch ? "search-off" : "event-busy"} size={40} color="#A7E3BE" />
+            <Text style={styles.appointmentEmptyTitle}>
+              {normalizedAppointmentSearch ? t('No matching appointments') : t('No appointments found')}
+            </Text>
             <Text style={styles.appointmentEmptySubtitle}>
-              {t('Try changing filters or book a new session with a consultant.')}
+              {normalizedAppointmentSearch
+                ? t('Try another name, status, date, specialization or consultation mode.')
+                : t('Try changing filters or book a new session with a consultant.')}
             </Text>
           </View>
         ) : (
           <>
           {selectedProviderKey && selectedProvider && (
             <View style={styles.providerHistoryHeader}>
-              <TouchableOpacity style={styles.providerBackBtn} onPress={() => setSelectedProviderKey(null)}>
+              <TouchableOpacity style={styles.providerBackBtn} onPress={() => { setSelectedProviderKey(null); setProviderDate(''); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); }}>
                 <Ionicons name="arrow-back" size={17} color={PATIENT.primary} />
                 <Text style={styles.providerBackText}>{t('Back to doctors & consultants')}</Text>
               </TouchableOpacity>
@@ -1893,7 +2126,10 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                 {renderTappableAvatar(selectedProvider.latest, styles.providerHistoryAvatar)}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.providerHistoryName} numberOfLines={1}>{selectedProvider.latest?.counselor?.fullName || t('Provider unavailable')}</Text>
-                  <Text style={styles.providerHistoryMeta}>{selectedProvider.appointments.length} {selectedProvider.appointments.length === 1 ? t('appointment') : t('appointments')}</Text>
+                  <Text style={styles.providerHistoryMeta}>
+                    {hasProviderFilters ? `${selectedProviderAppointments.length} of ${selectedProviderAppointmentsAll.length}` : selectedProviderAppointments.length}{' '}
+                    {(hasProviderFilters ? selectedProviderAppointmentsAll.length : selectedProviderAppointments.length) === 1 ? t('appointment') : t('appointments')}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -1903,10 +2139,13 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
             const name = sample?.counselor?.fullName || t('Provider unavailable');
             const completed = provider.appointments.filter((appointment) => String(appointment.status).toLowerCase() === 'completed').length;
             return (
-              <TouchableOpacity key={provider.key} style={styles.providerCard} onPress={() => setSelectedProviderKey(provider.key)} activeOpacity={0.85}>
+              <TouchableOpacity key={provider.key} style={styles.providerCard} onPress={() => { setAppointmentSearch(''); setProviderDate(''); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); setSelectedProviderKey(provider.key); }} activeOpacity={0.85}>
                 {renderTappableAvatar(sample, styles.providerCardAvatar)}
                 <View style={styles.providerCardBody}>
-                  <Text style={styles.providerCardName} numberOfLines={1}>{name}</Text>
+                  <View style={styles.providerNameRow}>
+                    <Text style={[styles.providerCardName, styles.providerNameText]} numberOfLines={1}>{name}</Text>
+                    {!!sample?.counselor && <RoleBadge doctor={isDoctorAppointment(sample, doctorIds)} t={t} />}
+                  </View>
                   <Text style={styles.providerCardSpec} numberOfLines={1}>
                     {getSpecializationList(sample?.counselor?.specialization).join(', ') || t('Medical specialist')}
                   </Text>
@@ -1918,192 +2157,361 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                 <Ionicons name="chevron-forward" size={20} color={PATIENT.primary} />
               </TouchableOpacity>
             );
-          }) : selectedProviderAppointments.map((apt) => {
-            const aptStatus = String(apt.status || 'pending').toLowerCase();
-            const doctorAppointment = isDoctorAppointment(apt, doctorIds);
-            const doctorActionable = doctorAppointment && !TERMINAL_APT_STATUSES.has(normalizeAptStatus(aptStatus));
-            const aptHasDate = Number.isFinite(Date.parse(apt.date));
-            const aptDateObj = aptHasDate ? new Date(apt.date) : null;
-            const aptExperience = formatExperience(apt?.counselor?.experience);
-            // One line on the card: the first specialization, "+N" for the rest
-            // (all of them are listed in View Details).
-            const aptSpecs = getSpecializationList(apt?.counselor?.specialization);
-            return (
-            <View key={apt._id} style={styles.appointmentCard}>
-              <View style={styles.appointmentCardHeader}>
-                <View style={styles.aptAvatarWrap}>
-                  <Image source={{ uri: getAvatarSrc(apt) }} style={styles.appointmentAvatar} />
-                </View>
-                <View style={styles.appointmentMetaColumn}>
-                  <View style={styles.aptNameRow}>
-                    <Text style={styles.appointmentDoctorName} numberOfLines={1}>
-                      {apt?.counselor?.fullName || "Counselor"}
-                    </Text>
-                  </View>
-                  <View style={styles.aptSpecRow}>
-                    <Text style={[styles.appointmentSpecialization, styles.aptSpecText]} numberOfLines={1}>
-                      {aptSpecs[0] || t('Mental Wellness Specialist')}
-                    </Text>
-                    {aptSpecs.length > 1 && (
-                      <View style={styles.aptSpecMore}>
-                        <Text style={styles.aptSpecMoreText}>+{aptSpecs.length - 1}</Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={styles.aptMetaRow}>
-                    {!!aptExperience && (
-                      <>
-                        <Ionicons name="briefcase-outline" size={12} color={PATIENT.textSecondary} />
-                        <Text style={styles.aptMetaText}>
-                          {aptExperience}
-                        </Text>
-                      </>
-                    )}
-                    {/* The real rating, or nothing — no "New" placeholder. */}
-                    {providerRatingOf(apt) > 0 && (
-                      <View style={[styles.ratingPill, !aptExperience && styles.newRatingBadgeFirst]}>
-                        <Ionicons name="star" size={11} color="#F59E0B" />
-                        <Text style={styles.ratingPillText}>{providerRatingOf(apt).toFixed(1)}</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-                <View style={[styles.aptStatusPill, getStatusStyle(aptStatus)]}>
-                  <Ionicons
-                    name={getStatusIcon(aptStatus)}
-                    size={12}
-                    color={getStatusTextColor(aptStatus)}
-                  />
-                  <Text style={[styles.aptStatusText, { color: getStatusTextColor(aptStatus) }]}>
-                    {aptStatus}
+          }) : (
+            <>
+            <View style={styles.aptTable}>
+              {hasProviderFilters && (
+                <View style={styles.aptTableFilterBar}>
+                  <Text style={styles.aptTableFilterText} numberOfLines={1}>
+                    {`${selectedProviderAppointments.length} / ${selectedProviderAppointmentsAll.length}`} {t('shown')}
                   </Text>
-                </View>
-              </View>
-
-              {/* Date & time in a soft tinted strip, each with a small label. */}
-              <View style={styles.aptInfoStrip}>
-                <View style={styles.aptInfoItem}>
-                  <View style={styles.aptDateIconWrap}>
-                    <MaterialIcons name="event" size={16} color={PATIENT.primary} />
-                  </View>
-                  <View style={styles.aptInfoTextWrap}>
-                    <Text style={styles.aptInfoLabel}>{t('Date')}</Text>
-                    <Text style={styles.appointmentDateText} numberOfLines={1}>
-                      {aptDateObj
-                        ? aptDateObj.toLocaleDateString(displayLocale('en-US'), {
-                          weekday: "short",
-                          month: "short",
-                          day: "numeric",
-                          // Year only when it isn't this year, so the date fits.
-                          ...(aptDateObj.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
-                        })
-                        : t('Emergency request')}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.aptInfoDivider} />
-                <View style={styles.aptInfoItem}>
-                  <View style={styles.aptDateIconWrap}>
-                    <MaterialIcons name="access-time" size={16} color={PATIENT.primary} />
-                  </View>
-                  <View style={styles.aptInfoTextWrap}>
-                    <Text style={styles.aptInfoLabel}>{t('Time')}</Text>
-                    <Text style={styles.appointmentDateText} numberOfLines={1}>
-                      {isUnscheduledEmergency(apt) || !aptHasDate
-                        ? t('Clinic will confirm')
-                        : new Date(apt.date).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.appointmentActionRow}>
-                <TouchableOpacity
-                  style={styles.appointmentDetailsBtn}
-                  onPress={() => {
-                    setSelectedApt(apt);
-                    setShowDetailsModal(true);
-                  }}
-                >
-                  <Ionicons name="eye-outline" size={16} color={PATIENT.primary} />
-                  <Text style={styles.appointmentDetailsText}>
-                    {t('counselor:viewDetails', 'View Details')}
-                  </Text>
-                </TouchableOpacity>
-
-                {/* Only on a visit where the doctor or clinic recorded vitals. */}
-                {hasAppointmentVitals(apt) && (
                   <TouchableOpacity
-                    style={styles.appointmentDetailsBtn}
+                    onPress={() => { setProviderDate(''); setProviderStatus('all'); }}
+                    hitSlop={8}
                     accessibilityRole="button"
-                    accessibilityLabel="View Vitals"
-                    onPress={() => setVitalsApt(apt)}
+                    accessibilityLabel={t('Clear filters')}
                   >
-                    <Ionicons name="pulse-outline" size={16} color={PATIENT.primary} />
-                    <Text style={styles.appointmentDetailsText}>{t('View Vitals')}</Text>
+                    <Text style={styles.providerClearFiltersText}>{t('Clear filters')}</Text>
                   </TouchableOpacity>
-                )}
-
-                {/* No quick Video / Voice on the card: a doctor rings the
-                    patient for a video/voice consultation, and a consultant's
-                    video, voice and chat are inside the details sheet. */}
-                {doctorAppointment && aptStatus === 'completed' && !getAptClinicId(apt) && (
-                  <RateButton
-                    label={t('Rate Doctor')}
-                    rated={apt.doctorRating}
-                    onPress={() => openRating(apt, 'doctor')}
-                    t={t}
-                  />
-                )}
-              </View>
-              {/* A clinic visit rates the doctor and the clinic side by side. */}
-              {doctorAppointment && aptStatus === 'completed' && !!getAptClinicId(apt) && (
-                <View style={styles.aptRateRow}>
-                  <RateButton
-                    label={t('Rate Doctor')}
-                    rated={apt.doctorRating}
-                    onPress={() => openRating(apt, 'doctor')}
-                    t={t}
-                  />
-                  <RateButton
-                    label={t('Rate Clinic')}
-                    icon="business"
-                    rated={apt.clinicRating}
-                    onPress={() => openRating(apt, 'clinic')}
-                    t={t}
-                  />
                 </View>
               )}
-              {doctorActionable && (
-                <View style={styles.doctorAppointmentActionRow}>
-                  {canCancelUserAppointment(apt) && (
+              {/* Wide table, scrolled sideways like the web appointment list. */}
+              <ScrollView
+                horizontal
+                nestedScrollEnabled
+                showsHorizontalScrollIndicator={false}
+                scrollEventThrottle={16}
+                onScroll={(event) => {
+                  const x = event.nativeEvent.contentOffset.x;
+                  setAptScroll((current) => ({ ...current, x }));
+                }}
+                onContentSizeChange={(width) => setAptScroll((current) => (current.content === width ? current : { ...current, content: width }))}
+                onLayout={(event) => {
+                  const width = event.nativeEvent.layout.width;
+                  setAptScroll((current) => (current.view === width ? current : { ...current, view: width }));
+                }}
+              >
+                <View>
+                  <View style={styles.aptTableHeader}>
+                    <View style={[styles.aptTableHeadCell, styles.aptColSerial]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>#</Text>
+                    </View>
                     <TouchableOpacity
-                      style={[styles.doctorCancelBtn, actionLoading && styles.actionDisabled]}
-                      onPress={() => cancelAppointment(apt)}
-                      disabled={Boolean(actionLoading)}
+                      ref={providerDateHeaderRef}
+                      style={[styles.aptTableHeadCell, styles.aptColDate]}
+                      onPress={() => openProviderMenu('date')}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Sort or filter by date')}
                     >
-                      <Ionicons name="close-circle-outline" size={16} color="#B42318" />
-                      <Text style={styles.doctorCancelText}>{actionLoading === `cancel-${getAppointmentIdentity(apt)}` ? t('Cancelling...') : t('Cancel')}</Text>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Date')}</Text>
+                      <View style={styles.aptTableArrow}>
+                        <Ionicons name={providerDate ? 'funnel' : 'caret-down'} size={10} color={PATIENT.primary} />
+                      </View>
                     </TouchableOpacity>
+                    <View style={[styles.aptTableHeadCell, styles.aptColTime]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Time')}</Text>
+                    </View>
+                    <View style={[styles.aptTableHeadCell, styles.aptColToken]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Token')}</Text>
+                    </View>
+                    <View style={[styles.aptTableHeadCell, styles.aptColType]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Type')}</Text>
+                    </View>
+                    <View style={[styles.aptTableHeadCell, styles.aptColClinic]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Clinic')}</Text>
+                    </View>
+                    <TouchableOpacity
+                      ref={providerStatusAnchorRef}
+                      style={[styles.aptTableHeadCell, styles.aptColStatus]}
+                      onPress={() => openProviderMenu('status')}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Sort or filter by status')}
+                    >
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Status')}</Text>
+                      <View style={styles.aptTableArrow}>
+                        <Ionicons name={providerStatus !== 'all' ? 'funnel' : 'caret-down'} size={10} color={PATIENT.primary} />
+                      </View>
+                    </TouchableOpacity>
+                    <View style={[styles.aptTableHeadCell, styles.aptColVitals]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Vitals')}</Text>
+                    </View>
+                    <View style={[styles.aptTableHeadCell, styles.aptColReview]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Doctor Review')}</Text>
+                    </View>
+                    <View style={[styles.aptTableHeadCell, styles.aptColReview]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Clinic Review')}</Text>
+                    </View>
+                    <View style={[styles.aptTableHeadCell, styles.aptColActions, styles.aptTableLastCell]}>
+                      <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Actions')}</Text>
+                    </View>
+                  </View>
+                  {pagedProviderAppointments.map((apt, rowIndex) => {
+                    const aptStatus = String(apt.status || 'pending').toLowerCase();
+                    const doctorAppointment = isDoctorAppointment(apt, doctorIds);
+                    // A walk-in saved on this device has no /api/appointments record, so
+                    // cancel / emergency (which call that API) are not offered for it.
+                    const doctorActionable = doctorAppointment && !apt.isLocalWalkin
+                      && !TERMINAL_APT_STATUSES.has(normalizeAptStatus(aptStatus));
+                    const aptHasDate = Number.isFinite(Date.parse(apt.date));
+                    const aptDateObj = aptHasDate ? new Date(apt.date) : null;
+                    const aptToken = apt?.token_number ?? apt?.tokenNumber ?? apt?.queue_token ?? apt?.token;
+                    const aptMode = getAptConsultMode(apt);
+                    const aptType = isClinicVisitAppointment(apt)
+                      ? t('Clinic visit')
+                      : /video/.test(aptMode) ? t('Video')
+                        : /voice|audio/.test(aptMode) ? t('Voice')
+                          : /chat/.test(aptMode) ? t('Chat') : t('Online');
+                    const canRate = doctorAppointment && aptStatus === 'completed';
+                    const ratingText = (rated) => `★ ${Number(rated?.stars ?? rated?.rating) || 0}/5`;
+                    const openDetails = () => { setSelectedApt(apt); setShowDetailsModal(true); };
+                    return (
+                      <TouchableOpacity
+                        key={apt._id}
+                        style={[styles.aptTableRow, styles.aptTableRowMain]}
+                        activeOpacity={0.85}
+                        onPress={openDetails}
+                        accessibilityRole="button"
+                      >
+                        <View style={[styles.aptTableCell, styles.aptColSerial]}>
+                          <Text translate={false} style={styles.aptTableSerialText}>{providerPageStart + rowIndex + 1}</Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColDate]}>
+                          <Text style={styles.aptTableCellText} numberOfLines={1}>
+                            {aptDateObj
+                              ? aptDateObj.toLocaleDateString(displayLocale('en-US'), { day: '2-digit', month: 'short', year: 'numeric' })
+                              : t('Emergency')}
+                          </Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColTime]}>
+                          <Text style={styles.aptTableCellText} numberOfLines={1}>
+                            {isUnscheduledEmergency(apt) || !aptHasDate
+                              ? '—'
+                              : new Date(apt.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColToken]}>
+                          <Text translate={false} style={styles.aptTableCellText} numberOfLines={1}>
+                            {aptToken !== undefined && aptToken !== null && aptToken !== '' ? String(aptToken) : '—'}
+                          </Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColType]}>
+                          <Text style={styles.aptTableCellText} numberOfLines={1}>{aptType}</Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColClinic]}>
+                          <Text translate={false} style={styles.aptTableCellText} numberOfLines={1}>
+                            {getAptClinicName(apt) || '—'}
+                          </Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColStatus]}>
+                          <View style={[styles.aptTableStatusDot, { backgroundColor: getStatusTextColor(aptStatus) }]} />
+                          <Text style={[styles.aptTableStatusText, { color: getStatusTextColor(aptStatus) }]} numberOfLines={1}>
+                            {aptStatus}
+                          </Text>
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColVitals]}>
+                          {hasAppointmentVitals(apt) ? (
+                            <TouchableOpacity style={styles.aptTableLinkBtn} onPress={() => setVitalsApt(apt)} accessibilityRole="button" accessibilityLabel="View Vitals">
+                              <Ionicons name="pulse-outline" size={14} color={PATIENT.primary} />
+                              <Text style={styles.aptTableLinkText}>{t('View')}</Text>
+                            </TouchableOpacity>
+                          ) : (
+                            <Text style={styles.aptTableMutedText}>{'—'}</Text>
+                          )}
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColReview]}>
+                          {!canRate ? (
+                            <Text style={styles.aptTableMutedText}>{'—'}</Text>
+                          ) : apt.doctorRating ? (
+                            <Text translate={false} style={styles.aptTableRatedText}>{ratingText(apt.doctorRating)}</Text>
+                          ) : (
+                            <TouchableOpacity style={styles.aptTableLinkBtn} onPress={() => openRating(apt, 'doctor')} accessibilityRole="button">
+                              <Ionicons name="star-outline" size={14} color="#D97706" />
+                              <Text style={[styles.aptTableLinkText, styles.aptTableRateText]}>{t('Rate')}</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColReview]}>
+                          {!canRate || !getAptClinicId(apt) ? (
+                            <Text style={styles.aptTableMutedText}>{'—'}</Text>
+                          ) : apt.clinicRating ? (
+                            <Text translate={false} style={styles.aptTableRatedText}>{ratingText(apt.clinicRating)}</Text>
+                          ) : (
+                            <TouchableOpacity style={styles.aptTableLinkBtn} onPress={() => openRating(apt, 'clinic')} accessibilityRole="button">
+                              <Ionicons name="star-outline" size={14} color="#D97706" />
+                              <Text style={[styles.aptTableLinkText, styles.aptTableRateText]}>{t('Rate')}</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                        <View style={[styles.aptTableCell, styles.aptColActions, styles.aptTableLastCell]}>
+                          <TouchableOpacity style={styles.aptTableActionBtn} onPress={openDetails} accessibilityRole="button">
+                            <Ionicons name="eye-outline" size={14} color={PATIENT.primary} />
+                            <Text style={styles.aptTableLinkText}>{t('Details')}</Text>
+                          </TouchableOpacity>
+                          {doctorActionable && canCancelUserAppointment(apt) && (
+                            <TouchableOpacity
+                              style={[styles.aptTableActionBtn, styles.aptTableActionDanger, actionLoading && styles.actionDisabled]}
+                              onPress={() => cancelAppointment(apt)}
+                              disabled={Boolean(actionLoading)}
+                              accessibilityRole="button"
+                            >
+                              <Ionicons name="close-circle-outline" size={14} color="#B42318" />
+                              <Text style={styles.aptTableDangerText}>
+                                {actionLoading === `cancel-${getAppointmentIdentity(apt)}` ? t('Cancelling...') : t('Cancel')}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                          {doctorActionable && (
+                            <TouchableOpacity
+                              style={[styles.aptTableActionBtn, styles.aptTableActionDanger]}
+                              onPress={() => { setEmergencyError(''); setEmergencyAppointment(apt); }}
+                              disabled={isEmergencyAppointment(apt) || Boolean(actionLoading)}
+                              accessibilityRole="button"
+                            >
+                              <Ionicons name={isEmergencyAppointment(apt) ? 'checkmark-circle' : 'warning-outline'} size={14} color="#B42318" />
+                              <Text style={styles.aptTableDangerText}>
+                                {isEmergencyAppointment(apt) ? t('Emergency sent') : t('Emergency')}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+              {/* Shows there is more to the right, and how far along it is. */}
+              {aptScrollMax > 4 && (
+                <View style={styles.aptScrollHint}>
+                  <View style={styles.aptScrollTrack}>
+                    <View
+                      style={[
+                        styles.aptScrollThumb,
+                        {
+                          width: `${(aptScroll.view / aptScroll.content) * 100}%`,
+                          left: `${(aptScrollX / aptScroll.content) * 100}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.aptScrollHintLabel}>
+                    {aptScrollAtEnd && <Ionicons name="arrow-back" size={13} color={PATIENT.primary} />}
+                    <Text style={styles.aptScrollHintText}>{aptScrollAtEnd ? t('Swipe back') : t('Swipe for more')}</Text>
+                    {!aptScrollAtEnd && <Ionicons name="arrow-forward" size={13} color={PATIENT.primary} />}
+                  </View>
+                </View>
+              )}
+              {providerTotal > 0 && (
+                <View style={styles.aptPager}>
+                  <Text translate={false} style={styles.aptPagerInfo} numberOfLines={1}>
+                    {`${providerPageStart + 1}–${Math.min(providerPageStart + PROVIDER_PAGE_SIZE, providerTotal)} ${t('of')} ${providerTotal}`}
+                  </Text>
+                  {providerPageCount > 1 && (
+                    <View style={styles.aptPagerControls}>
+                      <TouchableOpacity
+                        style={[styles.aptPagerBtn, providerPageSafe === 1 && styles.aptPagerBtnDisabled]}
+                        onPress={() => setProviderPage(providerPageSafe - 1)}
+                        disabled={providerPageSafe === 1}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('Previous page')}
+                      >
+                        <Ionicons name="chevron-back" size={16} color={providerPageSafe === 1 ? '#CBD5E1' : '#334155'} />
+                      </TouchableOpacity>
+                      {providerPageItems.map((item) => (typeof item === 'number' ? (
+                        <TouchableOpacity
+                          key={item}
+                          style={[styles.aptPagerBtn, item === providerPageSafe && styles.aptPagerBtnActive]}
+                          onPress={() => setProviderPage(item)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: item === providerPageSafe }}
+                        >
+                          <Text translate={false} style={[styles.aptPagerBtnText, item === providerPageSafe && styles.aptPagerBtnTextActive]}>{item}</Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <Text key={item} translate={false} style={styles.aptPagerGap}>{'…'}</Text>
+                      )))}
+                      <TouchableOpacity
+                        style={[styles.aptPagerBtn, providerPageSafe === providerPageCount && styles.aptPagerBtnDisabled]}
+                        onPress={() => setProviderPage(providerPageSafe + 1)}
+                        disabled={providerPageSafe === providerPageCount}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('Next page')}
+                      >
+                        <Ionicons name="chevron-forward" size={16} color={providerPageSafe === providerPageCount ? '#CBD5E1' : '#334155'} />
+                      </TouchableOpacity>
+                    </View>
                   )}
-                  <TouchableOpacity
-                    style={[styles.doctorEmergencyBtn, isEmergencyAppointment(apt) && styles.doctorEmergencySent]}
-                    onPress={() => { setEmergencyError(''); setEmergencyAppointment(apt); }}
-                    disabled={isEmergencyAppointment(apt) || Boolean(actionLoading)}
-                  >
-                    <Ionicons name={isEmergencyAppointment(apt) ? 'checkmark-circle' : 'warning-outline'} size={16} color={isEmergencyAppointment(apt) ? '#9F1239' : '#B42318'} />
-                    <Text style={[styles.doctorEmergencyText, isEmergencyAppointment(apt) && styles.doctorEmergencySentText]}>
-                      {isEmergencyAppointment(apt) ? t('Emergency sent') : t('Emergency')}
-                    </Text>
-                  </TouchableOpacity>
                 </View>
               )}
             </View>
-            );
-          })}
+            {sortedProviderAppointments.length === 0 && (
+              <View style={styles.appointmentEmptyCard}>
+                <MaterialIcons name="event-busy" size={40} color="#A7E3BE" />
+                <Text style={styles.appointmentEmptyTitle}>{t('No appointments match these filters')}</Text>
+                <Text style={styles.appointmentEmptySubtitle}>{t('Choose another date or status, or clear the filters.')}</Text>
+                <TouchableOpacity style={styles.providerDateEmptyClear} onPress={() => { setProviderDate(''); setProviderStatus('all'); }}>
+                  <Text style={styles.providerDateEmptyClearText}>{t('Clear filters')}</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+            </>
+          )}
+          <Modal
+            visible={Boolean(providerMenu)}
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            onRequestClose={() => setProviderMenu(null)}
+          >
+            <Pressable style={styles.providerStatusOverlay} onPress={() => setProviderMenu(null)}>
+              <Pressable
+                style={[styles.providerStatusDropdown, providerMenuPos]}
+                onPress={(event) => event.stopPropagation()}
+              >
+                {providerMenuSortOptions.map((option) => {
+                  const active = providerSort.column === providerMenu && providerSort.dir === option.dir;
+                  return (
+                    <TouchableOpacity
+                      key={option.dir}
+                      style={[styles.providerStatusOption, active && styles.providerStatusOptionActive]}
+                      onPress={() => { setProviderSort({ column: providerMenu, dir: option.dir }); setProviderMenu(null); }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <View style={styles.aptMenuSortLabel}>
+                        <Ionicons name={option.icon} size={15} color={active ? PATIENT.primary : PATIENT.textSecondary} />
+                        <Text style={[styles.providerStatusOptionText, active && styles.providerStatusOptionTextActive]}>{t(option.label)}</Text>
+                      </View>
+                      {active && <Ionicons name="checkmark" size={19} color={PATIENT.primary} />}
+                    </TouchableOpacity>
+                  );
+                })}
+                <View style={styles.aptMenuDivider} />
+                <Text style={styles.aptMenuSectionLabel}>{t('Filter')}</Text>
+                <ScrollView style={styles.aptMenuFilterList} showsVerticalScrollIndicator nestedScrollEnabled>
+                  {providerMenuFilterOptions.map((option) => {
+                    const active = providerMenuValue === option.key;
+                    return (
+                      <TouchableOpacity
+                        key={option.key || 'all'}
+                        style={[styles.providerStatusOption, active && styles.providerStatusOptionActive]}
+                        onPress={() => selectProviderMenuFilter(option.key)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                      >
+                        <Text
+                          translate={option.translate ? undefined : false}
+                          style={[styles.providerStatusOptionText, active && styles.providerStatusOptionTextActive]}
+                        >
+                          {option.translate ? t(option.label) : option.label}
+                        </Text>
+                        {active && <Ionicons name="checkmark" size={19} color={PATIENT.primary} />}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </Pressable>
+            </Pressable>
+          </Modal>
           </>
         )}
       </ScrollView>
@@ -2122,6 +2530,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
           error={ratingError}
           onSubmit={submitRating}
           onClose={() => { if (!ratingBusy) setRatingApt(null); }}
+          onDone={() => setRatingApt(null)}
         />
       )}
 
@@ -2508,6 +2917,7 @@ export default function UserDashboard() {
   const [deleteSuccess, setDeleteSuccess] = useState(false);
   const isMobile = windowWidth <= 768;
   const [isLoading, setIsLoading] = useState(false);
+  const aiSendInFlightRef = useRef(false);
   const [aiSessionId, setAiSessionId] = useState(null);
   const [showMoreModal, setShowMoreModal] = useState(false);
   // Which sidebar entry to highlight when that entry opens a modal instead of a
@@ -2668,7 +3078,9 @@ export default function UserDashboard() {
         res.data?.unreadCount ??
         res.data?.unread ??
         (typeof res.data === 'number' ? res.data : 0);
-      setNotifUnread(Number(c) || 0);
+      // Plus this device's own unread entries (e.g. "appointment booked").
+      const localUnread = (await getLocalNotifications()).filter((n) => !n.isRead).length;
+      setNotifUnread((Number(c) || 0) + localUnread);
     } catch (e) {
       // silent — bell just won't show a badge
     }
@@ -2695,11 +3107,15 @@ export default function UserDashboard() {
         }
       } catch (e) { /* socket optional */ }
     })();
+    const localSub = DeviceEventEmitter.addListener(LOCAL_NOTIFICATION_EVENT, () => {
+      if (mounted) fetchNotifUnread();
+    });
     return () => {
       mounted = false;
+      localSub.remove();
       unsubs.forEach((off) => { try { off(); } catch {} });
     };
-  }, []);
+  }, [fetchNotifUnread]);
 
   const startAiChat = useCallback(async (lang) => {
     setIsLoading(true);
@@ -2771,24 +3187,22 @@ export default function UserDashboard() {
 
     setShowResetChatConfirm(false);
     setIsLoading(true);
-    try {
-      await axiosInstance.delete('/api/ai-chat/my-history');
-    } catch (err) {
-      console.warn("[AI-CHAT] reset history failed:", err.message);
-    }
-
+    // Reset starts a fresh conversation on screen. It does not clear the
+    // server's history: the server counts the free AI messages from it, so
+    // clearing it here gave 5 more messages on every reset.
     setAiSessionId(null);
     setNewMessage("");
     setChatMessages([]);
     await startAiChat(selectedLang);
   }, [isLoading, startAiChat]);
 
+  // A language change restarts the conversation on screen in the new language
+  // but must NOT clear the server's history: the server counts the free AI
+  // messages from that history, so clearing it handed out a fresh allowance
+  // (5 more messages) for every language switched to.
   const handleLangChange = useCallback(async (newLang) => {
     if (isLoading) return;
     setIsLoading(true);
-    try {
-      await axiosInstance.delete('/api/ai-chat/my-history');
-    } catch (_) {}
     setAiSessionId(null);
     setNewMessage("");
     setChatMessages([]);
@@ -3171,9 +3585,24 @@ export default function UserDashboard() {
   };
 
   const sendMessage = async (messageText = newMessage, imageUri = null) => {
+    if (isLoading || aiSendInFlightRef.current) return;
     const sourceText = typeof messageText === "string" ? messageText : newMessage;
     const trimmedMessage = sourceText.trim();
     if (!trimmedMessage && !imageUri) return;
+
+    // Snapshot and clear synchronously. Translation is asynchronous; clearing
+    // after it finished used to erase the next message typed while the current
+    // one was being prepared (for example, "No" after sending "OK").
+    aiSendInFlightRef.current = true;
+    setNewMessage("");
+    setIsLoading(true);
+    const userMessage = {
+      id: Date.now(),
+      text: trimmedMessage,
+      sender: "user",
+      image: imageUri || null,
+    };
+    setChatMessages((prev) => [...prev, userMessage]);
 
     let outgoingText = trimmedMessage;
     if (trimmedMessage && selectedLang && !['en', 'en-US', 'en-IN', 'en-GB'].includes(selectedLang)) {
@@ -3186,16 +3615,6 @@ export default function UserDashboard() {
         console.warn('[AI-CHAT] outgoing translate failed:', error?.message || error);
       }
     }
-
-    const userMessage = {
-      id: Date.now(),
-      text: outgoingText,
-      sender: "user",
-      image: imageUri || null,
-    };
-    setChatMessages((prev) => [...prev, userMessage]);
-    setNewMessage("");
-    setIsLoading(true);
 
     try {
       const outgoingPayloadText = outgoingText || "I've shared a photo — please take a look.";
@@ -3236,18 +3655,30 @@ export default function UserDashboard() {
         };
         setChatMessages((prev) => [...prev, aiMessage]);
       } else {
-        throw new Error("Invalid AI response");
+        // The server answered but refused (for example the free-message limit,
+        // which it counts across languages): show what it said.
+        const refusal = aiServerMessage(response.data);
+        if (!refusal) throw new Error("Invalid AI response");
+        setChatMessages((prev) => [...prev, { id: Date.now() + 1, text: refusal, sender: "ai" }]);
       }
     } catch (error) {
       console.error("AI Chat error:", error);
 
+      // A 4xx reply is the server declining the message (limit reached, not
+      // allowed…), not a connection problem, so its own message is shown.
+      // Only a real failure gets the "trouble connecting" text.
+      const status = Number(error?.response?.status) || 0;
+      const refusal = status >= 400 && status < 500 && status !== 401 && status !== 404
+        ? aiServerMessage(error?.response?.data)
+        : '';
       const aiMessage = {
         id: Date.now() + 1,
-        text: "I'm sorry, I'm having trouble connecting to the medical server. Please try again later.",
+        text: refusal || "I'm sorry, I'm having trouble connecting to the medical server. Please try again later.",
         sender: "ai",
       };
       setChatMessages((prev) => [...prev, aiMessage]);
     } finally {
+      aiSendInFlightRef.current = false;
       setIsLoading(false);
       if (!chatOpen) {
         setUnreadCount((prev) => prev + 1);
@@ -4354,17 +4785,8 @@ export default function UserDashboard() {
                 <Text>{directBookDateTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
               </TouchableOpacity>
 
-              {(showDirectDatePicker || showDirectTimePicker) && Platform.OS === 'ios' && (
+              {showDirectTimePicker && Platform.OS === 'ios' && (
                 <View style={styles.directBookingPickerWrap}>
-                  {showDirectDatePicker && (
-                    <DateTimePicker
-                      value={directBookDateTime}
-                      mode="date"
-                      display="spinner"
-                      minimumDate={new Date()}
-                      onChange={handleDirectDateChange}
-                    />
-                  )}
                   {showDirectTimePicker && (
                     <DateTimePicker
                       value={directBookDateTime}
@@ -4376,13 +4798,16 @@ export default function UserDashboard() {
                 </View>
               )}
 
-              {showDirectDatePicker && Platform.OS === 'android' && (
-                <DateTimePicker
+              {/* The app's own calendar (month + year dropdowns), the same one
+                  used for date of birth at signup. */}
+              {showDirectDatePicker && (
+                <DateOfBirthPicker
+                  title="Select date"
                   value={directBookDateTime}
-                  mode="date"
-                  display="default"
                   minimumDate={new Date()}
+                  accentColor={PATIENT.primary}
                   onChange={handleDirectDateChange}
+                  onClose={() => setShowDirectDatePicker(false)}
                 />
               )}
 
@@ -4916,6 +5341,27 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: PATIENT.border,
   },
+  appointmentSearchBox: {
+    minHeight: 46,
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 4,
+    paddingHorizontal: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: PATIENT.border,
+    backgroundColor: PATIENT.surface,
+  },
+  appointmentSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 10,
+    color: PATIENT.text,
+    fontSize: 14,
+  },
   aptTabBtn: {
     flex: 1,
     borderRadius: 9,
@@ -5020,6 +5466,389 @@ const styles = StyleSheet.create({
     color: PATIENT.textSecondary,
     fontSize: 12.5,
     marginTop: 3,
+  },
+  providerAppointmentFilters: {
+    backgroundColor: PATIENT.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#D8EEE0',
+    padding: 12,
+    gap: 9,
+  },
+  providerDateFilterTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  providerDateFilterTitle: {
+    color: PATIENT.text,
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  providerClearFiltersText: {
+    color: PATIENT.primary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  providerDateFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  providerDateField: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 54,
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: PATIENT.border,
+    backgroundColor: '#F8FCFA',
+  },
+  providerDateFieldActive: {
+    borderColor: PATIENT.primary,
+    backgroundColor: '#EEF9F2',
+  },
+  providerDateLabel: {
+    color: PATIENT.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  providerDateValue: {
+    color: PATIENT.text,
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 3,
+  },
+  providerStatusValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  providerStatusOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.12)',
+  },
+  providerStatusDropdown: {
+    position: 'absolute',
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: PATIENT.border,
+    backgroundColor: PATIENT.surface,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 20,
+    elevation: 12,
+  },
+  providerStatusOption: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  providerStatusOptionActive: {
+    backgroundColor: '#EEF9F2',
+  },
+  providerStatusOptionText: {
+    color: PATIENT.textSecondary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  providerStatusOptionTextActive: {
+    color: PATIENT.primary,
+    fontWeight: '800',
+  },
+  // Appointment list inside a doctor / consultant: columns line up like a
+  // table, but with no grid — a soft header and hairline row dividers.
+  aptTable: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E8F1EC',
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0B3B1F',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  aptTableHeader: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF2F6',
+  },
+  aptTableHeadCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 8,
+  },
+  aptTableLastCell: {},
+  aptTableHeadText: {
+    flexShrink: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    textAlign: 'center',
+  },
+  aptTableArrow: {
+    width: 18,
+    height: 18,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aptTableFilterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    backgroundColor: '#F2FAF5',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E8F1EC',
+  },
+  aptTableFilterText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  aptTableRow: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
+  },
+  aptTableRowMain: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    minHeight: 54,
+  },
+  aptTableCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  aptTableCellText: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#1E293B',
+    textAlign: 'center',
+  },
+  aptTableSerialText: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#94A3B8',
+  },
+  aptTableStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  aptTableStatusText: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    textTransform: 'capitalize',
+  },
+  aptColSerial: { width: 44, paddingHorizontal: 2 },
+  aptColDate: { width: 126 },
+  aptColTime: { width: 96 },
+  aptColToken: { width: 76 },
+  aptColType: { width: 108 },
+  aptColClinic: { width: 150 },
+  aptColStatus: { width: 128 },
+  aptColVitals: { width: 88 },
+  aptColReview: { width: 122 },
+  aptColActions: { width: 306, gap: 6 },
+  aptScrollHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
+  aptScrollTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  aptScrollThumb: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: 2,
+    backgroundColor: PATIENT.primary,
+  },
+  aptScrollHintLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  aptScrollHintText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: PATIENT.primary,
+  },
+  aptPager: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  aptPagerInfo: {
+    flexShrink: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  aptPagerControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  aptPagerBtn: {
+    minWidth: 32,
+    height: 32,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aptPagerBtnActive: {
+    backgroundColor: PATIENT.primary,
+    borderColor: PATIENT.primary,
+  },
+  aptPagerBtnDisabled: {
+    backgroundColor: '#F8FAFC',
+  },
+  aptPagerBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  aptPagerBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  aptPagerGap: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#94A3B8',
+    paddingHorizontal: 2,
+  },
+  aptTableMutedText: {
+    fontSize: 12.5,
+    color: '#94A3B8',
+  },
+  aptTableRatedText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#B45309',
+  },
+  aptTableLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 6,
+  },
+  aptTableLinkText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: PATIENT.primary,
+  },
+  aptTableRateText: {
+    color: '#B45309',
+  },
+  aptTableActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 30,
+    paddingHorizontal: 9,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#BFE3CC',
+    backgroundColor: '#F2FAF5',
+  },
+  aptTableActionDanger: {
+    borderColor: '#F5C2BD',
+    backgroundColor: '#FEF3F2',
+  },
+  aptTableDangerText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#B42318',
+  },
+  aptTableRowActions: {
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#F1F5F9',
+  },
+  aptMenuSortLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  aptMenuDivider: {
+    height: 1,
+    backgroundColor: PATIENT.border,
+    marginVertical: 6,
+  },
+  aptMenuSectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: PATIENT.textSecondary,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  aptMenuFilterList: {
+    maxHeight: 264,
+  },
+  providerDateEmptyClear: {
+    marginTop: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#EEF9F2',
+    borderWidth: 1,
+    borderColor: '#B9E4C8',
+  },
+  providerDateEmptyClearText: {
+    color: PATIENT.primary,
+    fontSize: 13,
+    fontWeight: '800',
   },
   providerCard: {
     flexDirection: "row",
@@ -5192,8 +6021,51 @@ const styles = StyleSheet.create({
   aptMetaRow: {
     flexDirection: "row",
     alignItems: "center",
+    flexWrap: "wrap",
     gap: 4,
+    rowGap: 6,
     marginTop: 6,
+  },
+  // "Doctor" / "Consultant" tag on provider and appointment cards.
+  // Kept quiet on purpose: a neutral chip with a small coloured dot, so it
+  // labels the card without competing with the name or the status pill.
+  roleBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: "#F1F5F9",
+  },
+  roleBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  roleBadgeDotDoctor: {
+    backgroundColor: "#0D9488",
+  },
+  roleBadgeDotConsultant: {
+    backgroundColor: "#2563EB",
+  },
+  roleBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: "#475569",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+  },
+  roleBadgeInMeta: {
+    marginRight: 6,
+  },
+  providerNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  providerNameText: {
+    flexShrink: 1,
   },
   aptMetaText: {
     fontSize: 12,

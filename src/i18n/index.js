@@ -2,10 +2,7 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Locale files are loaded on demand: only English (the fallback) is read at
-// startup and every other language the first time it is selected — parsing
-// all ~80 files (several MB) on every launch slowed the app's start.
-// Metro needs static require() paths, hence one loader per file.
+
 const LOCALE_LOADERS = {
   'en-US': () => require('./locales/en-US.json'),
   'en-GB': () => require('./locales/en-GB.json'),

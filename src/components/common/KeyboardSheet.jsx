@@ -69,8 +69,11 @@ export function useSheetBottomPadding(base = 16) {
 
 // The sheet panel itself: shrinks to the space above the keyboard and pads its
 // bottom by `bottomPadding` (+ the navigation bar while the keyboard is closed).
-export function KeyboardSheet({ style, bottomPadding = 16, children, ...rest }) {
-  const paddingBottom = useSheetBottomPadding(bottomPadding);
+// `centered`: a dialog in the middle of the screen, which never touches the
+// navigation bar, so it gets no bottom inset.
+export function KeyboardSheet({ style, bottomPadding = 16, centered = false, children, ...rest }) {
+  const sheetPadding = useSheetBottomPadding(bottomPadding);
+  const paddingBottom = centered ? bottomPadding : sheetPadding;
   const { width } = useWindowDimensions();
   return (
     <View {...rest} style={[style, { flexShrink: 1, paddingBottom, width: '100%', maxWidth: width >= 600 ? MAX_SHEET_WIDTH : undefined, alignSelf: 'center' }]}>

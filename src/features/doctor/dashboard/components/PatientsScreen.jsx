@@ -11,7 +11,7 @@ import TextInput from '../../../../components/TranslatedTextInput';
 import AppIcon from '../icons/AppIcon';
 import { createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
-import { loadDoctorPatients } from '../api/doctorPatients';
+import { loadDoctorPatients } from '../api/doctorPatients';
 import displayLocale from '../../../../utils/displayLocale';
 
 const PAGE_SIZE = 10;
@@ -346,8 +346,8 @@ function FilterChip({ chipRef, label, value, active, openDirection, onPress }) {
       ]}
     >
       <View style={s.flex}>
-        <Text style={[s.chipLabel, active && s.chipLabelActive]} numberOfLines={1}>{label}</Text>
-        <Text translate={false} style={[s.chipText, active && s.chipTextActive]} numberOfLines={1}>{value}</Text>
+        <Text style={[s.chipLabel, active && s.chipLabelActive]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{label}</Text>
+        <Text translate={false} style={[s.chipText, active && s.chipTextActive]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{value}</Text>
       </View>
       <View style={open && s.chevronOpen}>
         <AppIcon name="chevron-down" size={12} strokeWidth={2.4} color={active ? '#FFF' : '#243249'} />

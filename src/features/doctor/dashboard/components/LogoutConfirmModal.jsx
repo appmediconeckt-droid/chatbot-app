@@ -42,19 +42,26 @@ export default function LogoutConfirmModal({ visible, doctorName, note, loggingO
               onPress={onCancel}
               disabled={loggingOut}
             >
-              <Text style={s.cancelText}>Stay signed in</Text>
+              <Text style={s.cancelText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>Stay signed in</Text>
             </Pressable>
             <Pressable
               style={({ pressed }) => [s.btn, s.logoutBtn, pressed && s.pressed, loggingOut && s.busy]}
               onPress={onConfirm}
               disabled={loggingOut}
+              accessibilityRole="button"
+              accessibilityLabel={loggingOut ? 'Logging out' : 'Logout'}
             >
+              {/* While logging out the button shows only a spinner, as on the
+                  patient side: "Logging out..." did not fit the half-width
+                  button and wrapped onto two lines. */}
               {loggingOut ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
-                <AppIcon name="logout" size={15} color="#FFFFFF" strokeWidth={2.4} />
+                <>
+                  <AppIcon name="logout" size={15} color="#FFFFFF" strokeWidth={2.4} />
+                  <Text style={s.logoutText} numberOfLines={1}>Logout</Text>
+                </>
               )}
-              <Text style={s.logoutText}>{loggingOut ? 'Logging out...' : 'Logout'}</Text>
             </Pressable>
           </View>
         </View>

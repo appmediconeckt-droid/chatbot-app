@@ -21,7 +21,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
 import Ionicons from "react-native-vector-icons/Ionicons";
 import MaterialIcons from "react-native-vector-icons/MaterialIcons";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import DateOfBirthPicker from "../../../../components/common/DateOfBirthPicker";
+import usePullToRefresh from "../../../../hooks/usePullToRefresh";
 import { useNavigation } from "@react-navigation/native";
 import { API_BASE_URL } from "../../../../axiosConfig";
 import { captureAndSendLocation } from "../../../../utils/locationHelper";
@@ -218,9 +219,10 @@ const PatientProfile = ({ onProfileUpdate }) => {
     return "";
   };
 
-  const fetchPatientProfile = async () => {
+  // `silent` (pull-to-refresh) reloads without the full-page loader.
+  const fetchPatientProfile = async (silent) => {
     try {
-      setLoading(true);
+      if (silent !== true) setLoading(true);
       const userId = await AsyncStorage.getItem("userId");
       const token = await AsyncStorage.getItem("token");
 
@@ -973,6 +975,9 @@ const PatientProfile = ({ onProfileUpdate }) => {
     }
   };
 
+  // Pull down on the profile to reload it.
+  const { refreshControl } = usePullToRefresh(() => fetchPatientProfile(true), { color: PATIENT.primary });
+
   const handleDateOfBirthChange = (_event, selectedDate) => {
     if (Platform.OS === "android") {
       setShowDateOfBirthPicker(false);
@@ -1355,12 +1360,12 @@ const PatientProfile = ({ onProfileUpdate }) => {
                       <Ionicons name="chevron-down" size={18} color="#94a3b8" />
                     </TouchableOpacity>
                     {showDateOfBirthPicker && (
-                      <DateTimePicker
+                      <DateOfBirthPicker
                         value={getDatePickerValue(editFormData.dateOfBirth)}
-                        mode="date"
-                        display={Platform.OS === "ios" ? "spinner" : "default"}
                         maximumDate={new Date()}
+                        accentColor={PATIENT.primary}
                         onChange={handleDateOfBirthChange}
+                        onClose={() => setShowDateOfBirthPicker(false)}
                       />
                     )}
                   </View>
@@ -1655,10 +1660,11 @@ const PatientProfile = ({ onProfileUpdate }) => {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <StatusBar barStyle="dark-content" backgroundColor="#F9F9FF" />
-      <ScrollView 
+      <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
         style={{ flex: 1 }}
+        refreshControl={refreshControl}
       >
         {renderNotification()}
         {renderProfileHeader()}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { resetToLoginScreen } from '../../../../../../navigationRef';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
+import usePullToRefresh from '../../../../../../hooks/usePullToRefresh';
 import TranslatedMessageBubble from '../../../../../../components/TranslatedMessageBubble';
 import {
   View,
@@ -22,6 +23,8 @@ import {
   getAnonymousUserAvatar,
 
   getAnonymousUserDisplay,
+
+  getDefaultAvatarUrl,
 
 } from '../../../../../../utils/anonymousUser'; 
 import GradientFill from '../../../../../../components/common/GradientFill';
@@ -61,16 +64,13 @@ const SkeletonItem = () => {
 };
 
 // ─── Avatar with photo + onError fallback ─────────────────────────────────────
-const AVATAR_BG_COLORS = ['#4f46e5','#0891b2','#059669','#b45309','#c2410c','#7e22ce','#be123c','#1e40af'];
-const getAvatarBg = (name) => {
-  if (!name) return AVATAR_BG_COLORS[0];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  return AVATAR_BG_COLORS[Math.abs(hash) % AVATAR_BG_COLORS.length];
-};
+// Every avatar sits on the same soft-blue circle, with or without a photo
+// (the fallback used to take a random colour from the name).
+const AVATAR_BG = '#CFE8FB';
 
-const ChatListAvatar = ({ avatarUrl, avatar, name }) => {
+const ChatListAvatar = ({ avatarUrl, avatar, name, gender, seed }) => {
   const [failed, setFailed] = useState(false);
+  const [defaultFailed, setDefaultFailed] = useState(false);
 
   if (avatarUrl && !failed) {
     return (
@@ -82,11 +82,22 @@ const ChatListAvatar = ({ avatarUrl, avatar, name }) => {
     );
   }
 
+  // No avatar of their own: a cartoon avatar in the same style as the rest.
+  if (!defaultFailed) {
+    return (
+      <Image
+        source={{ uri: getDefaultAvatarUrl({ seed: seed || name, gender }) }}
+        style={avatarStyles.img}
+        onError={() => setDefaultFailed(true)}
+      />
+    );
+  }
+
   return (
     <View
       style={[
         avatarStyles.fallback,
-        { backgroundColor: getAvatarBg(name) },
+        { backgroundColor: AVATAR_BG },
       ]}
     >
       <Text style={avatarStyles.fallbackText}>
@@ -428,6 +439,8 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
               avatarUrl={item.avatarUrl}
               avatar={item.avatar}
               name={item.name}
+              gender={item.gender}
+              seed={item.userId}
             />
           </View>
           <View style={[styles.onlineBadge, { backgroundColor: item.online ? '#22c55e' : '#9CA3AF' }]} />
@@ -476,6 +489,9 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
   // makes VirtualizedList treat it as a component *type*, and this arrow is new
   // every render, so the header (search TextInput included) remounted on each
   // keystroke and lost focus after one character.
+  // Pull down on the chat list to reload it.
+  const { refreshControl } = usePullToRefresh(fetchChats, { color: '#004AC6' });
+
   const renderListHeader = () => (
     <>
       {/* Filter chips */}
@@ -623,6 +639,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.list, profileIncomplete && styles.profileGateList]}
           ListEmptyComponent={renderEmptyState()}
+          refreshControl={refreshControl}
         />
       )}
     </View>

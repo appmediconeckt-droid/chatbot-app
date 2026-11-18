@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '../../components/TranslatedText';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 import { PermissionsAndroid } from 'react-native';
 import { captureAndSendLocation } from '../../utils/locationHelper';
 import useLanguageRender from '../../hooks/useLanguageRender';
@@ -60,17 +61,17 @@ const requestLocationPermission = async () => {
 
 const REASONS = [
   {
-    icon: '📍',
+    icon: 'location',
     title: 'Match you with nearby consultants',
     body: 'We use your location to show consultants available in your area for faster, better support.',
   },
   {
-    icon: '🔒',
+    icon: 'shield-checkmark',
     title: 'Keep your account secure',
     body: 'Location helps us detect suspicious logins and protect your account from unauthorised access.',
   },
   {
-    icon: '🚨',
+    icon: 'medkit',
     title: 'Emergency support',
     body: 'In a crisis, your location lets us direct emergency services to you instantly.',
   },
@@ -91,7 +92,7 @@ const LocationGate = ({ navigation, route }) => {
   const reasons = isProvider
     ? [
         {
-          icon: '📍',
+          icon: 'people',
           title: isDoctor ? 'Help nearby patients find your clinic' : 'Help nearby patients find you',
           body: isDoctor
             ? 'We use your location to show your clinic to patients looking for doctors in your area.'
@@ -207,7 +208,9 @@ const LocationGate = ({ navigation, route }) => {
   const renderReasons = () =>
     reasons.map((r, i) => (
       <View key={i} style={styles.reasonRow}>
-        <Text style={styles.reasonIcon}>{r.icon}</Text>
+        <View style={[styles.reasonIconWrap, { backgroundColor: C.bg }]}>
+          <Ionicons name={r.icon} size={20} color={C.primary} />
+        </View>
         <View style={styles.reasonText}>
           <Text style={styles.reasonTitle}>{t(r.title)}</Text>
           <Text style={styles.reasonBody}>{r.body}</Text>
@@ -222,7 +225,7 @@ const LocationGate = ({ navigation, route }) => {
       <Animated.View
         style={[styles.deniedBanner, { transform: [{ translateX: shakeAnim }] }]}
       >
-        <Text style={styles.deniedIcon}>⚠️</Text>
+        <Ionicons name="warning" size={20} color="#B45309" style={styles.deniedIcon} />
         <Text style={styles.deniedText}>
           {isHard
             ? 'Location was permanently blocked. Open Settings → enable Location for this app, then come back.'
@@ -242,7 +245,10 @@ const LocationGate = ({ navigation, route }) => {
     if (phase === 'never_ask_again') {
       return (
         <TouchableOpacity style={[styles.btnPrimary, { backgroundColor: C.primary, shadowColor: C.primary }]} onPress={handleOpenSettings}>
-          <Text style={styles.btnPrimaryText}>{t('Open Settings')}</Text>
+          <View style={styles.btnRow}>
+            <Ionicons name="settings-outline" size={19} color="#fff" />
+            <Text style={[styles.btnPrimaryText, styles.btnPrimaryLabel]}>{t('Open Settings')}</Text>
+          </View>
         </TouchableOpacity>
       );
     }
@@ -260,9 +266,12 @@ const LocationGate = ({ navigation, route }) => {
             </Text>
           </View>
         ) : (
-          <Text style={styles.btnPrimaryText}>
-            {phase === 'denied' ? t('🔄  Try Again') : t('📍  Allow Location Access')}
-          </Text>
+          <View style={styles.btnRow}>
+            <Ionicons name={phase === 'denied' ? 'refresh' : 'location'} size={19} color="#fff" />
+            <Text style={[styles.btnPrimaryText, styles.btnPrimaryLabel]}>
+              {phase === 'denied' ? t('Try Again') : t('Allow Location Access')}
+            </Text>
+          </View>
         )}
       </TouchableOpacity>
     );
@@ -292,7 +301,9 @@ const LocationGate = ({ navigation, route }) => {
       >
         {/* Pulsing pin icon */}
         <Animated.View style={[styles.pinCircle, { shadowColor: C.primaryDark, transform: [{ scale: pulse }] }]}>
-          <Text style={styles.pinEmoji}>📍</Text>
+          <View style={[styles.pinInner, { backgroundColor: C.bg }]}>
+            <Ionicons name="location" size={44} color={C.primary} />
+          </View>
         </Animated.View>
 
         <Text style={[styles.headline, { color: C.headline }]}>
@@ -312,9 +323,12 @@ const LocationGate = ({ navigation, route }) => {
         </View>
 
         {/* Privacy note */}
-        <Text style={styles.privacy}>
-          🔐 Your location is only used while you're using the app. It is never sold or shared with third parties.
-        </Text>
+        <View style={styles.privacyRow}>
+          <Ionicons name="lock-closed" size={14} color="#6b7280" style={styles.privacyIcon} />
+          <Text style={styles.privacy}>
+            Your location is only used while you're using the app. It is never sold or shared with third parties.
+          </Text>
+        </View>
 
         {renderWarningBanner()}
       </ScrollView>
@@ -393,8 +407,12 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 8,
   },
-  pinEmoji: {
-    fontSize: 46,
+  pinInner: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headline: {
     fontSize: 28,
@@ -435,12 +453,15 @@ const styles = StyleSheet.create({
   reasonRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  reasonIcon: {
-    fontSize: 22,
+  reasonIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginRight: 12,
-    marginTop: 1,
   },
   reasonText: {
     flex: 1,
@@ -456,13 +477,22 @@ const styles = StyleSheet.create({
     color: '#6b7280',
     lineHeight: 19,
   },
+  privacyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    marginBottom: 16,
+    paddingHorizontal: 12,
+  },
+  privacyIcon: {
+    marginTop: 2,
+    marginRight: 6,
+  },
   privacy: {
+    flexShrink: 1,
     fontSize: 12,
     color: '#6b7280',
-    textAlign: 'center',
     lineHeight: 18,
-    marginBottom: 16,
-    paddingHorizontal: 8,
   },
   deniedBanner: {
     width: '100%',
@@ -477,7 +507,6 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   deniedIcon: {
-    fontSize: 18,
     marginTop: 1,
   },
   deniedText: {
@@ -513,6 +542,10 @@ const styles = StyleSheet.create({
   btnRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnPrimaryLabel: {
+    marginLeft: 8,
   },
   btnSkip: {
     width: '100%',

@@ -183,6 +183,7 @@ const CounselorDirectoryScreen = ({ navigation }) => {
   // hour ahead, not "now" — that saved odd times like 14:33.
   const [bookingDate, setBookingDate] = useState(() => nextSlotTime(60));
   const [bookingNotes, setBookingNotes] = useState("");
+  const [bookingValidationError, setBookingValidationError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [userAnonymous, setUserAnonymous] = useState("");
   const [uniqueLocations, setUniqueLocations] = useState([]);
@@ -665,10 +666,12 @@ const CounselorDirectoryScreen = ({ navigation }) => {
       return;
     }
     if (!bookingNotes.trim()) {
-      Alert.alert("Error", "Please provide some notes about your concern");
+      Keyboard.dismiss();
+      setBookingValidationError("Clinical notes are required before confirming the appointment.");
       return;
     }
 
+    setBookingValidationError("");
     setIsSubmitting(true);
     try {
       const token = await AsyncStorage.getItem("accessToken") || await AsyncStorage.getItem("token");
@@ -723,6 +726,7 @@ const CounselorDirectoryScreen = ({ navigation }) => {
   const resetBookingForm = () => {
     setBookingDate(nextSlotTime(60));
     setBookingNotes("");
+    setBookingValidationError("");
     setSelectedCounselor(null);
   };
 
@@ -1044,7 +1048,7 @@ const CounselorDirectoryScreen = ({ navigation }) => {
         }}
       >
         <KeyboardAvoidingView behavior="height" style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+          <View style={[styles.modalContent, styles.bookingModalContent]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Book Appointment with {selectedCounselor?.name}</Text>
               <TouchableOpacity onPress={() => {
@@ -1055,7 +1059,21 @@ const CounselorDirectoryScreen = ({ navigation }) => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
+            {!!bookingValidationError && (
+              <View style={styles.bookingValidationBanner} accessibilityRole="alert">
+                <View style={styles.bookingValidationIcon}>
+                  <Text style={styles.bookingValidationIconText}>!</Text>
+                </View>
+                <Text style={styles.bookingValidationText}>{bookingValidationError}</Text>
+              </View>
+            )}
+
+            <ScrollView
+              style={styles.bookingScroll}
+              contentContainerStyle={styles.bookingScrollContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Select Date and Time</Text>
                 <DateTimePicker
@@ -1082,7 +1100,10 @@ const CounselorDirectoryScreen = ({ navigation }) => {
                   multiline
                   numberOfLines={4}
                   value={bookingNotes}
-                  onChangeText={setBookingNotes}
+                  onChangeText={(value) => {
+                    setBookingNotes(value);
+                    if (value.trim()) setBookingValidationError("");
+                  }}
                 />
               </View>
 
@@ -1102,9 +1123,11 @@ const CounselorDirectoryScreen = ({ navigation }) => {
                   <Text style={styles.infoText}>Consultant will be notified instantly</Text>
                 </View>
               </View>
+            </ScrollView>
 
+            <View style={[styles.bookingFooter, { paddingBottom: Math.max(insets.bottom, 20) }]}>
               <TouchableOpacity
-                style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+                style={[styles.submitButton, styles.bookingSubmitButton, isSubmitting && styles.submitButtonDisabled]}
                 onPress={handleConfirmBooking}
                 disabled={isSubmitting}
               >
@@ -1112,7 +1135,7 @@ const CounselorDirectoryScreen = ({ navigation }) => {
                   {isSubmitting ? "Booking..." : "Confirm Appointment"}
                 </Text>
               </TouchableOpacity>
-            </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1709,6 +1732,9 @@ const makeResponsiveScreenStyles = (width, height) => StyleSheet.create({
     padding: 0,
     paddingBottom: 20,
   },
+  bookingModalContent: {
+    paddingBottom: 0,
+  },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1735,6 +1761,49 @@ const makeResponsiveScreenStyles = (width, height) => StyleSheet.create({
     minHeight: 44,
     textAlign: "center",
     textAlignVertical: "center",
+  },
+  bookingValidationBanner: {
+    zIndex: 2,
+    elevation: 3,
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: width > 480 ? 28 : 20,
+    marginTop: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#FCA5A5",
+    backgroundColor: "#FEF2F2",
+  },
+  bookingValidationIcon: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    marginRight: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#DC2626",
+  },
+  bookingValidationIconText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: "800",
+  },
+  bookingValidationText: {
+    flex: 1,
+    color: "#B91C1C",
+    fontSize: width > 480 ? 14 : 13,
+    lineHeight: 19,
+    fontWeight: "600",
+  },
+  bookingScroll: {
+    flexShrink: 1,
+  },
+  bookingScrollContent: {
+    paddingTop: width > 480 ? 24 : 20,
+    paddingBottom: 4,
   },
   inputGroup: {
     marginBottom: width > 480 ? 24 : 20,
@@ -1799,6 +1868,17 @@ const makeResponsiveScreenStyles = (width, height) => StyleSheet.create({
     alignItems: "center",
     minHeight: width > 480 ? 56 : 52,
     justifyContent: "center",
+  },
+  bookingFooter: {
+    borderTopWidth: 1,
+    borderTopColor: "#E2E8F0",
+    backgroundColor: "#FFFFFF",
+    paddingTop: 12,
+    paddingHorizontal: width > 480 ? 28 : 20,
+  },
+  bookingSubmitButton: {
+    marginHorizontal: 0,
+    marginVertical: 0,
   },
   submitButtonDisabled: {
     backgroundColor: "#94A3B8",

@@ -1,9 +1,3 @@
-// Floating "Ask Humaelio" button on the patient dashboard: the Humaeli app
-// icon in a white disc with a green gradient ring and a soft glow, a pulse
-// spreading behind it, a gently breathing logo and blinking eyes. Every time
-// the app opens it says hello Duolingo-style: a hop with the logo doing a full
-// spin, a squashy landing and a wink. Motion stops when the phone asks for
-// reduced motion.
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
@@ -15,8 +9,6 @@ const SIZE = 60;
 const timing = (value, toValue, duration, easing) =>
   Animated.timing(value, { toValue, duration, easing, useNativeDriver: true });
 
-// The hello animation plays each time the button mounts, i.e. whenever the
-// app is opened or reloaded on the dashboard.
 export default function HumaeliAiButton({ style, onPress, unreadCount = 0, showBadge = true }) {
   const pulse = useRef(new Animated.Value(0)).current;
   const breathe = useRef(new Animated.Value(0)).current;
@@ -155,10 +147,7 @@ export default function HumaeliAiButton({ style, onPress, unreadCount = 0, showB
   );
 }
 
-// Small round Humaeli mark for the AI chat (header, message and typing avatars).
-// `blink`: the eyes blink too (used for the header).
-// Mirrored: the logo is a speech bubble with its tail bottom-left; in the chat
-// the avatar sits left of the AI's message, so the tail points right, at it.
+
 export function HumaeliAiAvatar({ size = 32, style, blink: blinking = false }) {
   const reduceMotion = useReduceMotion();
   const blink = useBlink(blinking && !reduceMotion);

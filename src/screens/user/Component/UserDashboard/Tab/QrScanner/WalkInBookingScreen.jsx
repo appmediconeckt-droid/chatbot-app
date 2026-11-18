@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { buildWalkinAppointment, saveLocalWalkin } from '../../../../../../utils/localWalkinAppointments';
 import axios from 'axios';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../../../components/common/DateOfBirthPicker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../../../../components/TranslatedText';
@@ -15,6 +16,7 @@ import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import CountryPhoneInput from '../../../../../../components/common/CountryPhoneInput';
 import { buildInternationalPhoneNumber, isValidMobileNumber, phoneNumberError, splitInternationalPhoneNumber } from '../../../../../../utils/countryCodes';
 import displayLocale from '../../../../../../utils/displayLocale';
+import { displayLocalAlertNotification } from '../../../../../../services/notificationService';
 
 const API = `${API_BASE_URL.replace(/\/+$/, '').replace(/\/api$/, '')}/api`;
 const GENDERS = [
@@ -116,8 +118,6 @@ const buildDaySlots = (ranges, date) => {
     });
 };
 
-// A clinic record's ids: availability ranges store the clinic's _id, while
-// /api/qr/walkin and older rows may name it by id / clinic_id.
 const clinicIdsOf = (clinic) => (clinic && typeof clinic === 'object'
   ? [clinic._id, clinic.id, clinic.clinic_id, clinic.clinicId].filter((v) => v !== undefined && v !== null && v !== '').map(String)
   : []);
@@ -137,8 +137,7 @@ const emptyForm = { patientName: '', contactNumber: '', phoneCountryCode: '+91',
 export default function WalkInBookingScreen({
   visible, doctorId, clinicId: scannedClinicId = null, clinicName: scannedClinicName = '', source = 'qr', onClose,
 }) {
-  // Explicit insets: SafeAreaView inside this Modal (its own Android window)
-  // could report 0, leaving the submit button under the navigation bar.
+
   const insets = useSafeAreaInsets();
   const { t } = useLanguageRender();
   const [form, setForm] = useState(emptyForm);
@@ -196,7 +195,10 @@ export default function WalkInBookingScreen({
     axios.get(`${API}/auth/doctor-qr/${encodeURIComponent(doctorId)}`)
       .then(({ data }) => {
         if (!active) return;
-        const found = data?.data?.doctor || data?.doctor || null;
+        // The profile arrives as { data: { fullName, specialization, … } };
+        // older replies nested it under `doctor`.
+        const flat = data?.data && (data.data.fullName || data.data.name || data.data.full_name) ? data.data : null;
+        const found = data?.data?.doctor || data?.doctor || flat || null;
         setDoctor(found);
         const visitKey = `${doctorId}-${Date.now()}`;
         if (found && visitRecorded.current !== doctorId) {
@@ -403,8 +405,32 @@ export default function WalkInBookingScreen({
       const tokenValue = pick(created.token_number, created.tokenNumber, created.walkin_token, created.queue_token, created.token, created.id, 'Booked');
       setBookedTime(form.appointmentTime);
       setBookedClinicId(activeClinicId || selectedSlot?.clinicId || null);
+      // The server gives a patient no way to read a walk-in back, so keep it
+      // on the device for the Appointments tab (see localWalkinAppointments).
+      const savedClinicId = activeClinicId || selectedSlot?.clinicId || null;
+      const savedClinic = savedClinicId
+        ? clinics.find((clinic) => clinicIdsOf(clinic).includes(String(savedClinicId)))
+        : null;
+      saveLocalWalkin(buildWalkinAppointment({
+        created,
+        doctorId,
+        doctor,
+        clinicId: savedClinicId,
+        clinicName: pick(savedClinic?.clinic_name, savedClinic?.name, savedClinic?.clinicName, activeClinicName, '') || '',
+        date: payload.appointment_date,
+        time: payload.appointment_time,
+        token: pick(created.token_number, created.tokenNumber, created.walkin_token, created.queue_token, created.token),
+        patientName: payload.patient_name,
+        symptoms: payload.symptoms,
+        source,
+      }));
       Keyboard.dismiss();
       setToken(String(tokenValue));
+      displayLocalAlertNotification({
+        title: 'Appointment Confirmed',
+        body: `Your appointment is booked. Token Number: ${String(tokenValue)}`,
+        appointmentId: pick(created._id, created.id, created.appointment_id) || undefined,
+      });
     } catch (error) {
       const message = error?.response?.data?.message || error?.response?.data?.error || error?.message || 'Unable to book walk-in appointment';
       if (error?.response?.status === 409) {
@@ -712,16 +738,13 @@ export default function WalkInBookingScreen({
         )}
 
         {picker && (
-          <DateTimePicker
+          <DateOfBirthPicker
             value={form.dateOfBirth ? new Date(`${form.dateOfBirth}T00:00:00`) : new Date(2000, 0, 1)}
-            mode="date"
             maximumDate={new Date()}
-            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+            accentColor={PATIENT.primary}
             onChange={onPick}
+            onClose={() => setPicker(null)}
           />
-        )}
-        {picker && Platform.OS === 'ios' && (
-          <Pressable onPress={() => setPicker(null)} style={s.iosDone}><Text style={s.primaryBtnText}>Done</Text></Pressable>
         )}
       </View>
     </Modal>

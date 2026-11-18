@@ -19,9 +19,7 @@ const API_ENDPOINTS = {
   LOCAL_3000: 'http://localhost:3000',
 };
 
-// Dev builds use the web's backend (DevTunnels 5006): it has features Railway
-// doesn't yet — doctor ratings averaged into rating/ratingCount, doctor
-// payment methods. Release builds stay on Railway.
+
 export const API_BASE_URL = __DEV__
   ? API_ENDPOINTS.RAILWAY
   : API_ENDPOINTS.RAILWAY;

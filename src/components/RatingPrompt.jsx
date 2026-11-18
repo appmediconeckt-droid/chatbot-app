@@ -47,8 +47,8 @@ const RatingPrompt = ({ triggerKey }) => {
         rating,
         review,
       });
+      // The thank-you screen closes itself (or on Done) via onDone.
       setSuccess(true);
-      setTimeout(() => setVisible(false), 1500);
     } catch (e) {
       console.log("RatingPrompt submit failed:", e?.message);
       setVisible(false);
@@ -85,6 +85,7 @@ const RatingPrompt = ({ triggerKey }) => {
       onRemindLater={handleRemindLater}
       onNeverAskAgain={handleNeverAskAgain}
       onClose={handleClose}
+      onDone={() => setVisible(false)}
     />
   );
 };

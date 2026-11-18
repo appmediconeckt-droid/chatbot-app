@@ -15,6 +15,8 @@ import CountryPhoneInput from '../../../../components/common/CountryPhoneInput';
 import { isValidMobileNumber, normalizeLocalPhoneNumber, phoneNumberError, splitInternationalPhoneNumber } from '../../../../utils/countryCodes';
 import useKeyboardAwareScroll from '../../../../hooks/useKeyboardAwareScroll';
 import CountryStateSelect from '../../../../components/common/CountryStateSelect';
+import OptionSelect, { OptionSelectSheet } from '../../../../components/common/OptionSelect';
+import { DOCTOR_QUALIFICATIONS, DOCTOR_SPECIALIZATIONS } from '../../../../constants/professionalOptions';
 import { DEFAULT_COUNTRY, currencyForCountry, findCountry } from '../../../../utils/consultationCurrency';
 
 // Edge-to-edge Android doesn't shrink the window for the keyboard, so the
@@ -242,7 +244,18 @@ export default function DoctorEditProfileScreen({ profile, onBack, onSaved }) {
             <Field label="Age" value={form.age} onChangeText={(value) => set('age')(value.replace(/\D/g, '').slice(0, 3))} keyboardType="number-pad" half />
             <Field label="Experience (Years)" value={form.experience} onChangeText={(value) => set('experience')(value.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" half />
           </View>
-          <Field label="Qualification" value={form.qualification} onChangeText={set('qualification')} />
+          <View style={s.field}>
+            <Text style={s.fieldLabel}>Qualification</Text>
+            <OptionSelect
+              title="Qualification"
+              placeholder="Select qualification"
+              options={DOCTOR_QUALIFICATIONS}
+              value={form.qualification}
+              onChange={set('qualification')}
+              style={s.fieldInput}
+              textStyle={s.selectText}
+            />
+          </View>
           <Field label="Languages" value={form.languages} onChangeText={set('languages')} />
           <View style={s.field}>
             <Text style={s.fieldLabel}>Consultation Mode</Text>
@@ -280,7 +293,7 @@ export default function DoctorEditProfileScreen({ profile, onBack, onSaved }) {
         </Section>
 
         <Section icon="pulse" label="Specialization">
-          <ChipEditor label="Specialization / Areas of Focus" items={specialization} onChange={setSpecialization} />
+          <ChipEditor label="Specialization / Areas of Focus" items={specialization} onChange={setSpecialization} options={DOCTOR_SPECIALIZATIONS} />
         </Section>
 
         <Section icon="pin" label="Location">
@@ -359,7 +372,10 @@ function Field({ label, value, onChangeText, half, keyboardType, autoCapitalize 
   );
 }
 
-function ChipEditor({ label, items, onChange, muted, style }) {
+// With `options`, ADD opens a dropdown of choices (with "Other") instead of
+// a plain text box.
+function ChipEditor({ label, items, onChange, muted, style, options }) {
+  const [picking, setPicking] = useState(false);
   const onInputFocus = useContext(KeyboardFocusContext);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -375,6 +391,17 @@ function ChipEditor({ label, items, onChange, muted, style }) {
   return (
     <View style={style}>
       <Text style={s.subLabel}>{label}</Text>
+      {!!options && (
+        <OptionSelectSheet
+          visible={picking}
+          onClose={() => setPicking(false)}
+          title={label}
+          options={options}
+          value={items}
+          onChange={onChange}
+          multiple
+        />
+      )}
       <View style={s.chipsRow}>
         {items.map((item) => (
           <View key={item} style={muted ? s.chipMuted : s.chip}>
@@ -385,7 +412,7 @@ function ChipEditor({ label, items, onChange, muted, style }) {
           </View>
         ))}
         {!adding && (
-          <Pressable onPress={() => setAdding(true)} style={s.addChip}>
+          <Pressable onPress={() => (options ? setPicking(true) : setAdding(true))} style={s.addChip}>
             <AppIcon name="plus" size={12} color="#0D9488" strokeWidth={2.4} />
             <Text style={s.addChipText}>ADD</Text>
           </Pressable>
@@ -445,6 +472,7 @@ const s = createDoctorStyles({
   fieldHalf: { flex: 1 },
   fieldRow: { flexDirection: 'row', gap: 10 },
   fieldLabel: { fontSize: 12.5, fontWeight: '700', color: '#344054', marginBottom: 6 },
+  selectText: { fontSize: 13.5, color: '#17243A' },
   fieldInput: { height: 44, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, paddingHorizontal: 12, fontSize: 13.5, color: '#17243A' },
   selectText: { fontSize: 13.5, color: '#17243A' },
   genderRow: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 12, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },

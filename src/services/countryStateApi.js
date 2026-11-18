@@ -10,6 +10,46 @@ const CITY_CACHE_PREFIX = 'countryCities:v1:';
 const CACHE_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT = 20000;
 
+const OFFLINE_STATES = {
+  IN: [
+    'Andaman and Nicobar Islands',
+    'Andhra Pradesh',
+    'Arunachal Pradesh',
+    'Assam',
+    'Bihar',
+    'Chandigarh',
+    'Chhattisgarh',
+    'Dadra and Nagar Haveli and Daman and Diu',
+    'Delhi',
+    'Goa',
+    'Gujarat',
+    'Haryana',
+    'Himachal Pradesh',
+    'Jammu and Kashmir',
+    'Jharkhand',
+    'Karnataka',
+    'Kerala',
+    'Ladakh',
+    'Lakshadweep',
+    'Madhya Pradesh',
+    'Maharashtra',
+    'Manipur',
+    'Meghalaya',
+    'Mizoram',
+    'Nagaland',
+    'Odisha',
+    'Puducherry',
+    'Punjab',
+    'Rajasthan',
+    'Tamil Nadu',
+    'Telangana',
+    'Tripura',
+    'Uttar Pradesh',
+    'Uttarakhand',
+    'West Bengal',
+  ],
+};
+
 
 const MERGED_STATES = {
   IN: { 'Dadra and Nagar Haveli and Daman and Diu': ['Dadra and Nagar Haveli', 'Daman and Diu'] },
@@ -48,7 +88,14 @@ const buildCountries = (apiRows = []) => {
     countries.push({ code, name: known.name, apiName: String(row.name || '').trim(), states: sortByName(states) });
   });
   COUNTRY_OPTIONS.forEach(({ code, name }) => {
-    if (!seen.has(code)) countries.push({ code, name, states: [] });
+    if (!seen.has(code)) {
+      countries.push({
+        code,
+        name,
+        apiName: name,
+        states: sortByName(OFFLINE_STATES[code] || []),
+      });
+    }
   });
   return sortByName(countries, (c) => c.name);
 };

@@ -15,6 +15,7 @@ import RemoveStaffModal from './RemoveStaffModal';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { colors, createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
+import usePullToRefresh from '../../../../hooks/usePullToRefresh';
 import { deleteStaff, fetchStaff } from './staffApi';
 
 const ROLES = ['All', 'Nurse', 'Medical Assistant', 'Lab Technician', 'Billing', 'Housekeeping', 'Supervisor', 'Receptionist'];
@@ -85,6 +86,9 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
   useEffect(() => {
     loadStaff();
   }, [loadStaff]);
+
+  // Pull down on the list to reload it.
+  const { refreshControl } = usePullToRefresh(loadStaff);
 
   // A new search / filter starts again from the first page.
   useEffect(() => { setPage(1); }, [search, roleFilter, deptFilter, statusFilter]);
@@ -210,7 +214,7 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
 
   return (
     <View style={s.screen}>
-      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} refreshControl={refreshControl}>
         <View style={s.statsRow}>
           {[
             { label: 'Total Staff', value: staffList.length, icon: 'users', tone: TONES.teal },

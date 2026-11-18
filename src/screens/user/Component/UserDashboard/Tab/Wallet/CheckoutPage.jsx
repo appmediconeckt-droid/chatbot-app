@@ -11,13 +11,14 @@ import Text from '../../../../../../components/TranslatedText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import PATIENT from '../../../../../../theme/palette';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 
 const CheckoutPage = ({ navigation, route }) => {
   const { t } = useLanguageRender();
-  const [selectedPayment, setSelectedPayment] = useState('card');
+  const [selectedPayment, setSelectedPayment] = useState('upi');
   const appointment = route?.params?.appointment || {
     counselor: { fullName: 'Dr. Emily Chen', profilePhoto: 'https://ui-avatars.com/api/?name=Emily+Chen' },
     date: '2024-10-04',
@@ -29,10 +30,12 @@ const CheckoutPage = ({ navigation, route }) => {
   const gst = consultationFee * 0.18;
   const total = consultationFee + gst;
 
+  // Outline icons from one family, each with its label underneath.
   const paymentMethods = [
-    { id: 'card', icon: 'credit-card', label: 'Card' },
-    { id: 'upi', icon: 'phone-in-talk', label: 'UPI' },
-    { id: 'wallet', icon: 'account-balance-wallet', label: 'Wallet' },
+    { id: 'upi', icon: 'qrcode-scan', label: 'UPI' },
+    { id: 'card', icon: 'credit-card-outline', label: 'Card' },
+    { id: 'netbanking', icon: 'bank-outline', label: 'Net Banking' },
+    { id: 'wallet', icon: 'wallet-outline', label: 'Wallet' },
   ];
 
   return (
@@ -87,15 +90,37 @@ const CheckoutPage = ({ navigation, route }) => {
         <View style={s.paymentSection}>
           <Text style={s.sectionTitle}>{t('PAY WITH')}</Text>
           <View style={s.paymentMethods}>
-            {paymentMethods.map((method) => (
-              <TouchableOpacity
-                key={method.id}
-                style={[s.paymentOption, selectedPayment === method.id && s.paymentOptionActive]}
-                onPress={() => setSelectedPayment(method.id)}
-              >
-                <MaterialIcons name={method.icon} size={28} color={selectedPayment === method.id ? PATIENT.primary : '#cbd5e1'} />
-              </TouchableOpacity>
-            ))}
+            {paymentMethods.map((method) => {
+              const active = selectedPayment === method.id;
+              return (
+                <TouchableOpacity
+                  key={method.id}
+                  style={[s.paymentOption, active && s.paymentOptionActive]}
+                  onPress={() => setSelectedPayment(method.id)}
+                  activeOpacity={0.85}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={method.label}
+                >
+                  <View style={[s.paymentIconWrap, active && s.paymentIconWrapActive]}>
+                    <MaterialCommunityIcons name={method.icon} size={22} color={active ? '#ffffff' : '#475569'} />
+                  </View>
+                  <Text
+                    style={[s.paymentLabel, active && s.paymentLabelActive]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
+                    {t(method.label)}
+                  </Text>
+                  {active && (
+                    <View style={s.paymentCheck}>
+                      <Ionicons name="checkmark-circle" size={16} color={PATIENT.primary} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
 
@@ -173,9 +198,14 @@ const s = StyleSheet.create({
   detailValue: { fontSize: 14, fontWeight: '700', color: '#0f172a' },
 
   paymentSection: { marginHorizontal: 16, marginTop: 20 },
-  paymentMethods: { flexDirection: 'row', gap: 12, marginTop: 12 },
-  paymentOption: { flex: 1, height: 60, borderRadius: 12, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#e2e8f0' },
-  paymentOptionActive: { borderColor: PATIENT.primary, backgroundColor: '#E6F6EC' },
+  paymentMethods: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  paymentOption: { flex: 1, minWidth: 0, paddingVertical: 12, paddingHorizontal: 4, borderRadius: 14, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#e2e8f0' },
+  paymentOptionActive: { borderColor: PATIENT.primary, backgroundColor: '#F2FBF5' },
+  paymentIconWrap: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  paymentIconWrapActive: { backgroundColor: PATIENT.primary },
+  paymentLabel: { fontSize: 12, fontWeight: '600', color: '#475569', textAlign: 'center' },
+  paymentLabelActive: { color: PATIENT.primary, fontWeight: '800' },
+  paymentCheck: { position: 'absolute', top: 6, right: 6 },
 
   amountCard: { marginHorizontal: 16, marginTop: 20, borderRadius: 14, overflow: 'hidden' },
   amountGradient: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },

@@ -6,7 +6,7 @@
 //   breaks    GET /api/doctor-breaks/active, POST /start, PATCH /:id/end
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resetToLoginScreen } from '../../../navigationRef';
-import { ActivityIndicator, Alert, BackHandler, Modal, Pressable, RefreshControl, ScrollView, ToastAndroid, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Modal, PanResponder, Pressable, RefreshControl, ScrollView, ToastAndroid, TouchableOpacity, View } from 'react-native';
 import Text from '../../../components/TranslatedText';
 import { ResponsiveGrid } from '../../../components/common/ResponsiveLayout';
 import VitalsSummary from '../../../components/VitalsSummary';
@@ -17,6 +17,10 @@ import { CLINICIAN_GRADIENT } from '../../../theme/palette';
 
 import DoctorHeader from '../dashboard/components/layout/DoctorHeader';
 import DoctorBottomNavigation from '../dashboard/navigation/DoctorBottomNavigation';
+
+// Screens with the bottom tab bar: the bar itself fills the gesture /
+// navigation-bar area (white), so the wrapper must not pad the bottom.
+const NAV_SCREEN_EDGES = ['top', 'left', 'right'];
 import { colors, typography, createDoctorStyles } from '../dashboard/theme';
 import AppIcon from '../dashboard/icons/AppIcon';
 import AppointmentCard from '../dashboard/components/AppointmentCard';
@@ -45,7 +49,7 @@ import StaffManagementScreen from '../dashboard/components/StaffManagementScreen
 import NotificationsScreen from '../dashboard/components/NotificationsScreen';
 import DoctorSettingsScreen from '../dashboard/components/DoctorSettingsScreen';
 import OverviewCard from '../dashboard/components/OverviewCard';
-import QueueTabs from '../dashboard/components/QueueTabs';
+import QueueTabs, { QUEUE_TABS } from '../dashboard/components/QueueTabs';
 import QueueSlotHeader from '../../../components/common/QueueSlotHeader';
 import { groupQueueBySession, useDoctorAvailability } from '../../../utils/queueSlots';
 import LogoutConfirmModal from '../dashboard/components/LogoutConfirmModal';
@@ -90,6 +94,7 @@ import VideoCallModal from '../../../screens/user/Component/UserDashboard/Tab/Ca
 import axiosInstance from '../../../axiosConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import socketService from '../../../services/socketService';
+import { alertNewBookings } from '../../../services/newBookingAlerts';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
 import { clearAccountLocalData } from '../../../utils/authSession';
 import UpdateReminderModal from '../../../components/UpdateReminderModal';
@@ -166,7 +171,7 @@ const removeMinutesSuffix = (value) => (value ?? '').replace(' min', '');
 // ------------------------------------------------------------------
 // A real Modal (bottom sheet) so it sits above the header and the bottom bar —
 // the centre QR button used to cover its Start / Cancel buttons.
-function PatientConsentModal({ visible, onClose, onStartConsultation, onNext, nextDisabled = true, startBlockedText = '', patient, starting }) {
+function PatientConsentModal({ visible, onClose, onStartConsultation, onNext, showNext = true, nextDisabled = true, startBlockedText = '', patient, starting }) {
   const insets = useSafeAreaInsets();
   const [agreements, setAgreements] = useState({ reviewed: true, tracking: true, responsibility: true, confidentiality: true });
   const toggleAgreement = (key) => setAgreements((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -252,7 +257,9 @@ function PatientConsentModal({ visible, onClose, onStartConsultation, onNext, ne
             <TouchableOpacity style={consentStyles.cancelButton} onPress={onClose} disabled={starting}>
               <Text style={consentStyles.cancelButtonText}>Cancel</Text>
             </TouchableOpacity>
-            {/* Web "Next": the patient hasn't come — move them aside and show the next one. */}
+            {/* Web "Next": the patient hasn't come — move them aside and show the next one.
+                Only for Pending patients: one already in the Next tab has nowhere to move. */}
+            {showNext && (
             <TouchableOpacity
               style={[consentStyles.nextButton, (nextDisabled || starting) && consentStyles.nextButtonDisabled]}
               onPress={onNext}
@@ -261,6 +268,7 @@ function PatientConsentModal({ visible, onClose, onStartConsultation, onNext, ne
               <Text style={consentStyles.nextButtonText}>Next</Text>
               <AppIcon name="chevron-right" size={14} color={colors.navy} strokeWidth={2.4} />
             </TouchableOpacity>
+            )}
             <TouchableOpacity style={consentStyles.startButtonWrap} onPress={onStartConsultation} disabled={!canStart} activeOpacity={0.85}>
               <LinearGradient
                 colors={canStart ? CLINICIAN_GRADIENT : ['#9CA3AF', '#9CA3AF']}
@@ -597,6 +605,24 @@ export default function DoctorDashboard({ navigation, route }) {
   }, [performLogout]);
 
   const [activeTab, setActiveTab] = useState('Pending');
+  // Swipe across the queue to change tab: right goes to the next tab, left
+  // goes back. Only a clearly sideways swipe counts, so scrolling
+  // the list up and down is unaffected.
+  const queueSwipe = useMemo(() => PanResponder.create({
+    // Capture phase: the queue takes a sideways swipe before the tab row or a
+    // card can, so every swipe reaches the handler.
+    onMoveShouldSetPanResponderCapture: (_event, g) => Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderRelease: (_event, g) => {
+      if (Math.abs(g.dx) < 50) return;
+      setActiveTab((current) => {
+        const index = QUEUE_TABS.indexOf(current);
+        // Swipe toward the right = the next tab; toward the left = the previous.
+        const next = g.dx > 0 ? index + 1 : index - 1;
+        return next >= 0 && next < QUEUE_TABS.length ? QUEUE_TABS[next] : current;
+      });
+    },
+  }), []);
   const [breakModalVisible, setBreakModalVisible] = useState(false);
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [completeAppointmentVisible, setCompleteAppointmentVisible] = useState(false);
@@ -735,6 +761,20 @@ export default function DoctorDashboard({ navigation, route }) {
     setError(null);
     try {
       const list = await loadDoctorAppointmentFeed(doctorId);
+      // Local alert (with sound) for bookings that arrived since the last refresh.
+      alertNewBookings({
+        role: 'doctor',
+        userId: doctorId,
+        items: (Array.isArray(list) ? list : [])
+          .filter((apt) => ['pending', 'confirmed', 'booked'].includes(normalizeAppointmentStatus(apt)))
+          .map((apt) => {
+            const formatted = formatAppointment(apt);
+            const rawName = String(formatted.name || '').trim();
+            const who = rawName && rawName.toLowerCase() !== 'unknown' ? rawName : 'A patient';
+            const token = formatted.tokenNumber ? ` Token ${formatted.tokenNumber}.` : '';
+            return { id: formatted.id, body: `${who} booked an appointment with you.${token}` };
+          }),
+      }).catch((error) => console.warn('[Alerts] new booking check failed:', error?.message));
       const liveAppointmentList = list
         // Today's pending appointments stay in the queue even after their
         // slot time has passed — the doctor can still see a late patient.
@@ -1556,7 +1596,7 @@ export default function DoctorDashboard({ navigation, route }) {
 
     if (activeScreen === 'patients') {
       return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
           <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />
           <PatientsScreen onPatientPress={(patient) => { setSelectedListPatient(patient); openScreen('patientDetail'); }} />
           <DoctorBottomNavigation
@@ -1575,7 +1615,7 @@ export default function DoctorDashboard({ navigation, route }) {
 
     if (activeScreen === 'calendar') {
       return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
           <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />
           <CalendarAvailabilityScreen />
           <DoctorBottomNavigation
@@ -1618,7 +1658,7 @@ export default function DoctorDashboard({ navigation, route }) {
 
     if (activeScreen === 'profileQr') {
       return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
           <DoctorProfileQrScreen onBack={goBack} />
           {/* QR Code is the middle bottom tab, so the tab bar stays visible
               here like on Home / Patients / Calendar / Staff. */}
@@ -1679,7 +1719,7 @@ export default function DoctorDashboard({ navigation, route }) {
     if (activeScreen === 'staffManagement') {
       const staffSubscreenOpen = isCreateStaffOpen || isStaffProfileOpen;
       return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView style={styles.safeArea} edges={staffSubscreenOpen ? undefined : NAV_SCREEN_EDGES}>
           {!staffSubscreenOpen && <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />}
           <StaffManagementScreen onCreateStaffOpenChange={setIsCreateStaffOpen} onStaffProfileOpenChange={setIsStaffProfileOpen} />
           {!staffSubscreenOpen && (
@@ -1801,6 +1841,7 @@ export default function DoctorDashboard({ navigation, route }) {
               <AppIcon name="users" size={18} strokeWidth={2} color="#FFFFFF" />
             </View>
           </View>
+          <View {...queueSwipe.panHandlers}>
           <QueueTabs active={activeTab} onChange={setActiveTab} counts={tabCounts} />
 
           {visibleQueue.length === 0 ? (
@@ -1838,12 +1879,13 @@ export default function DoctorDashboard({ navigation, route }) {
               </View>
             ))
           )}
+          </View>
         </ScrollView>
       );
     };
 
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
         <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />
         {renderHomeBody()}
 
@@ -1853,6 +1895,7 @@ export default function DoctorDashboard({ navigation, route }) {
           onClose={() => setConsentModalVisible(false)}
           onStartConsultation={handleStartConsultation}
           onNext={handleNextPatient}
+          showNext={['pending', 'confirmed'].includes(selectedPatient?.status)}
           nextDisabled={!selectedPatient || Boolean(activeSession?.appt) || activeSession?.status === 'break' || selectedPatient?.status === 'skipped'}
           startBlockedText={
             selectedPatient && !canStartAppointment(selectedPatient)

@@ -866,7 +866,13 @@ export default function CalendarAvailabilityScreen() {
   };
 
   const generateAllSlots = () => {
+    if (!selectedClinic) {
+      Alert.alert('Select a clinic', 'Choose the clinic you want to create slots for, then tap Generate Slots.');
+      return;
+    }
     const final = [];
+    // Any time range (date or weekly) for this clinic on an open future day.
+    let hasRange = false;
     // Only today onwards: past dates (and today's slots whose time has gone)
     // can't be booked, so they never show in the preview.
     const nowDate = new Date();
@@ -885,18 +891,31 @@ export default function CalendarAvailabilityScreen() {
       }
       const ranges = (info.ranges || []).length ? info.ranges : weekly;
       const filtered = ranges.filter((r) => !r.clinicId || String(r.clinicId) === String(selectedClinic?.id));
+      if (filtered.length) hasRange = true;
       const slots = filtered.flatMap((r) => generateSlotsForRange(year, month, d, r));
       const unique = Array.from(new Map(slots.map((s) => [s.time, s])).values())
         .filter((slot) => !isToday || slot.time > nowTime)
         .sort((a, b) => a.time.localeCompare(b.time));
       if (unique.length) final.push({ date: dateKey, slots: unique });
     }
-    setSlotPreview(final);
     const lastDayStart = new Date(year, month, getDaysInMonth(month, year)).getTime();
-    if (!final.length && lastDayStart < todayStart) {
-      Alert.alert('Calendar', 'This month has already passed. Slots can only be generated for today and future dates.');
-    } else if (!final.length) {
-      Alert.alert('Calendar', `No valid time ranges found for ${selectedClinic?.name || 'the selected hospital'}. Please add Start Time, End Time and Slot Duration first.`);
+    if (lastDayStart < todayStart) {
+      setSlotPreview([]);
+      Alert.alert('Month already passed', 'Slots can only be generated for today and upcoming dates. Move to the current or a future month.');
+      return;
+    }
+    if (!hasRange) {
+      // Nothing to generate from: a preview of only blocked days would be empty noise.
+      setSlotPreview([]);
+      Alert.alert(
+        'Add a time range first',
+        `No time range is set for ${selectedClinic.name || 'this clinic'} yet. Select the date(s), add a Start Time, End Time and Slot Duration, then tap Generate Slots.`,
+      );
+      return;
+    }
+    setSlotPreview(final);
+    if (!final.some((day) => day.slots?.length)) {
+      Alert.alert('No upcoming slots', 'The time ranges set for this month have already passed. Add a range for a later time or date, then try again.');
     }
   };
 
@@ -931,11 +950,6 @@ export default function CalendarAvailabilityScreen() {
     setEditingTarget(null);
     setShowAddTimeModal(false);
     showToast('Availability cleared');
-  };
-
-  const saveDraft = () => {
-    saveLocalAvailability(getAllLocalRanges(), availabilityDateMap);
-    showToast('Draft saved on this device');
   };
 
   const selectClinic = (clinic) => {
@@ -1451,7 +1465,6 @@ export default function CalendarAvailabilityScreen() {
       <View style={s.bottomBar}>
         <View style={s.bottomActions}>
           <Pressable style={s.outlineBtn} onPress={() => setSlotPreview([])}><Text style={s.outlineBtnText}>Clear Preview</Text></Pressable>
-          <Pressable style={s.outlineBtn} onPress={saveDraft}><Text style={s.outlineBtnText}>Save Draft</Text></Pressable>
           <Pressable style={s.generateWrap} onPress={generateAllSlots}>
             <LinearGradient colors={doctorGradient} {...gradientDirection} style={s.generate}>
               <AppIcon name="calendar" size={15} color="#FFF" strokeWidth={2.2} />
@@ -1489,11 +1502,11 @@ export default function CalendarAvailabilityScreen() {
       </Modal>
 
       {/* Clinic dropdown */}
-      <Modal visible={showClinicDropdown} transparent animationType="slide" onRequestClose={() => setShowClinicDropdown(false)}>
-        {/* Signup-style keyboard handling: title and Close stay fixed, the
-            clinic list + new-clinic form scroll above the keyboard. */}
-        <KeyboardSheetOverlay style={s.modalOverlay}>
-          <KeyboardSheet style={s.modalSheet}>
+      <Modal visible={showClinicDropdown} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setShowClinicDropdown(false)}>
+        {/* Centred dialog. Signup-style keyboard handling: title and Close stay
+            fixed, the clinic list + new-clinic form scroll above the keyboard. */}
+        <KeyboardSheetOverlay style={[s.modalOverlay, s.centerOverlay]}>
+          <KeyboardSheet centered style={[s.modalSheet, s.centerSheet]}>
             <Text style={s.modalTitle}>Select Clinic</Text>
             <KeyboardSheetScroll style={s.sheetBody}>
               {clinics.map((clinic) => {
@@ -1914,6 +1927,9 @@ const s = createDoctorStyles({
   busyOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(255,255,255,0.45)', alignItems: 'center', justifyContent: 'center' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'flex-end' },
   modalSheet: { backgroundColor: '#FFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '88%' },
+  // Select Clinic: a card in the middle of the screen instead of a bottom sheet.
+  centerOverlay: { justifyContent: 'center', paddingHorizontal: 18 },
+  centerSheet: { borderRadius: 20, maxHeight: '80%', shadowColor: '#0F172A', shadowOpacity: 0.18, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12 },
   modalHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
   modalTitle: { fontSize: 17, fontWeight: '800', color: '#17243A' },
   modalScroll: { flexGrow: 0, flexShrink: 1 },

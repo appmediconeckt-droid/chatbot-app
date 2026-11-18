@@ -1,7 +1,3 @@
-// Full-screen prescription the patient opens from a doctor card on the
-// Prescriptions tab. Laid out like a real Rx pad: doctor letterhead, patient
-// details, diagnosis, the ℞ medicine list with timing chips, advice, tests,
-// follow-up and a signature footer.
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -33,8 +29,7 @@ import ConsultationPrescriptionDocument from './ConsultationPrescriptionDocument
 import { loadOwnProfileDetails } from '../../../../../../utils/patientProfileDetails';
 import { doctorRxToDocument, followUpText, medicineDuration, medicineTiming, testLine } from '../../../../../../utils/consultationPrescriptionDocument';
 
-// Patient-side screens use the green patient gradient; only the role badge
-// says whether a doctor or a psychiatrist wrote the prescription.
+
 const THEME = {
   gradient: PATIENT_GRADIENT,
   accent: '#006B2C',

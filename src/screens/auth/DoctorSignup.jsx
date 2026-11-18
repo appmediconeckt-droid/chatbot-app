@@ -14,8 +14,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import LinearGradient from 'react-native-linear-gradient';
 import AuthBackground from '../../theme/AuthBackground';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../components/common/DateOfBirthPicker';
+import { OptionSelectSheet } from '../../components/common/OptionSelect';
+import { DOCTOR_QUALIFICATIONS, DOCTOR_SPECIALIZATIONS } from '../../constants/professionalOptions';
 import CountryPhoneInput from '../../components/common/CountryPhoneInput';
+import CountryStateSelect from '../../components/common/CountryStateSelect';
 import PasswordRequirementChecklist from '../../components/common/PasswordRequirementChecklist';
 import {
   isValidMobileNumber,
@@ -49,7 +52,7 @@ import {
 import { clearStoredSession, enterAuthenticatedRoute, enterSignedInOnboarding } from '../../utils/authSession';
 const genderOptions = ['Male', 'Female', 'Other'];
 const consultationModes = ['Online', 'Offline', 'Both'];
-const languageOptions = ['Hindi', 'English', 'Gujarati', 'Marathi', 'Tamil', 'Telugu', 'Bengali', 'Punjabi'];
+const languageOptions = ['Hindi', 'English', 'Gujarati', 'Marathi', 'Tamil', 'Telugu', 'Bengali', 'Punjabi', 'Kannada', 'Malayalam', 'Odia', 'Urdu', 'Assamese'];
 const OTP_RESEND_SECONDS = 60;
 
 // ─────────────────────────── AUTH ───────────────────────────
@@ -132,6 +135,9 @@ const DoctorSignup = ({ navigation, route }) => {
     specialization: '',
     experience: '',
     location: '',
+    country: 'India',
+    state: '',
+    city: '',
     consultationMode: [],
     languages: [],
     aboutMe: '',
@@ -148,6 +154,8 @@ const DoctorSignup = ({ navigation, route }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState({ show: false, message: '', type: '' });
   const [showDateOfBirthPicker, setShowDateOfBirthPicker] = useState(false);
+  // Which dropdown (qualification / specialization) is open, if any.
+  const [optionField, setOptionField] = useState(null);
 
   // Email verification — the backend's complete-registration endpoint rejects
   // signup unless it receives a valid emailVerificationToken from
@@ -248,6 +256,9 @@ const DoctorSignup = ({ navigation, route }) => {
     if (!formData.qualification) next.qualification = 'Qualification required';
     if (!formData.specialization) next.specialization = 'Specialization required';
     if (!formData.experience) next.experience = 'Experience required';
+    if (!formData.country) next.country = 'Country required';
+    if (!formData.state) next.state = 'State required';
+    if (!formData.city) next.city = 'City required';
     if (formData.consultationMode.length === 0) next.consultationMode = 'Select mode';
     if (!formData.aboutMe) next.aboutMe = 'About me required';
 
@@ -326,7 +337,7 @@ const DoctorSignup = ({ navigation, route }) => {
         qualification: formData.qualification.trim(),
         specialization: formData.specialization.trim(),
         experience: formData.experience,
-        location: formData.location.trim(),
+        location: [formData.city, formData.state, formData.country].filter(Boolean).join(', '),
         aboutMe: formData.aboutMe.trim(),
         password: formData.password,
         confirmPassword: formData.confirmPassword,
@@ -561,6 +572,127 @@ const DoctorSignup = ({ navigation, route }) => {
     </Animated.View>
   );
 
+  // Qualification / Specialization: a dropdown of choices with "Other".
+  const renderSelect = (index, name, icon, placeholder, options) => (
+    <Animated.View key={`doctor-input-${name}`} style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
+      <TouchableOpacity style={styles.inputWrapper} onPress={() => setOptionField(name)} activeOpacity={0.85}>
+        <Icon name={icon} size={20} color="#64748b" style={styles.inputIcon} />
+        <Text
+          translate={formData[name] ? false : undefined}
+          numberOfLines={1}
+          style={[styles.datePickerText, !formData[name] && styles.datePickerPlaceholder]}
+        >
+          {formData[name] || placeholder}
+        </Text>
+        <Icon name="chevron-down" size={20} color="#94a3b8" />
+      </TouchableOpacity>
+      <OptionSelectSheet
+        visible={optionField === name}
+        onClose={() => setOptionField(null)}
+        title={placeholder}
+        options={options}
+        value={formData[name]}
+        onChange={(value) => handleChange(name, value)}
+        accentColor={CLINICIAN.primary}
+      />
+      {errors[name] && <Text style={styles.errorText}>{errors[name]}</Text>}
+    </Animated.View>
+  );
+
+
+  // Languages / consultation mode: a dropdown field like the others, instead
+  // of a row of tags. `multiple` keeps an array; single mode stores [value].
+  const renderListSelect = (index, name, icon, placeholder, options, { multiple = true, searchable = true, allowOther = true } = {}) => {
+    const list = Array.isArray(formData[name]) ? formData[name] : [];
+    return (
+      <Animated.View key={`doctor-list-${name}`} style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
+        <TouchableOpacity style={styles.inputWrapper} onPress={() => setOptionField(name)} activeOpacity={0.85}>
+          <Icon name={icon} size={20} color="#64748b" style={styles.inputIcon} />
+          {!list.length ? (
+            <Text numberOfLines={1} style={[styles.datePickerText, styles.datePickerPlaceholder]}>{placeholder}</Text>
+          ) : multiple ? (
+            <View style={styles.listChips}>
+              {list.slice(0, 2).map((item) => (
+                <View key={item} style={styles.listChip}>
+                  <Text translate={false} numberOfLines={1} style={styles.listChipText}>{item}</Text>
+                </View>
+              ))}
+              {list.length > 2 && (
+                <View style={styles.listChip}>
+                  <Text translate={false} style={styles.listChipText}>{`+${list.length - 2}`}</Text>
+                </View>
+              )}
+            </View>
+          ) : (
+            <Text translate={false} numberOfLines={1} style={styles.datePickerText}>{t(list[0])}</Text>
+          )}
+          <Icon name="chevron-down" size={22} color="#94a3b8" />
+        </TouchableOpacity>
+        <OptionSelectSheet
+          visible={optionField === name}
+          onClose={() => setOptionField(null)}
+          title={placeholder}
+          options={options}
+          value={multiple ? list : list[0] || ''}
+          onChange={(value) => {
+            setFormData((prev) => ({ ...prev, [name]: multiple ? value : (value ? [value] : []) }));
+            if (errors[name]) setErrors((prev) => ({ ...prev, [name]: '' }));
+          }}
+          multiple={multiple}
+          searchable={searchable}
+          allowOther={allowOther}
+          searchPlaceholder={t('Search')}
+          accentColor={CLINICIAN.primary}
+        />
+        {errors[name] && <Text style={styles.errorText}>{errors[name]}</Text>}
+      </Animated.View>
+    );
+  };
+
+  const renderLocationSelects = (index) => (
+    <Animated.View key="doctor-location-selects" style={[styles.inputField, styles.locationFields, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
+      <CountryStateSelect
+        kind="country"
+        value={formData.country}
+        onChange={(country) => setFormData((prev) => ({ ...prev, country, state: '', city: '', location: '' }))}
+        placeholder={t('Country')}
+        style={styles.inputWrapper}
+        textStyle={styles.datePickerText}
+        accentColor={CLINICIAN.primary}
+        icon="earth"
+        chevronColor="#94a3b8"
+      />
+      {errors.country && <Text style={styles.errorText}>{errors.country}</Text>}
+      <CountryStateSelect
+        kind="state"
+        country={formData.country}
+        value={formData.state}
+        onChange={(state) => setFormData((prev) => ({ ...prev, state, city: '', location: '' }))}
+        placeholder={t('State')}
+        style={styles.inputWrapper}
+        textStyle={styles.datePickerText}
+        accentColor={CLINICIAN.primary}
+        icon="map-outline"
+        chevronColor="#94a3b8"
+      />
+      {errors.state && <Text style={styles.errorText}>{errors.state}</Text>}
+      <CountryStateSelect
+        kind="city"
+        country={formData.country}
+        state={formData.state}
+        value={formData.city}
+        onChange={(city) => setFormData((prev) => ({ ...prev, city, location: city }))}
+        placeholder={t('City')}
+        style={styles.inputWrapper}
+        textStyle={styles.datePickerText}
+        accentColor={CLINICIAN.primary}
+        icon="city-variant-outline"
+        chevronColor="#94a3b8"
+      />
+      {errors.city && <Text style={styles.errorText}>{errors.city}</Text>}
+    </Animated.View>
+  );
+
   const renderDateOfBirthInput = (index) => (
     <Animated.View key="doctor-input-dob" style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
       <TouchableOpacity style={styles.inputWrapper} onPress={() => setShowDateOfBirthPicker(true)} activeOpacity={0.85}>
@@ -571,12 +703,12 @@ const DoctorSignup = ({ navigation, route }) => {
         <Icon name="chevron-down" size={20} color="#94a3b8" />
       </TouchableOpacity>
       {showDateOfBirthPicker && (
-        <DateTimePicker
+        <DateOfBirthPicker
           value={getDatePickerValue(formData.dateOfBirth)}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           maximumDate={new Date()}
+          accentColor={CLINICIAN.primary}
           onChange={handleDateOfBirthChange}
+          onClose={() => setShowDateOfBirthPicker(false)}
         />
       )}
       {errors.dateOfBirth && <Text style={styles.errorText}>{errors.dateOfBirth}</Text>}
@@ -687,31 +819,12 @@ const DoctorSignup = ({ navigation, route }) => {
                           ))}
                         </View>
                       </Animated.View>
-                      {renderInput(7, 'qualification', 'school-outline', t('Medical Qualification'))}
-                      {renderInput(8, 'specialization', 'certificate-outline', t('Medical Specialization'))}
+                      {renderSelect(7, 'qualification', 'school-outline', t('Medical Qualification'), DOCTOR_QUALIFICATIONS)}
+                      {renderSelect(8, 'specialization', 'certificate-outline', t('Medical Specialization'), DOCTOR_SPECIALIZATIONS)}
                       {renderInput(9, 'experience', 'briefcase-clock-outline', t('Years of Experience'), { keyboardType: 'number-pad', maxLength: 2 })}
-                      {renderInput(10, 'location', 'map-marker-radius-outline', t('City'))}
-                      <Animated.View key="mode-section" style={{ opacity: fieldAnims[11] }}>
-                        <Text style={styles.sectionLabel}>{t('Consultation Mode')}</Text>
-                        <View style={styles.tagRow}>
-                          {consultationModes.map((m) => (
-                            <TouchableOpacity key={m} style={[styles.tag, formData.consultationMode.includes(m) && styles.tagSelected]} onPress={() => toggleListItem('consultationMode', m)}>
-                              <Text style={[styles.tagText, formData.consultationMode.includes(m) && styles.tagTextSelected]}>{t(m)}</Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-                        {errors.consultationMode && <Text style={styles.errorText}>{errors.consultationMode}</Text>}
-                      </Animated.View>
-                      <Animated.View key="lang-section" style={{ opacity: fieldAnims[12] }}>
-                        <Text style={styles.sectionLabel}>{t('Languages')}</Text>
-                        <View style={styles.tagRow}>
-                          {languageOptions.map((l) => (
-                            <TouchableOpacity key={l} style={[styles.tag, formData.languages.includes(l) && styles.tagSelected]} onPress={() => toggleListItem('languages', l)}>
-                              <Text style={[styles.tagText, formData.languages.includes(l) && styles.tagTextSelected]}>{t(l)}</Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-                      </Animated.View>
+                      {renderLocationSelects(10)}
+                      {renderListSelect(11, 'consultationMode', 'monitor-cellphone', t('Consultation Mode'), consultationModes, { multiple: false, searchable: false, allowOther: false })}
+                      {renderListSelect(12, 'languages', 'web', t('Languages'), languageOptions)}
                       {renderInput(13, 'aboutMe', 'account-details-outline', t('About Me'), { multiline: true })}
                     </>
                   ) : (
@@ -916,6 +1029,7 @@ const styles = createDoctorStyles({
   formPanel: { gap: 10 },
   signupFormPanel: { paddingBottom: 18 },
   inputField: { width: '100%' },
+  locationFields: { gap: 10 },
   inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f8fafc', borderRadius: 18, paddingHorizontal: 16, height: 58, borderWidth: 1.5, borderColor: '#f1f5f9' },
   phoneInputWrapper: { height: 58, paddingHorizontal: 16 },
   inputWrapperFocused: { borderColor: CLINICIAN.primary, backgroundColor: '#ffffff' },
@@ -930,6 +1044,9 @@ const styles = createDoctorStyles({
   passwordHint: { color: '#64748b', fontSize: 11, lineHeight: 15, marginTop: 4, marginLeft: 16, fontWeight: '600' },
   passwordChecklist: { marginLeft: 16, marginRight: 4 },
   sectionLabel: { fontSize: 11, fontWeight: '800', color: '#94a3b8', textTransform: 'uppercase', marginBottom: 4 },
+  listChips: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' },
+  listChip: { maxWidth: 120, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' },
+  listChipText: { fontSize: 14, fontWeight: '600', color: '#1e293b' },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
   tag: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: '#f1f5f9', borderWidth: 1.5, borderColor: 'transparent' },
   tagSelected: { backgroundColor: '#F0FDFA', borderColor: CLINICIAN.primary },

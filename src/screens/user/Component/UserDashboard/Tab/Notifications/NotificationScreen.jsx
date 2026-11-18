@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   Image,
+  DeviceEventEmitter,
 } from 'react-native';
 import Text from '../../../../../../components/TranslatedText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +18,10 @@ import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import axiosInstance from '../../../../../../axiosConfig';
 import socketService from '../../../../../../services/socketService';
+import {
+  LOCAL_NOTIFICATION_EVENT, isLocalNotificationId, markAllLocalNotificationsRead,
+  markLocalNotificationRead, mergeWithLocalNotifications, removeLocalNotification,
+} from '../../../../../../services/localNotifications';
 import LinearGradient from 'react-native-linear-gradient';
 import PATIENT, {
   PATIENT_GRADIENT,
@@ -125,7 +130,7 @@ const NotificationScreen = ({ onClose, onAction }) => {
         : Array.isArray(payload?.data)
         ? payload.data
         : [];
-      const normalized = list.map(normalize).sort(
+      const normalized = (await mergeWithLocalNotifications(list)).map(normalize).sort(
         (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
       );
       setItems(normalized);
@@ -172,6 +177,11 @@ const NotificationScreen = ({ onClose, onAction }) => {
       }
     })();
 
+    const localSub = DeviceEventEmitter.addListener(LOCAL_NOTIFICATION_EVENT, () => {
+      if (mounted) fetchNotifications({ silent: true });
+    });
+    unsubs.push(() => localSub.remove());
+
     return () => {
       mounted = false;
       unsubs.forEach((off) => { try { off(); } catch {} });
@@ -190,6 +200,7 @@ const NotificationScreen = ({ onClose, onAction }) => {
   const markRead = async (id) => {
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
     try {
+      if (isLocalNotificationId(id)) { await markLocalNotificationRead(id); return; }
       await axiosInstance.patch(`/api/notifications/${id}/read`);
     } catch (e) {
       console.warn('markRead failed', e?.message);
@@ -200,6 +211,7 @@ const NotificationScreen = ({ onClose, onAction }) => {
     if (unreadCount === 0) return;
     setItems((prev) => prev.map((n) => ({ ...n, read: true })));
     try {
+      await markAllLocalNotificationsRead();
       await axiosInstance.patch('/api/notifications/read-all');
     } catch (e) {
       console.warn('markAllRead failed', e?.message);
@@ -210,6 +222,7 @@ const NotificationScreen = ({ onClose, onAction }) => {
     const prev = items;
     setItems((cur) => cur.filter((n) => n.id !== id));
     try {
+      if (isLocalNotificationId(id)) { await removeLocalNotification(id); return; }
       await axiosInstance.delete(`/api/notifications/${id}`);
     } catch (e) {
       console.warn('delete failed', e?.message);

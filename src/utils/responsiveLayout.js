@@ -19,7 +19,9 @@ export function getResponsiveLayout(width, height) {
 }
 
 export function getGridLayout(width, minItemWidth = 320, maxColumns = 3, gap = 16) {
-  const available = Math.max(0, width);
-  const columns = Math.max(1, Math.min(maxColumns, Math.floor((available + gap) / (minItemWidth + gap))));
+  const available = Number.isFinite(width) ? Math.max(0, width) : 0;
+  const step = minItemWidth + gap;
+  const fit = step > 0 ? Math.floor((available + gap) / step) : maxColumns;
+  const columns = Math.max(1, Math.min(maxColumns, fit));
   return { columns, itemWidth: Math.max(0, (available - gap * (columns - 1)) / columns) };
 }

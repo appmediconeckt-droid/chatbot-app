@@ -6,7 +6,7 @@
 // The LED page lives on the backend root at `ledPath` (/display/clinic/:id).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, AppState, FlatList, Image, Linking, Modal, Platform, Pressable, Share, TextInput, View,
+  ActivityIndicator, AppState, FlatList, Image, Linking, Modal, NativeModules, Platform, Pressable, Share, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '../../../../components/TranslatedText';
@@ -165,12 +165,47 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
     }
   };
 
-  const shareQr = () => {
-    if (!selected?.walkinQrUrl) return;
-    Share.share({
-      title: selected.clinic?.name,
-      message: `Scan or open this link to join today's queue at ${selected.clinic?.name}.\n${publicWalkinUrl(selected.walkinQrUrl)}`,
-    }).catch(() => {});
+  // Shares the QR as an image card (clinic name, QR, "scan" caption), the way
+  // payment apps share a QR — WhatsApp gets the picture with the link as its
+  // caption. Older native builds without shareQrCard fall back to the link.
+  const shareQr = async () => {
+    if (!selected) return;
+    const clinicName = selected.clinic?.name || 'Clinic';
+    const link = selected.walkinQrUrl ? publicWalkinUrl(selected.walkinQrUrl) : '';
+    const message = `Scan this QR to book your walk-in token at ${clinicName}.${link ? `\nOr open: ${link}` : ''}`;
+    const shareLink = () => {
+      if (!link) return;
+      Share.share({ title: clinicName, message }).catch(() => {});
+    };
+    const base64 = String(selected.walkinQrCode || '').split(',')[1];
+    const native = NativeModules.PdfFileOpener;
+    if (Platform.OS !== 'android' || !base64 || !native?.shareQrCard) {
+      shareLink();
+      return;
+    }
+    try {
+      const safeName = String(clinicName).replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'clinic';
+      const qrPath = `${RNFS.CachesDirectoryPath}/${safeName}-qr-raw.png`;
+      await RNFS.writeFile(qrPath, base64, 'base64');
+      await native.shareQrCard({
+        qrPath,
+        brand: 'Humaeli',
+        clinicName,
+        doctorName: selected.doctor?.name || '',
+        room: selected.clinic?.room ? String(selected.clinic.room) : '',
+        caption: "Scan to join today's queue",
+        hint: 'Open your phone camera or any QR scanner and point it at the code.',
+        footer: 'Walk-in booking · Powered by Humaeli',
+        gradientFrom: CLINICIAN_GRADIENT[0],
+        gradientTo: CLINICIAN_GRADIENT[1],
+        fileName: `${safeName}-walkin-qr`,
+        title: 'Share clinic QR',
+        message,
+      });
+    } catch (err) {
+      console.warn('Clinic QR share error:', err?.message);
+      shareLink();
+    }
   };
 
   const openUrl = (url) => {

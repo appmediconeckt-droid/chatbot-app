@@ -8,7 +8,8 @@ import Text from '../../../../components/TranslatedText';
 import { colors, typography, createDoctorStyles } from '../theme';
 
 // Cancelled = not seen before their session ended (no-show) or cancelled.
-const tabs = ['Pending', 'In Progress', 'Next', 'Completed', 'Cancelled'];
+export const QUEUE_TABS = ['Pending', 'In Progress', 'Next', 'Completed', 'Cancelled'];
+const tabs = QUEUE_TABS;
 
 export default function QueueTabs({ active, onChange, counts = {} }) {
   return (

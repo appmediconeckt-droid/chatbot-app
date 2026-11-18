@@ -8,7 +8,7 @@ import React, { useRef, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import LinearGradient from 'react-native-linear-gradient';
 import AppIcon from '../icons/AppIcon';
 import { createDoctorStyles } from '../theme';
@@ -65,6 +65,25 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
     return true;
   });
 
+  // Android: open the native dialog imperatively. The mounted <DateTimePicker>
+  // re-fired onChange with its original value after a pick, so a chosen date
+  // (e.g. the 31st) jumped back to the saved one. Only a confirmed pick ('set')
+  // changes the date; cancel keeps what was there.
+  const openDatePicker = () => {
+    if (Platform.OS !== 'android') {
+      setShowDatePicker(true);
+      return;
+    }
+    DateTimePickerAndroid.open({
+      value: pickerDate(followUpDate),
+      mode: 'date',
+      minimumDate: editing ? undefined : new Date(),
+      onChange: (event, selected) => {
+        if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected));
+      },
+    });
+  };
+
   const save = async () => {
     if (!patientId || !followUpDate) {
       Alert.alert('Missing information', 'Please select patient and follow-up date');
@@ -110,12 +129,19 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
       </View>
       <ScrollView ref={kbScrollRef} contentContainerStyle={[s.content, kbInset > 0 && { paddingBottom: kbInset + 24 }]} onScroll={kbOnScroll} onLayout={kbOnLayout} onFocusCapture={kbFocus} scrollEventThrottle={16} keyboardShouldPersistTaps="handled">
         <Label text="PATIENT" />
-        <Select
-          value={patientLabel}
-          placeholder="Select patient"
-          icon="search"
-          onPress={editing ? undefined : () => setOpen(open === 'patient' ? null : 'patient')}
-        />
+        {editing ? (
+          // The patient of a saved follow-up can't change: plain read-only
+          // field, no search icon or dropdown arrow.
+          <View style={[s.inputBox, s.readOnlyBox]}>
+            <Text translate={false} numberOfLines={1} style={s.selectText}>{patientLabel || 'Patient'}</Text>
+          </View>
+        ) : (
+          <Select
+            value={patientLabel}
+            placeholder="Select patient"
+            onPress={() => setOpen(open === 'patient' ? null : 'patient')}
+          />
+        )}
         {!editing && open === 'patient' && (
           patients.length === 0 ? (
             <View style={s.options}><Text style={s.emptyOption}>No patients found in your appointments yet.</Text></View>
@@ -134,18 +160,18 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
           <Text translate={false} style={s.hint}>Issue: {selectedPatient.issue}</Text>
         )}
         <Label text="DATE" />
-        <Pressable onPress={() => setShowDatePicker(true)} style={s.inputBox}>
+        <Pressable onPress={openDatePicker} style={s.inputBox}>
           <AppIcon name="calendar" size={17} color="#667085" />
-          <Text style={[s.selectText, !followUpDate && s.placeholder]}>{followUpDate ? displayDate(followUpDate) : 'Select date'}</Text>
+          <Text translate={followUpDate ? false : undefined} style={[s.selectText, !followUpDate && s.placeholder]}>{followUpDate ? displayDate(followUpDate) : 'Select date'}</Text>
         </Pressable>
-        {showDatePicker && (
+        {/* iOS only — Android uses DateTimePickerAndroid.open (see openDatePicker). */}
+        {Platform.OS === 'ios' && showDatePicker && (
           <DateTimePicker
             value={pickerDate(followUpDate)}
             mode="date"
-            display={Platform.OS === 'ios' ? 'inline' : 'default'}
+            display="inline"
             minimumDate={editing ? undefined : new Date()}
             onChange={(_event, selected) => {
-              if (Platform.OS === 'android') setShowDatePicker(false);
               if (selected) setFollowUpDate(formatLocalDateKey(selected));
             }}
           />
@@ -196,8 +222,9 @@ function Select({ value, placeholder, onPress, icon }) {
   return (
     <Pressable onPress={onPress} style={s.inputBox}>
       {icon && <AppIcon name={icon} size={17} color="#667085" />}
-      <Text translate={false} style={[s.selectText, !value && s.placeholder]}>{value || placeholder}</Text>
-      <Text style={s.chevron}>⌄</Text>
+      <Text translate={value ? false : undefined} numberOfLines={1} style={[s.selectText, s.selectFill, !value && s.placeholder]}>{value || placeholder}</Text>
+      {/* Vector chevron: the "⌄" glyph sat low and looked off-centre. */}
+      <AppIcon name="chevron-down" size={18} color="#667085" strokeWidth={2.2} />
     </Pressable>
   );
 }
@@ -212,7 +239,8 @@ const s = createDoctorStyles({
   input: { flex: 1, fontSize: 15, color: '#17243A', paddingVertical: 0, marginLeft: 8 },
   selectText: { fontSize: 15, color: '#17243A', marginLeft: 4 },
   placeholder: { color: '#526078' },
-  chevron: { marginLeft: 'auto', fontSize: 17, color: '#667085' },
+  readOnlyBox: { backgroundColor: '#F8FAFC', borderColor: '#D8DFE9' },
+  selectFill: { flex: 1, marginRight: 8 },
   options: { backgroundColor: '#FFF', borderWidth: 1, borderColor: '#C8D1DF', borderRadius: 7, marginTop: 4, overflow: 'hidden', zIndex: 3 },
   option: { minHeight: 46, paddingVertical: 6, justifyContent: 'center', paddingHorizontal: 13, borderBottomWidth: 1, borderBottomColor: '#EEF1F5' },
   optionText: { fontSize: 14, color: '#344054' },

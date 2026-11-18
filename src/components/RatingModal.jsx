@@ -1,10 +1,12 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Modal,
   TouchableOpacity,
   Image,
   ActivityIndicator,
+  Animated,
+  Easing,
   StyleSheet,
 } from "react-native";
 import TextInput from './TranslatedTextInput';
@@ -18,6 +20,9 @@ import { KeyboardSheetOverlay } from './common/KeyboardSheet';
 
 // Short helper labels shown under the stars to make the choice feel rewarding.
 const STAR_LABELS = ["", "Poor", "Fair", "Good", "Very good", "Excellent"];
+const REVIEW_MAX = 500;
+// The thank-you screen closes itself after this long (Done closes it sooner).
+const SUCCESS_AUTO_CLOSE_MS = 4000;
 
 // Same gradient and direction as the wallet balance card - this modal only ever
 // renders on the user side (RatingPrompt is mounted in UserDashboard).
@@ -42,11 +47,13 @@ const GRADIENT_END = { x: 1, y: 0.5 };
  *   counselorName    string
  *   counselorPhoto   string|null
  *   submitting       bool
- *   success          bool      show success state after submit
+ *   success          bool      show the thank-you screen after submit
  *   onSubmit         ({ rating, review }) => void
  *   onRemindLater    () => void
  *   onNeverAskAgain  () => void
  *   onClose          () => void   (X / back = remind later by default)
+ *   onDone           () => void   closes the thank-you screen (Done, back, or
+ *                                  by itself after a few seconds)
  *   professionalType 'consultant' | 'doctor' | 'clinic'   (title wording)
  *   error            string    shown above Submit (e.g. the server refused)
  * Remind later / Never ask again only show when their handlers are passed —
@@ -62,6 +69,7 @@ const RatingModal = ({
   onRemindLater,
   onNeverAskAgain,
   onClose,
+  onDone,
   professionalType = "consultant",
   error = "",
 }) => {
@@ -69,10 +77,11 @@ const RatingModal = ({
   const [rating, setRating] = useState(0);
   const [review, setReview] = useState("");
   const [reviewFocused, setReviewFocused] = useState(false);
+  const isClinic = professionalType === "clinic";
 
   // Resolve once: the raw value may be a Cloudinary object with no usable URL,
   // in which case we must fall through to the initials avatar.
-  const photoUri = toImageUri(counselorPhoto);
+  const photoUri = isClinic ? null : toImageUri(counselorPhoto);
 
   const initials = (counselorName || "C")
     .split(" ")
@@ -89,29 +98,31 @@ const RatingModal = ({
     onSubmit?.({ rating, review });
   };
 
+  const handleBack = () => {
+    if (busy) return;
+    if (success) onDone?.();
+    else onClose?.();
+  };
+
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={() => !busy && onClose?.()}
+      onRequestClose={handleBack}
     >
       {/* Lifts the dialog above the keyboard (edge-to-edge modals don't resize). */}
         <KeyboardSheetOverlay style={styles.overlay}>
         <View style={styles.card}>
           {success ? (
-            <View style={styles.successWrap}>
-              <LinearGradient
-                colors={GREEN_GRADIENT}
-                start={GRADIENT_START}
-                end={GRADIENT_END}
-                style={styles.successBadge}
-              >
-                <Ionicons name="checkmark" size={34} color="#fff" />
-              </LinearGradient>
-              <Text style={styles.title}>{t('Thank you!')}</Text>
-              <Text style={styles.subtitle}>{t('Your rating has been submitted.')}</Text>
-            </View>
+            <ThankYou
+              t={t}
+              rating={rating}
+              review={review.trim()}
+              name={counselorName}
+              isClinic={isClinic}
+              onDone={onDone}
+            />
           ) : (
             <>
               {/* Close = remind later */}
@@ -119,11 +130,12 @@ const RatingModal = ({
                 style={styles.closeBtn}
                 onPress={() => !busy && onClose?.()}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityLabel={t('Close')}
               >
                 <Ionicons name="close" size={22} color="#9AA5B1" />
               </TouchableOpacity>
 
-              {/* Avatar */}
+              {/* Avatar (a clinic has no photo: its building icon instead) */}
               <View style={styles.avatarWrap}>
                 {photoUri ? (
                   <Image source={{ uri: photoUri }} style={styles.avatar} />
@@ -134,13 +146,17 @@ const RatingModal = ({
                     end={GRADIENT_END}
                     style={[styles.avatar, styles.avatarFallback]}
                   >
-                    <Text style={styles.avatarText}>{initials}</Text>
+                    {isClinic ? (
+                      <Ionicons name="business" size={28} color="#fff" />
+                    ) : (
+                      <Text style={styles.avatarText}>{initials}</Text>
+                    )}
                   </LinearGradient>
                 )}
               </View>
 
               <Text style={styles.title}>
-                {professionalType === "clinic"
+                {isClinic
                   ? t('Rate the clinic')
                   : professionalType === "doctor" ? t('Rate your doctor') : t('Rate your consultant')}
               </Text>
@@ -172,10 +188,11 @@ const RatingModal = ({
                 onFocus={() => setReviewFocused(true)}
                 onBlur={() => setReviewFocused(false)}
                 multiline
-                maxLength={500}
+                maxLength={REVIEW_MAX}
                 textAlignVertical="top"
                 editable={!busy}
               />
+              <Text translate={false} style={styles.counter}>{review.length}/{REVIEW_MAX}</Text>
 
               {!!error && <Text style={styles.errorText}>{error}</Text>}
 
@@ -229,6 +246,101 @@ const RatingModal = ({
     </Modal>
   );
 };
+
+// The thank-you screen: an animated tick, who was rated, the stars and review
+// that were sent, and Done. A thin bar counts down the automatic close.
+function ThankYou({ t, rating, review, name, isClinic, onDone }) {
+  const badge = useRef(new Animated.Value(0)).current;
+  const content = useRef(new Animated.Value(0)).current;
+  const countdown = useRef(new Animated.Value(1)).current;
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
+  useEffect(() => {
+    // Tick and details together: a sequence waited for the spring to fully
+    // settle (1–2 s) before the details faded in, so only the tick showed.
+    Animated.parallel([
+      Animated.spring(badge, { toValue: 1, friction: 7, tension: 140, useNativeDriver: true }),
+      Animated.timing(content, { toValue: 1, duration: 220, delay: 60, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]).start();
+    const bar = Animated.timing(countdown, {
+      toValue: 0,
+      duration: SUCCESS_AUTO_CLOSE_MS,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    });
+    bar.start();
+    const timer = setTimeout(() => doneRef.current?.(), SUCCESS_AUTO_CLOSE_MS);
+    return () => { clearTimeout(timer); bar.stop(); };
+  }, [badge, content, countdown]);
+
+  const rise = content.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
+  const label = STAR_LABELS[rating] || '';
+
+  return (
+    <View style={styles.successWrap}>
+      {/* Tick with two soft rings */}
+      <Animated.View style={[styles.successHalo, { transform: [{ scale: badge }], opacity: badge }]}>
+        <View style={styles.successHaloInner}>
+          <LinearGradient colors={GREEN_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.successBadge}>
+            <Ionicons name="checkmark" size={38} color="#fff" />
+          </LinearGradient>
+        </View>
+      </Animated.View>
+
+      <Animated.View style={[styles.successBody, { opacity: content, transform: [{ translateY: rise }] }]}>
+        <Text style={styles.successTitle}>{t('Thank you for your feedback!')}</Text>
+        <Text style={styles.successSubtitle}>
+          {t('Your rating for')}{" "}
+          <Text translate={false} style={styles.counselorName}>{name}</Text>
+          {" "}{t('has been submitted.')}
+        </Text>
+
+        {/* What was sent */}
+        <View style={styles.summary}>
+          <Text style={styles.summaryLabel}>{t('YOUR RATING')}</Text>
+          <View style={styles.summaryStars}>
+            <StarRating rating={rating} size={26} showValue={false} />
+          </View>
+          {!!label && (
+            <View style={styles.summaryChip}>
+              <Text style={styles.summaryChipText}>{t(label)}</Text>
+              <Text translate={false} style={styles.summaryChipScore}>{`  ·  ${rating}/5`}</Text>
+            </View>
+          )}
+          {!!review && (
+            <View style={styles.quote}>
+              <Ionicons name="chatbox-ellipses-outline" size={15} color="#4B7A5C" style={styles.quoteIcon} />
+              <Text translate={false} style={styles.quoteText} numberOfLines={3}>{`“${review}”`}</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.helpRow}>
+          <Ionicons name="heart-outline" size={14} color="#64748B" />
+          <Text style={styles.helpText}>
+            {isClinic
+              ? t('Your feedback helps the clinic improve and helps other patients choose with confidence.')
+              : t('Your feedback helps improve care and helps other patients choose with confidence.')}
+          </Text>
+        </View>
+
+        <TouchableOpacity style={styles.submitBtn} onPress={() => onDone?.()} activeOpacity={0.85} accessibilityLabel={t('Done')}>
+          <LinearGradient colors={GREEN_GRADIENT} start={GRADIENT_START} end={GRADIENT_END} style={styles.submitInner}>
+            <Text style={styles.submitText}>{t('Done')}</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+
+        {/* Auto-close countdown */}
+        <View style={styles.countdownTrack}>
+          <Animated.View
+            style={[styles.countdownBar, { width: countdown.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]}
+          />
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   overlay: {
@@ -318,12 +430,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     color: "#1F2937",
-    marginBottom: 16,
     backgroundColor: "#F8FAFB",
   },
   inputFocused: {
     borderColor: "#01CE54",
     backgroundColor: "#fff",
+  },
+  counter: {
+    alignSelf: "flex-end",
+    fontSize: 11,
+    color: "#9AA5B1",
+    marginTop: 4,
+    marginBottom: 12,
   },
   errorText: {
     width: "100%",
@@ -370,17 +488,147 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
   },
+
+  // Thank-you screen
   successWrap: {
+    width: "100%",
     alignItems: "center",
-    paddingVertical: 24,
+    paddingTop: 4,
   },
-  successBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+  successHalo: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    backgroundColor: "#EAF8EF",
     alignItems: "center",
     justifyContent: "center",
+    marginBottom: 16,
+  },
+  successHaloInner: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: "#D3F1DE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  successBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#006B2C",
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  successBody: {
+    width: "100%",
+    alignItems: "center",
+  },
+  successTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: "#111827",
+    textAlign: "center",
+    marginBottom: 6,
+  },
+  successSubtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: "#526071",
+    textAlign: "center",
+    marginBottom: 16,
+  },
+  summary: {
+    width: "100%",
+    alignItems: "center",
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: "#F6FBF8",
+    borderWidth: 1,
+    borderColor: "#DCEFE3",
     marginBottom: 14,
+  },
+  summaryLabel: {
+    fontSize: 10.5,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+    color: "#4B7A5C",
+    marginBottom: 8,
+  },
+  summaryStars: {
+    marginBottom: 8,
+  },
+  summaryChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "#FFF7E6",
+    borderWidth: 1,
+    borderColor: "#FDE3A7",
+  },
+  summaryChipText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#B7791F",
+  },
+  summaryChipScore: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#B7791F",
+  },
+  quote: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#DCEFE3",
+  },
+  quoteIcon: {
+    marginTop: 2,
+  },
+  quoteText: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontStyle: "italic",
+    color: "#334155",
+  },
+  helpRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    marginBottom: 16,
+    paddingHorizontal: 2,
+  },
+  helpText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#64748B",
+  },
+  countdownTrack: {
+    width: "100%",
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: "#EEF2F6",
+    marginTop: 12,
+    overflow: "hidden",
+  },
+  countdownBar: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: "#01CE54",
   },
 });
 

@@ -17,8 +17,13 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import LinearGradient from 'react-native-linear-gradient';
 import axiosInstance from '../../../../../../axiosConfig';
 import PATIENT from '../../../../../../theme/palette';
-import useLanguageRender from '../../../../../../hooks/useLanguageRender';
+import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import displayLocale from '../../../../../../utils/displayLocale';
+import {
+  loadUnverifiedTopups,
+  reconcileUnverifiedTopups,
+  withoutAbandonedTopups,
+} from '../../../../../../utils/walletTopupStatus';
 
 const FILTERS = [
   { id: 'All', label: 'All' },
@@ -44,8 +49,7 @@ const statusStyle = (status) => {
   const s = String(status || '').toLowerCase();
   if (s === 'completed') return { label: 'COMPLETED', color: '#10b981' };
   if (s === 'pending') return { label: 'PENDING', color: '#f59e0b' };
-  if (s === 'failed') return { label: 'FAILED', color: '#ef4444' };
-  return { label: s.toUpperCase() || 'UNKNOWN', color: '#94a3b8' };
+  if (s === 'failed') return { label: 'FAILED', color: '#ef4444' };  return { label: s.toUpperCase() || 'UNKNOWN', color: '#94a3b8' };
 };
 
 const TransactionsHistory = ({ navigation }) => {
@@ -77,7 +81,12 @@ const TransactionsHistory = ({ navigation }) => {
     const params = { page, limit: PAGE_SIZE };
     const q = searchQuery.trim();
     if (q) params.search = q;
-    if (activeFilter === 'Added') params.type = 'credit';
+    // "Added" means money that actually reached the wallet, so abandoned
+    // (pending) top-ups are excluded; they stay under "Pending".
+    if (activeFilter === 'Added') {
+      params.type = 'credit';
+      params.status = 'completed';
+    }
     if (activeFilter === 'Sessions') params.type = 'debit';
     if (activeFilter === 'Pending') params.status = 'pending';
     return params;
@@ -95,13 +104,25 @@ const TransactionsHistory = ({ navigation }) => {
     }
     setError(null);
     try {
-      const res = await axiosInstance.get('/api/wallet/data', { params: buildParams(page) });
+      await reconcileUnverifiedTopups();
+      const [res, unverifiedTopups] = await Promise.all([
+        axiosInstance.get('/api/wallet/data', { params: buildParams(page) }),
+        loadUnverifiedTopups(),
+      ]);
       if (!isCurrentRequest()) return;
-      const nextTransactions = Array.isArray(res?.data?.transactions) ? res.data.transactions : [];
+      // Top-ups the user backed out of stay "pending" on the server; they
+      // never happened, so they are left out of the history.
+      const rawTransactions = Array.isArray(res?.data?.transactions) ? res.data.transactions : [];
+      const nextTransactions = withoutAbandonedTopups(rawTransactions, unverifiedTopups);
+      const hiddenCount = rawTransactions.length - nextTransactions.length;
       setBalance(Number(res?.data?.balance || 0));
       setTransactions(nextTransactions);
       setSpendingSummary(res?.data?.spendingSummary || { total: 0, breakdown: [] });
-      setPagination(res?.data?.pagination || {
+      const serverPagination = res?.data?.pagination;
+      setPagination(serverPagination ? {
+        ...serverPagination,
+        total: Math.max(0, Number(serverPagination.total || 0) - hiddenCount),
+      } : {
         page,
         limit: PAGE_SIZE,
         total: nextTransactions.length,
@@ -175,6 +196,8 @@ const TransactionsHistory = ({ navigation }) => {
     const appointment = Boolean(tx.appointmentId || tx.metadata?.appointmentId || tx.category === 'appointment');
     const title = counselor?.fullName || (appointment && tx.metadata?.doctorName) || tx.description || 'Transaction';
     const st = statusStyle(tx.status);
+    // Pending / failed transactions moved no money: muted, no +/- sign.
+    const isSettled = String(tx.status || '').toLowerCase() === 'completed';
 
     const d = new Date(tx.createdAt);
     const dateLabel = d.toLocaleDateString(displayLocale('en-US'), { month: 'short', day: 'numeric' });
@@ -184,7 +207,7 @@ const TransactionsHistory = ({ navigation }) => {
     const subtitle = appointment
       ? `${dateLabel} • ${timeLabel} • ${isCredit ? 'Appointment refund' : 'Doctor appointment'}`
       : isCredit
-        ? `${dateLabel} • ${timeLabel} • Top-up`
+        ? `${dateLabel} • ${timeLabel} • ${isSettled ? 'Top-up' : 'Top-up not completed'}`
         : `${dateLabel} • ${sessionType ? `${sessionType} ` : ''}${mins != null ? `${mins} min` : ''}`.trim();
 
     return (
@@ -208,8 +231,8 @@ const TransactionsHistory = ({ navigation }) => {
         </View>
 
         <View style={s.transactionRight}>
-          <Text style={[s.transactionAmount, isCredit && s.amountGreen]}>
-            {isCredit ? '+' : '−'}₹{money(tx.amount)}
+          <Text style={[s.transactionAmount, isCredit && isSettled && s.amountGreen, !isSettled && s.amountMuted]}>
+            {!isSettled ? '' : isCredit ? '+' : '−'}₹{money(tx.amount)}
           </Text>
           <View style={[s.statusBadge, { backgroundColor: `${st.color}20` }]}>
             <Text style={[s.statusText, { color: st.color }]}>{t(st.label)}</Text>
@@ -429,6 +452,7 @@ const s = StyleSheet.create({
   transactionRight: { alignItems: 'flex-end', gap: 6 },
   transactionAmount: { fontSize: 14, fontWeight: '800', color: '#ef4444' },
   amountGreen: { color: '#10b981' },
+  amountMuted: { color: '#94a3b8' },
   statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
   statusText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.2 },
 

@@ -28,8 +28,15 @@ import PATIENT, {
   GRADIENT_DIRECTION,
 } from '../../../../../../theme/palette';
 
-import PatientGradientButton from '../../../../../../components/common/PatientGradientButton';
+import PatientGradientButton from '../../../../../../components/common/PatientGradientButton';
 import displayLocale from '../../../../../../utils/displayLocale';
+import usePullToRefresh from '../../../../../../hooks/usePullToRefresh';
+import {
+  loadUnverifiedTopups,
+  reconcileUnverifiedTopups,
+  rememberUnverifiedTopup,
+  withoutAbandonedTopups,
+} from '../../../../../../utils/walletTopupStatus';
 
 const QUICK_AMOUNTS = [500, 1000, 2000, 5000];
 const HISTORY_PAGE_SIZE = 5;
@@ -115,12 +122,19 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
     setHistoryPage(1);
   }, [transactions.length]);
 
-  const fetchWalletData = async () => {
-    setFetching(true);
+  // `silent` (pull-to-refresh) reloads without swapping the page for the skeleton.
+  const fetchWalletData = async (silent) => {
+    if (silent !== true) setFetching(true);
     try {
-      const response = await axiosInstance.get('/api/wallet/data');
+      await reconcileUnverifiedTopups();
+      const [response, unverifiedTopups] = await Promise.all([
+        axiosInstance.get('/api/wallet/data'),
+        loadUnverifiedTopups(),
+      ]);
       setBalance(Number(response?.data?.balance || 0));
-      setTransactions(Array.isArray(response?.data?.transactions) ? response.data.transactions : []);
+      // Top-ups the user backed out of stay "pending" on the server; they
+      // never happened, so they are left out of the history.
+      setTransactions(withoutAbandonedTopups(response?.data?.transactions, unverifiedTopups));
       setRefundRequests(
         Array.isArray(response?.data?.refundRequests)
           ? response.data.refundRequests
@@ -144,6 +158,7 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
     }
 
     setLoading(true);
+    const checkoutStartedAt = Date.now();
     try {
       // Create order on backend
       console.log('[wallet] creating order, amount=', numericAmount);
@@ -226,6 +241,7 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
           orderData?.order_id,
           data?.razorpay_payment_id,
           data?.razorpay_signature,
+          { amount: numericAmount, startedAt: checkoutStartedAt },
         );
       } catch (err) {
         settled = true;
@@ -242,8 +258,8 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
             : err?.description || err?.message || 'Payment could not be completed.',
         );
         setLoading(false);
-        // The order stays "pending" server-side on cancel — refresh so the list
-        // reflects reality instead of showing a stale state.
+        // The order stays "pending" server-side on cancel; fetchWalletData
+        // leaves such unpaid top-ups out of the history.
         fetchWalletData();
       }
     } catch (error) {
@@ -261,7 +277,18 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
     }
   };
 
-  const verifyPayment = async (orderId, paymentId, signature) => {
+  const verifyPayment = async (orderId, paymentId, signature, checkout = {}) => {
+    // Razorpay took the payment but we could not confirm it. Keep this order's
+    // pending record visible so the user can see it and follow up.
+    const keepVisible = async () => {
+      await rememberUnverifiedTopup({
+        orderId,
+        paymentId,
+        amount: checkout.amount,
+        startedAt: checkout.startedAt,
+      });
+      await fetchWalletData();
+    };
     try {
       const verifyRes = await axiosInstance.post('/api/wallet/verify-payment', {
         razorpay_order_id: orderId,
@@ -275,9 +302,11 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
         await fetchWalletData();
       } else {
         Alert.alert(t('wallet:paymentFailed'), t('wallet:verificationFailed'));
+        await keepVisible();
       }
     } catch (error) {
       console.error('Payment verification failed:', error);
+      await keepVisible();
       Alert.alert(t('wallet:verificationError'), error?.response?.data?.message || 'Verification failed');
     } finally {
       setLoading(false);
@@ -377,11 +406,14 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
   };
 
   const stats = useMemo(() => {
-    const completed = transactions.filter((tx) => tx?.status === 'completed').length;
-    const creditTotal = transactions
+    // Only settled transactions move money. Backing out of Razorpay leaves the
+    // top-up order "pending" server-side; it must not count as a credit.
+    const settled = transactions.filter((tx) => tx?.status === 'completed');
+    const completed = settled.length;
+    const creditTotal = settled
       .filter((tx) => tx?.type === 'credit')
       .reduce((sum, tx) => sum + Number(tx?.amount || 0), 0);
-    const debitTotal = transactions
+    const debitTotal = settled
       .filter((tx) => tx?.type !== 'credit')
       .reduce((sum, tx) => sum + Number(tx?.amount || 0), 0);
     return {
@@ -541,14 +573,18 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
       {transactions.length ? (
         visibleTransactions.map((tx) => {
           const isCredit = tx?.type === 'credit';
-          const statusColor = getStatusColor(tx?.status);
+          const displayStatus = String(tx?.status || 'pending').toLowerCase();
+          const statusColor = getStatusColor(displayStatus);
+          // A pending or failed transaction has not moved any money, so it is
+          // shown muted with no +/- sign instead of as a green credit.
+          const isSettled = tx?.status === 'completed';
           return (
             <View key={String(tx?._id)} style={styles.txItem}>
-              <View style={[styles.txIconWrap, { backgroundColor: isCredit ? '#dcfce7' : '#fee2e2' }]}>
+              <View style={[styles.txIconWrap, { backgroundColor: !isSettled ? '#f1f5f9' : isCredit ? '#dcfce7' : '#fee2e2' }]}>
                 <MaterialIcons
-                  name={isCredit ? 'south-west' : 'north-east'}
+                  name={!isSettled ? 'schedule' : isCredit ? 'south-west' : 'north-east'}
                   size={18}
-                  color={isCredit ? '#15803d' : '#b91c1c'}
+                  color={!isSettled ? '#64748b' : isCredit ? '#15803d' : '#b91c1c'}
                 />
               </View>
 
@@ -560,11 +596,11 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
               </View>
 
               <View style={styles.txRight}>
-                <Text style={[styles.txAmount, { color: isCredit ? '#15803d' : '#0f172a' }]}>
-                  {isCredit ? '+' : '-'}{formatCurrency(tx?.amount)}
+                <Text style={[styles.txAmount, { color: !isSettled ? '#94a3b8' : isCredit ? '#15803d' : '#0f172a' }]}>
+                  {!isSettled ? '' : isCredit ? '+' : '-'}{formatCurrency(tx?.amount)}
                 </Text>
                 <View style={[styles.txBadge, { backgroundColor: `${statusColor}20` }]}>
-                  <Text style={[styles.txBadgeText, { color: statusColor }]}>{String(tx?.status || 'pending').toUpperCase()}</Text>
+                  <Text style={[styles.txBadgeText, { color: statusColor }]}>{displayStatus.toUpperCase()}</Text>
                 </View>
                 <Text style={styles.txDate}>{formatDate(tx?.createdAt)}</Text>
               </View>
@@ -692,6 +728,8 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
     );
   };
 
+  const { refreshControl } = usePullToRefresh(() => fetchWalletData(true), { color: PATIENT.primary });
+
   if (fetching) {
     return (
       <View style={styles.safeArea}>
@@ -724,6 +762,7 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         bounces
+        refreshControl={refreshControl}
       >
         <View style={styles.header}>
           <Text style={styles.headerTitle}>{t('wallet:walletOverview')}</Text>

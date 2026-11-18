@@ -5,6 +5,8 @@
 import axiosInstance from '../../../../axiosConfig';
 import socketService from '../../../../services/socketService';
 import { realNameNotificationText } from './doctorAppointments';
+import { DeviceEventEmitter } from 'react-native';
+import { LOCAL_NOTIFICATION_EVENT, mergeWithLocalNotifications } from '../../../../services/localNotifications';
 
 // The doctor screen a notification opens: 'appointment' (that appointment in
 // the Appointments list), 'earnings', 'reviews', 'followUps',
@@ -33,7 +35,8 @@ export const unwrapNotificationList = (payload) => (
 
 export const fetchNotificationList = async () => {
   const res = await axiosInstance.get('/api/notifications');
-  return unwrapNotificationList(res.data);
+  // Plus the alerts this device raised itself (new bookings).
+  return mergeWithLocalNotifications(unwrapNotificationList(res.data));
 };
 
 // Cards (see NotificationsScreen) about an appointment name the patient by
@@ -49,6 +52,8 @@ export const withRealPatientNames = (cards) => Promise.all(cards.map(async (card
 export const subscribeToNewNotifications = (onNew) => {
   let active = true;
   const offs = [];
+  const localSub = DeviceEventEmitter.addListener(LOCAL_NOTIFICATION_EVENT, () => { if (active) onNew(null); });
+  offs.push(() => localSub.remove());
   (async () => {
     for (const event of NEW_NOTIFICATION_EVENTS) {
       try {

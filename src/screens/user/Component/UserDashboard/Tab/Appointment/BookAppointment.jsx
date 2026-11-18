@@ -29,6 +29,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import PATIENT from '../../../../../../theme/palette';
 import PatientGradientButton from '../../../../../../components/common/PatientGradientButton';
+import { displayLocalAlertNotification } from '../../../../../../services/notificationService';
 import DoctorBookingModal from './DoctorBookingModal';
 import ZoomableImageViewer from '../../../../../../components/common/ZoomableImageViewer';
 import { toImageUri } from '../../../../../../utils/imageUri';
@@ -60,7 +61,7 @@ const GRADIENT_START = { x: 0, y: 0.5 };
 const GRADIENT_END = { x: 1, y: 0.5 };
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const QUICK_BOOKING_DAYS = 14;
+const QUICK_BOOKING_DAYS = 7;
 const DAY_CHIP_STRIDE = 64; // styles.dayChip width (56) + styles.dayStrip gap (8)
 const isSameDay = (a, b) => a.getFullYear() === b.getFullYear()
   && a.getMonth() === b.getMonth()
@@ -207,7 +208,6 @@ const CounselorRequestChat = ({
     nextSlot.setHours(nextSlot.getHours() + 1);
     return nextSlot;
   });
-  const [showDatePicker, setShowDatePicker] = useState(false);
   const dayStripRef = useRef(null);
   // Android: the booking popup had no keyboard handling, so the Clinical
   // Notes box opened behind the keyboard (seen on 3-button-navigation
@@ -241,6 +241,18 @@ const CounselorRequestChat = ({
   }, [showBookingModal]);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [bookingNotes, setBookingNotes] = useState('');
+  // Alerts raised while the booking popup is open. The app's toast is drawn
+  // on the screen behind a Modal, so it was hidden by this popup's card; this
+  // one is drawn inside the popup, above the card.
+  const [bookingAlert, setBookingAlert] = useState(null);
+  useEffect(() => {
+    if (!bookingAlert) return undefined;
+    const timer = setTimeout(() => setBookingAlert(null), 3500);
+    return () => clearTimeout(timer);
+  }, [bookingAlert]);
+  useEffect(() => {
+    if (!showBookingModal) setBookingAlert(null);
+  }, [showBookingModal]);
   const [paymentConfig, setPaymentConfig] = useState({
     enabled: false,
     fees: { chat: 100, voice: 200, video: 300 },
@@ -676,7 +688,6 @@ const CounselorRequestChat = ({
     nextSlot.setMinutes(roundedMinutes, 0, 0);
     nextSlot.setHours(nextSlot.getHours() + 1);
     setBookingDateTime(nextSlot);
-    setShowDatePicker(false);
     setShowTimePicker(false);
     setShowBookingModal(true);
   };
@@ -694,7 +705,7 @@ const CounselorRequestChat = ({
     hour12: true,
   });
 
-  // Next two weeks as one-tap date chips; any later date goes through "More"
+  // Next 7 days as one-tap date chips; any later date goes through "More"
   // (the native calendar). Rebuilt each render so it never goes stale.
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -703,20 +714,15 @@ const CounselorRequestChat = ({
     day.setDate(todayStart.getDate() + index);
     return day;
   });
-  const bookingDayInStrip = quickBookingDays.some((day) => isSameDay(day, bookingDateTime));
   // Android opened the strip scrolled to its end, hiding the selected date —
-  // bring the selected chip (or More, for a later date) into view instead.
+  // bring the selected chip into view instead.
   const scrollDayStripToSelected = () => {
     const selectedIndex = quickBookingDays.findIndex((day) => isSameDay(day, bookingDateTime));
-    const index = selectedIndex === -1 ? QUICK_BOOKING_DAYS : selectedIndex;
+    const index = Math.max(0, selectedIndex);
     dayStripRef.current?.scrollTo({ x: Math.max(0, (index - 1) * DAY_CHIP_STRIDE), animated: false });
   };
 
   const handleDateChange = (event, selectedDate) => {
-    if (Platform.OS === 'android') {
-      setShowDatePicker(false);
-    }
-
     if (event?.type === 'dismissed' || !selectedDate) {
       return;
     }
@@ -869,17 +875,17 @@ const CounselorRequestChat = ({
 
   const handleConfirmBooking = async () => {
     if (!bookingDateTime || Number.isNaN(bookingDateTime.getTime())) {
-      Alert.alert(t('appointment:invalidDate'), t('appointment:pleaseChooseValidDateTime'));
+      setBookingAlert({ title: t('appointment:invalidDate'), message: t('appointment:pleaseChooseValidDateTime') });
       return;
     }
 
     if (bookingDateTime.getTime() <= Date.now()) {
-      Alert.alert(t('appointment:invalidTime'), t('appointment:pleaseChooseFutureDateTime'));
+      setBookingAlert({ title: t('appointment:invalidTime'), message: t('appointment:pleaseChooseFutureDateTime') });
       return;
     }
 
     if (!bookingNotes.trim()) {
-      Alert.alert(t('appointment:clinicalNotesRequired'), t('appointment:pleaseAddReasonForBooking'));
+      setBookingAlert({ title: t('appointment:clinicalNotesRequired'), message: t('appointment:pleaseAddReasonForBooking') });
       return;
     }
 
@@ -907,11 +913,15 @@ const CounselorRequestChat = ({
         t('appointment:bookedSuccessfully', 'Booked Successfully'),
         t('appointment:appointmentRequestSent', 'Appointment request sent. The consultant has been notified.'),
       );
+      displayLocalAlertNotification({
+        title: t('appointment:bookedSuccessfully', 'Booked Successfully'),
+        body: t('appointment:appointmentRequestSent', 'Appointment request sent. The consultant has been notified.'),
+      });
       setShowBookingModal(false);
       setBookingNotes('');
     } catch (error) {
       console.error('Error booking appointment:', error);
-      Alert.alert(t('appointment:bookingFailed'), error?.response?.data?.message || t('appointment:failedToBook'));
+      setBookingAlert({ title: t('appointment:bookingFailed'), message: error?.response?.data?.message || t('appointment:failedToBook') });
     } finally {
       setIsLoading(false);
     }
@@ -1699,29 +1709,6 @@ const CounselorRequestChat = ({
                         </TouchableOpacity>
                       );
                     })}
-                    {/* Later dates: the native calendar. Shows the picked
-                        date once one beyond the strip is chosen. */}
-                    <TouchableOpacity
-                      style={[styles.dayChip, styles.dayChipMore, !bookingDayInStrip && styles.dayChipActive]}
-                      onPress={() => {
-                        setShowDatePicker((prev) => !prev);
-                        if (Platform.OS === 'ios') {
-                          setShowTimePicker(false);
-                        }
-                      }}
-                      activeOpacity={0.85}
-                    >
-                      <Ionicons
-                        name="calendar-outline"
-                        size={18}
-                        color={bookingDayInStrip ? PATIENT.primary : '#ffffff'}
-                      />
-                      <Text style={[styles.dayChipMonth, !bookingDayInStrip && styles.dayChipTextActive]}>
-                        {bookingDayInStrip
-                          ? 'More'
-                          : `${bookingDateTime.getDate()} ${MONTH_SHORT[bookingDateTime.getMonth()]}`}
-                      </Text>
-                    </TouchableOpacity>
                   </ScrollView>
 
                   <View style={[styles.dateTimeLabelRow, styles.timeLabelRow]}>
@@ -1732,9 +1719,6 @@ const CounselorRequestChat = ({
                     style={[styles.timeCard, showTimePicker && styles.timeCardActive]}
                     onPress={() => {
                       setShowTimePicker((prev) => !prev);
-                      if (Platform.OS === 'ios') {
-                        setShowDatePicker(false);
-                      }
                     }}
                     activeOpacity={0.85}
                   >
@@ -1754,18 +1738,8 @@ const CounselorRequestChat = ({
                   </View>
                 </View>
 
-                {(showDatePicker || showTimePicker) && Platform.OS === 'ios' ? (
+                {showTimePicker && Platform.OS === 'ios' ? (
                   <View style={styles.pickerWrap}>
-                    {showDatePicker ? (
-                      <DateTimePicker
-                        value={bookingDateTime}
-                        mode="date"
-                        display="inline"
-                        minimumDate={new Date()}
-                        onChange={handleDateChange}
-                      />
-                    ) : null}
-
                     {showTimePicker ? (
                       <DateTimePicker
                         value={bookingDateTime}
@@ -1775,16 +1749,6 @@ const CounselorRequestChat = ({
                       />
                     ) : null}
                   </View>
-                ) : null}
-
-                {showDatePicker && Platform.OS === 'android' ? (
-                  <DateTimePicker
-                    value={bookingDateTime}
-                    mode="date"
-                    display="default"
-                    minimumDate={new Date()}
-                    onChange={handleDateChange}
-                  />
                 ) : null}
 
                 {showTimePicker && Platform.OS === 'android' ? (
@@ -1844,6 +1808,22 @@ const CounselorRequestChat = ({
               </View>
             </ScrollView>
           </View>
+          {bookingAlert ? (
+            <TouchableOpacity
+              style={[styles.bookingAlert, { top: insets.top + 10 }]}
+              onPress={() => setBookingAlert(null)}
+              activeOpacity={0.9}
+              accessibilityRole="alert"
+            >
+              <Ionicons name="alert-circle" size={22} color="#B45309" />
+              <View style={styles.bookingAlertBody}>
+                <Text style={styles.bookingAlertTitle} numberOfLines={2}>{bookingAlert.title}</Text>
+                {bookingAlert.message ? (
+                  <Text style={styles.bookingAlertMessage} numberOfLines={3}>{bookingAlert.message}</Text>
+                ) : null}
+              </View>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </Modal>
     </SafeAreaView>
@@ -3140,12 +3120,6 @@ const styles = {
     backgroundColor: PATIENT.primary,
     borderColor: PATIENT.primary,
   },
-  dayChipMore: {
-    width: 64,
-    gap: 4,
-    borderStyle: 'dashed',
-    borderColor: '#9fd8b4',
-  },
   dayChipWeek: {
     fontSize: 11,
     color: '#64748b',
@@ -3252,7 +3226,8 @@ const styles = {
   },
   modalCancelBtn: {
     flex: 1,
-    paddingVertical: 14,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3268,13 +3243,51 @@ const styles = {
   // Wrapper owns flex + clips the gradient to the rounded corners.
   modalConfirmBtnWrap: {
     flex: 1,
+    minHeight: 50,
     borderRadius: 12,
     overflow: 'hidden',
   },
   modalConfirmBtn: {
-    paddingVertical: 14,
+    flex: 1,
+    minHeight: 50,
+    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bookingAlert: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    backgroundColor: '#FFFBEB',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    elevation: 14,
+    zIndex: 50,
+  },
+  bookingAlertBody: {
+    flex: 1,
+  },
+  bookingAlertTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#92400E',
+  },
+  bookingAlertMessage: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#78350F',
+    marginTop: 2,
+    lineHeight: 18,
   },
   modalConfirmText: {
     fontSize: 14,

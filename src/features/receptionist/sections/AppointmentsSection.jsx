@@ -11,7 +11,7 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../../components/TranslatedText';
 import { ResponsiveGrid, useResponsiveLayout } from '../../../components/common/ResponsiveLayout';
 import {
-  AlertBox, AppointmentRow, Card, CardHeading, Empty, OptionSheet, PatientDetailsSheet, REC, SelectField,
+  AlertBox, AppointmentRow, Card, CardHeading, Empty, OptionSheet, PatientDetailsSheet, REC, RecButton, SelectField,
 } from '../receptionistUi';
 import { cancelStaffAppointment, apiError, fetchStaffAppointments } from '../receptionistApi';
 import { APPOINTMENT_STATUSES, appointmentStatuses, dateLabel, indiaToday, patientKey, statusLabel } from '../receptionistUtils';
@@ -57,6 +57,9 @@ export default function AppointmentsSection({ clinicId, canCancel, refreshKey })
   const [cancelBusy, setCancelBusy] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [picker, setPicker] = useState(null); // 'from' | 'to' | 'status'
+  // Status and date filters sit in a dropdown under the filter icon next to
+  // search (same as the Patients tab), closed until the icon is tapped.
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Search is applied after a short pause in typing.
   const searchTimer = useRef(null);
@@ -113,6 +116,7 @@ export default function AppointmentsSection({ clinicId, canCancel, refreshKey })
   }, [filters, clinicId, refresh, refreshKey, today]);
 
   const filtersActive = Boolean(filters.from || filters.to || filters.status !== 'all' || search.trim());
+  const activeFilterCount = [filters.from, filters.to, filters.status !== 'all'].filter(Boolean).length;
   const clearAll = () => {
     setFilters(EMPTY_FILTERS);
     setSearch('');
@@ -198,22 +202,62 @@ ${row.patientName}`, [
         ) : null}
       />
 
-      <View style={s.search}>
-        <Ionicons name="search" size={18} color={REC.muted} />
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          style={s.searchInput}
-          placeholder="Search patient, phone or token..."
-          placeholderTextColor="#94A3B8"
-        />
-        {!!search && (
-          <Pressable onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
-            <Ionicons name="close-circle" size={18} color={REC.muted} />
-          </Pressable>
-        )}
+      <View style={s.searchRow}>
+        <View style={[s.search, s.searchInRow]}>
+          <Ionicons name="search" size={18} color={REC.muted} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            style={s.searchInput}
+            placeholder="Search patient, phone or token..."
+            placeholderTextColor="#94A3B8"
+          />
+          {!!search && (
+            <Pressable onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color={REC.muted} />
+            </Pressable>
+          )}
+        </View>
+        <Pressable
+          style={[s.filterBtn, (filtersOpen || activeFilterCount > 0) && s.filterBtnActive]}
+          onPress={() => setFiltersOpen((open) => !open)}
+          accessibilityRole="button"
+          accessibilityLabel="Filters"
+          accessibilityState={{ expanded: filtersOpen }}
+          hitSlop={4}
+        >
+          <Ionicons name="options-outline" size={20} color={(filtersOpen || activeFilterCount > 0) ? '#FFFFFF' : REC.primary} />
+          {activeFilterCount > 0 && (
+            <View style={s.filterBadge}>
+              <Text translate={false} style={s.filterBadgeText}>{activeFilterCount}</Text>
+            </View>
+          )}
+        </Pressable>
       </View>
 
+      {!filtersOpen && activeFilterCount > 0 && (
+        <View style={s.filterSummary}>
+          <Text style={s.filterSummaryText}>
+            {activeFilterCount === 1 ? '1 filter applied' : `${activeFilterCount} filters applied`}
+          </Text>
+          <Pressable
+            onPress={() => { setFilters((current) => ({ ...EMPTY_FILTERS, search: current.search })); setPage(1); }}
+            hitSlop={8}
+            accessibilityRole="button"
+          >
+            <Text style={s.filterSummaryClear}>Clear all</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {filtersOpen && (
+      <View style={s.filterPanel}>
+      <View style={s.filterPanelHead}>
+        <Text style={s.filterPanelTitle}>Filters</Text>
+        <Pressable onPress={() => setFiltersOpen(false)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close filters">
+          <Ionicons name="close" size={20} color={REC.muted} />
+        </Pressable>
+      </View>
       {/* Status (with Today / Today's completed) first, then the date range. */}
       <View style={[s.filters, isWide && s.filterRow]}>
         <View style={isWide && s.flex}>
@@ -249,6 +293,17 @@ ${row.patientName}`, [
           </View>
         </View>
       </View>
+      <View style={s.panelActions}>
+        <RecButton
+          danger
+          icon="close-circle-outline"
+          label="Clear"
+          onPress={() => { setFilters((current) => ({ ...EMPTY_FILTERS, search: current.search })); setPage(1); setFiltersOpen(false); }}
+        />
+        <RecButton primary label="Done" onPress={() => setFiltersOpen(false)} style={s.flex} />
+      </View>
+      </View>
+      )}
 
       <AlertBox text={error} />
       <AlertBox text={cancelError} />
@@ -258,7 +313,6 @@ ${row.patientName}`, [
       ) : data && (
         <>
           <View style={s.summary}>
-            <Text translate={false} style={s.doctor} numberOfLines={1}>{data.doctor?.fullName}</Text>
             <Text translate={false} style={s.count}>{allRows.length} appointments</Text>
             <Text translate={false} style={s.count}>{completed} completed</Text>
           </View>
@@ -314,6 +368,19 @@ const s = StyleSheet.create({
   search: { height: 44, borderWidth: 1, borderColor: '#D8E1E8', borderRadius: 22, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, marginBottom: 12, backgroundColor: '#FAFBFD' },
   searchInput: { flex: 1, fontSize: 14, color: REC.ink, paddingVertical: 0 },
   twoCol: { flexDirection: 'row', gap: 10 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  searchInRow: { flex: 1, marginBottom: 0 },
+  filterBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: '#CFE5E0', backgroundColor: '#F2FAF8', alignItems: 'center', justifyContent: 'center' },
+  filterBtnActive: { backgroundColor: REC.primary, borderColor: REC.primary },
+  filterBadge: { position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: '#D9534F', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  filterBadgeText: { fontSize: 10, fontWeight: '800', color: '#FFFFFF' },
+  filterSummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9, backgroundColor: '#F2FAF8' },
+  filterSummaryText: { fontSize: 12.5, fontWeight: '600', color: REC.ink },
+  filterSummaryClear: { fontSize: 12.5, fontWeight: '700', color: '#C2410C' },
+  filterPanel: { marginBottom: 14, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 12, borderRadius: 12, borderWidth: 1, borderColor: REC.line, backgroundColor: '#FBFDFC', shadowColor: '#0F172A', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.08, shadowRadius: 14, elevation: 3 },
+  filterPanelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  filterPanelTitle: { fontSize: 14, fontWeight: '800', color: REC.ink },
+  panelActions: { flexDirection: 'row', gap: 10, marginTop: 10 },
   filters: { marginBottom: 2 },
   clear: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
   clearText: { fontSize: 12.5, fontWeight: '700', color: '#B42318' },

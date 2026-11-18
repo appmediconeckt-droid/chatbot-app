@@ -140,6 +140,29 @@ export const getAnonymousUserAvatar = (source) => {
   return "👤";
 };
 
+// A cartoon avatar (same DiceBear "avataaars" style as the avatar picker) for
+// a user who never picked one, so they don't show as a bare emoji next to
+// users who did. Stable per user: the seed is their id (or name).
+export const getDefaultAvatarUrl = ({ seed, gender } = {}) => {
+  const female = String(gender || '').trim().toLowerCase() === 'female';
+  const params = [
+    `seed=${encodeURIComponent(String(seed || 'user'))}`,
+    'radius=50',
+    'backgroundColor=b6e3f4',
+    `top[]=${female ? 'longButNotTooLong' : 'shortRound'}`,
+    'topProbability=100',
+    'hairColor[]=2c1b18',
+    'skinColor[]=edb98a',
+    'eyes[]=default',
+    'eyebrows[]=defaultNatural',
+    'mouth[]=smile',
+    'clothes[]=blazerAndShirt',
+    'facialHairProbability=0',
+    'accessoriesProbability=0',
+  ];
+  return `https://api.dicebear.com/7.x/avataaars/png?${params.join('&')}`;
+};
+
 export const getAnonymousUserAvatarUrl = (source) => {
   const explicitAvatarUrl = readFirstAvatarUrl(
     source,

@@ -14,7 +14,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../components/TranslatedText';
 import { ResponsiveGrid, useResponsiveLayout } from '../../../components/common/ResponsiveLayout';
 import {
-  AlertBox, Card, CardHeading, Empty, Notice, NoticeText, OptionSheet, REC, RecButton, SelectField, StatTile,
+  AlertBox, Card, Empty, Notice, NoticeText, OptionSheet, REC, RecButton, SelectField, StatTile,
 } from '../receptionistUi';
 import { apiError, fetchPatientHistory } from '../receptionistApi';
 import { clinicName, dateLabel, displayTime, isOrphanedBooking, statusLabel } from '../receptionistUtils';
@@ -110,6 +110,9 @@ export default function PatientsSection({ refreshKey }) {
   const [openingId, setOpeningId] = useState('');
   const [selected, setSelected] = useState(null);       // visit whose prescription is shown
   const [picker, setPicker] = useState(null); // 'from' | 'to' | 'clinic' | 'source'
+  // The date / clinic / record-type filters sit in a dropdown under the
+  // filter icon next to search, closed until the icon is tapped.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadingId, setDownloadingId] = useState(''); // visit card whose PDF is downloading
   const [downloadError, setDownloadError] = useState('');
@@ -156,6 +159,8 @@ export default function PatientsSection({ refreshKey }) {
     run(next);
   };
   const reset = () => { setError(''); setFilters(EMPTY); setQuery(EMPTY); setPage(1); };
+  const activeFilterCount = [query.from, query.to, query.clinic_id, query.source && query.source !== 'all']
+    .filter(Boolean).length;
 
   useEffect(() => {
     if (cleanSearch(filters.search) === query.search) return undefined;
@@ -235,14 +240,16 @@ export default function PatientsSection({ refreshKey }) {
 
   return (
     <>
-      <Card>
-        <CardHeading title="Patients & prescriptions" />
-        {!!data && (
-          <View style={s.inline}>
-            <Ionicons name="medkit-outline" size={17} color={REC.primary} />
-            <Text translate={false} style={s.doctor}>{data.doctor?.name || data.doctor?.fullName}</Text>
+      <Card style={s.headerCard}>
+        <View style={s.headerRow}>
+          <View style={s.headerIcon}>
+            <Ionicons name="people" size={22} color={REC.primary} />
           </View>
-        )}
+          <View style={s.flex}>
+            <Text style={s.headerTitle}>Patients & prescriptions</Text>
+            <Text style={s.headerSub}>Completed visits and prescriptions of your clinic.</Text>
+          </View>
+        </View>
       </Card>
 
       {!!data && (
@@ -254,17 +261,52 @@ export default function PatientsSection({ refreshKey }) {
       )}
 
       <Card>
-        <View style={s.search}>
-          <Ionicons name="search" size={18} color={REC.muted} />
-          <TextInput
-            value={filters.search}
-            onChangeText={(value) => setFilters((current) => ({ ...current, search: value }))}
-            onSubmitEditing={apply}
-            returnKeyType="search"
-            style={s.searchInput}
-            placeholder="Search patient, phone or token"
-            placeholderTextColor="#94A3B8"
-          />
+        <View style={s.searchRow}>
+          <View style={[s.search, s.searchInRow]}>
+            <Ionicons name="search" size={18} color={REC.muted} />
+            <TextInput
+              value={filters.search}
+              onChangeText={(value) => setFilters((current) => ({ ...current, search: value }))}
+              onSubmitEditing={apply}
+              returnKeyType="search"
+              style={s.searchInput}
+              placeholder="Search patient, phone or token"
+              placeholderTextColor="#94A3B8"
+            />
+          </View>
+          <Pressable
+            style={[s.filterBtn, (filtersOpen || activeFilterCount > 0) && s.filterBtnActive]}
+            onPress={() => setFiltersOpen((open) => !open)}
+            accessibilityRole="button"
+            accessibilityLabel="Filters"
+            accessibilityState={{ expanded: filtersOpen }}
+            hitSlop={4}
+          >
+            <Ionicons name="options-outline" size={20} color={(filtersOpen || activeFilterCount > 0) ? '#FFFFFF' : REC.primary} />
+            {activeFilterCount > 0 && (
+              <View style={s.filterBadge}>
+                <Text translate={false} style={s.filterBadgeText}>{activeFilterCount}</Text>
+              </View>
+            )}
+          </Pressable>
+        </View>
+        {!filtersOpen && activeFilterCount > 0 && (
+          <View style={s.filterSummary}>
+            <Text style={s.filterSummaryText}>
+              {activeFilterCount === 1 ? '1 filter applied' : `${activeFilterCount} filters applied`}
+            </Text>
+            <Pressable onPress={reset} hitSlop={8} accessibilityRole="button">
+              <Text style={s.filterSummaryClear}>Clear all</Text>
+            </Pressable>
+          </View>
+        )}
+        {filtersOpen && (
+        <View style={s.filterPanel}>
+        <View style={s.filterPanelHead}>
+          <Text style={s.filterPanelTitle}>Filters</Text>
+          <Pressable onPress={() => setFiltersOpen(false)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close filters">
+            <Ionicons name="close" size={20} color={REC.muted} />
+          </Pressable>
         </View>
         <View style={isWide && s.filterRow}>
         <View style={[s.twoCol, isWide && s.flex]}>
@@ -312,9 +354,11 @@ export default function PatientsSection({ refreshKey }) {
         </View>
         </View>
         <View style={[s.actions, isWide && s.actionsWide]}>
-          <RecButton primary label="Apply filters" disabled={loading} onPress={apply} style={[s.flex, isWide && s.applyWide]} />
-          <RecButton danger icon="close-circle-outline" label="Clear" onPress={reset} />
+          <RecButton danger icon="close-circle-outline" label="Clear" onPress={() => { reset(); setFiltersOpen(false); }} />
+          <RecButton primary label="Apply filters" disabled={loading} onPress={() => { apply(); setFiltersOpen(false); }} style={[s.flex, isWide && s.applyWide]} />
         </View>
+        </View>
+        )}
 
         <AlertBox text={error} />
         {loading ? (
@@ -731,6 +775,23 @@ function RxInfo({ icon, label, value, wide }) {
 
 const s = StyleSheet.create({
   filterRow: { flexDirection: 'row', gap: 12 },
+  headerCard: { paddingVertical: 14 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headerIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#E3F6F2', alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { fontSize: 17, fontWeight: '800', color: REC.ink },
+  headerSub: { fontSize: 12.5, color: REC.muted, marginTop: 3, lineHeight: 18 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  searchInRow: { flex: 1, marginBottom: 0 },
+  filterBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: '#CFE5E0', backgroundColor: '#F2FAF8', alignItems: 'center', justifyContent: 'center' },
+  filterBtnActive: { backgroundColor: REC.primary, borderColor: REC.primary },
+  filterBadge: { position: 'absolute', top: -6, right: -6, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: '#D9534F', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  filterBadgeText: { fontSize: 10, fontWeight: '800', color: '#FFFFFF' },
+  filterSummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9, backgroundColor: '#F2FAF8' },
+  filterSummaryText: { fontSize: 12.5, fontWeight: '600', color: REC.ink },
+  filterSummaryClear: { fontSize: 12.5, fontWeight: '700', color: '#C2410C' },
+  filterPanel: { marginBottom: 14, paddingHorizontal: 12, paddingTop: 12, borderRadius: 12, borderWidth: 1, borderColor: REC.line, backgroundColor: '#FBFDFC', shadowColor: '#0F172A', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.08, shadowRadius: 14, elevation: 3 },
+  filterPanelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  filterPanelTitle: { fontSize: 14, fontWeight: '800', color: REC.ink },
   actionsWide: { justifyContent: 'flex-end' },
   applyWide: { flex: 0, minWidth: 200 },
   flex: { flex: 1, minWidth: 0 },

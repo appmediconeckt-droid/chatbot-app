@@ -19,6 +19,7 @@ import { colors, createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import { getDatePickerValue, toDateOnlyString } from '../../../../utils/dateOfBirth';
+import DateOfBirthPicker from '../../../../components/common/DateOfBirthPicker';
 import { DEFAULT_SHIFT_TIMES, createStaff, fetchClinics, formatClock12, generateStaffPassword } from './staffApi';
 import { pickStaffPhoto } from './pickStaffPhoto';
 import useKeyboardAwareScroll from '../../../../hooks/useKeyboardAwareScroll';
@@ -299,6 +300,12 @@ export default function CreateStaffScreen({ onCancel, onCreated }) {
   // re-opens its dialog on every re-render (its onChange prop is new each
   // render), which snapped the year back to the start value mid-scroll.
   const openDatePicker = (field) => {
+    // Date of birth uses the app's own calendar (month + year dropdowns) on
+    // every platform; the hire date keeps the system dialog.
+    if (field === 'dateOfBirth') {
+      setDatePicker(field);
+      return;
+    }
     if (Platform.OS === 'android') {
       DateTimePickerAndroid.open({
         value: pickerStart(field),
@@ -737,7 +744,17 @@ export default function CreateStaffScreen({ onCancel, onCreated }) {
           }}
         />
       )}
-      {dateField && Platform.OS === 'ios' && (
+      {datePicker === 'dateOfBirth' && (
+        <DateOfBirthPicker
+          value={pickerStart('dateOfBirth')}
+          maximumDate={new Date()}
+          onChange={(event, selectedDate) => {
+            if (event?.type === 'set' && selectedDate) setField('dateOfBirth', toDateOnlyString(selectedDate));
+          }}
+          onClose={() => setDatePicker(null)}
+        />
+      )}
+      {dateField === 'hireDate' && Platform.OS === 'ios' && (
         <DateTimePicker
           value={pickerStart(dateField)}
           mode="date"

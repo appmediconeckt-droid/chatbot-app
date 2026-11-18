@@ -1,17 +1,3 @@
-// Privacy policy text for the Doctor app, rendered by the shared
-// CounselorPrivacyPolicy screen (see DoctorPrivacySecurityScreen).
-//
-// Written from what the doctor app actually collects and does: profile and
-// registration details, clinic info, appointments / tokens / walk-ins via QR,
-// the consultation records a doctor creates, follow-ups, staff directory,
-// account + device session. It deliberately makes no claim the app can't back
-// up (no "end-to-end encrypted", no self-serve data export, no payouts).
-//
-// DRAFT: this is product copy, not reviewed legal text. Doctors handle health
-// data, so have it reviewed (e.g. against India's DPDP Act 2023 and the
-// Telemedicine Practice Guidelines 2020) before release, and update
-// lastUpdated whenever the wording changes.
-
 const TEAL = { color: '#0D9488', bg: '#CCFBF1' };
 
 export const DOCTOR_PRIVACY_CONTENT = {

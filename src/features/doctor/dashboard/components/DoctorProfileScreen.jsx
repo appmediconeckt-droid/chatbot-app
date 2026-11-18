@@ -8,6 +8,7 @@ import { createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import axiosInstance from '../../../../axiosConfig';
+import usePullToRefresh from '../../../../hooks/usePullToRefresh';
 import DoctorEditProfileScreen from './DoctorEditProfileScreen';
 import { formatPhoneNumber } from '../../../../utils/countryCodes';
 import DoctorPrescriptionSignature from './DoctorPrescriptionSignature';
@@ -72,6 +73,9 @@ export default function DoctorProfileScreen({ onBack }) {
   useEffect(() => {
     fetchProfile();
   }, [fetchProfile]);
+
+  // Pull down on the profile to reload it.
+  const { refreshControl } = usePullToRefresh(fetchProfile);
 
   if (editing) {
     return (
@@ -145,7 +149,7 @@ export default function DoctorProfileScreen({ onBack }) {
           <Text style={s.editLink}>Edit</Text>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} refreshControl={refreshControl}>
 
         <View style={s.profileCard}>
           <LinearGradient colors={CLINICIAN_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.banner} />

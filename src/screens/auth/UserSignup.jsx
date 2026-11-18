@@ -601,7 +601,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import axiosInstance from '../../axiosConfig';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../components/common/DateOfBirthPicker';
+import { PATIENT } from '../../theme/palette';
 import AuthBackground from '../../theme/AuthBackground';
 
 // Import logo
@@ -1338,12 +1339,12 @@ const UserSignup = ({ navigation, route }) => {
         <Icon name="chevron-down" size={20} color="#94a3b8" />
       </TouchableOpacity>
       {showDateOfBirthPicker && (
-        <DateTimePicker
+        <DateOfBirthPicker
           value={getDatePickerValue(formData.dateOfBirth)}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           maximumDate={new Date()}
+          accentColor={PATIENT.primary}
           onChange={handleDateOfBirthChange}
+          onClose={() => setShowDateOfBirthPicker(false)}
         />
       )}
       {errors.dateOfBirth && <Text style={styles.errorText}>{errors.dateOfBirth}</Text>}

@@ -19,12 +19,14 @@ import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import useKeyboardAwareScroll from '../../../../../../hooks/useKeyboardAwareScroll';
+import usePullToRefresh from '../../../../../../hooks/usePullToRefresh';
 import TranslatedMessageBubble from '../../../../../../components/TranslatedMessageBubble';
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { pick } from '@react-native-documents/picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../../../components/common/DateOfBirthPicker';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
@@ -35,6 +37,8 @@ import useLiveCounselorRating from '../../../../../../hooks/useLiveCounselorRati
 import { isPsychiatristSpecialization } from '../../../../../../components/common/PsychiatristDirectory';
 import CountryPhoneInput from '../../../../../../components/common/CountryPhoneInput';
 import CountryStateSelect from '../../../../../../components/common/CountryStateSelect';
+import OptionSelect, { OptionSelectSheet } from '../../../../../../components/common/OptionSelect';
+import { CONSULTANT_QUALIFICATIONS, CONSULTANT_SPECIALIZATIONS } from '../../../../../../constants/professionalOptions';
 import { useToast } from '../../../../../../components/common/ToastProvider';
 import { DOCTOR } from '../../../../../../theme/palette';
 import toImageUri from '../../../../../../utils/imageUri';
@@ -323,6 +327,7 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
   const progressAnim = useRef(new Animated.Value(0)).current;
   const [newLanguage, setNewLanguage] = useState('');
   const [newSpecialization, setNewSpecialization] = useState('');
+  const [specializationPickerOpen, setSpecializationPickerOpen] = useState(false);
   const [newConsultationMode, setNewConsultationMode] = useState('');
   const [showDateOfBirthPicker, setShowDateOfBirthPicker] = useState(false);
   const [newCertification, setNewCertification] = useState({
@@ -449,9 +454,17 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
     return Math.round((filled / fields.length) * 100);
   };
 
-  const fetchCounselorProfile = async () => {
+  // Pull down on the profile to reload it. Off while editing, so a refresh
+  // cannot replace what is being typed.
+  const { refreshControl } = usePullToRefresh(
+    () => Promise.all([fetchCounselorProfile(true), fetchStatsData()]),
+    { color: DOCTOR.primary, enabled: !isEditing },
+  );
+
+  // `silent` (pull-to-refresh) reloads without the full-page loader.
+  const fetchCounselorProfile = async (silent) => {
     try {
-      setLoading(true);
+      if (silent !== true) setLoading(true);
       setError('');
       const token =
         (await AsyncStorage.getItem('accessToken')) ||
@@ -1468,6 +1481,7 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
         onFocusCapture={kbFocus}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
+        refreshControl={refreshControl}
       >
         {/* FULL WIDTH - NO SIDE SPACING */}
         <View style={styles.fullWidth}>
@@ -1633,12 +1647,12 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
                       <Icon name="expand-more" size={20} color="#94A3B8" />
                     </TouchableOpacity>
                     {showDateOfBirthPicker && (
-                      <DateTimePicker
+                      <DateOfBirthPicker
                         value={getDatePickerValue(editedData.dateOfBirth)}
-                        mode="date"
-                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                         maximumDate={new Date()}
+                        accentColor={DOCTOR.primary}
                         onChange={handleDateOfBirthChange}
+                        onClose={() => setShowDateOfBirthPicker(false)}
                       />
                     )}
                   </>
@@ -1904,10 +1918,28 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
               ))}
             </View>
             {isEditing && (
-              <View style={styles.addRow}>
-                <TextInput style={[styles.input, styles.flexInput]} value={newSpecialization} onChangeText={setNewSpecialization} placeholder="Add specialization..." placeholderTextColor="#9CA3AF" onSubmitEditing={handleAddSpecialization} />
-                <TouchableOpacity onPress={handleAddSpecialization} style={styles.addBtn}><Icon name="add" size={20} color="#fff" /></TouchableOpacity>
-              </View>
+              <>
+                {/* A dropdown of specializations (several can be ticked), with
+                    "Other" for one that isn't listed. */}
+                <TouchableOpacity
+                  onPress={() => setSpecializationPickerOpen(true)}
+                  style={[styles.input, styles.selectTrigger]}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.selectTriggerText} numberOfLines={1}>{t('Select specialization')}</Text>
+                  <Icon name="expand-more" size={20} color="#94A3B8" />
+                </TouchableOpacity>
+                <OptionSelectSheet
+                  visible={specializationPickerOpen}
+                  onClose={() => setSpecializationPickerOpen(false)}
+                  title={t('Specialization')}
+                  options={CONSULTANT_SPECIALIZATIONS}
+                  value={editedData.specialization}
+                  onChange={(list) => setEditedData((prev) => ({ ...prev, specialization: list }))}
+                  multiple
+                  accentColor={DOCTOR.primary}
+                />
+              </>
             )}
           </View>
 
@@ -1922,7 +1954,16 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
               <View style={styles.detailContent}>
                 <Text style={styles.detailLabel}>{t('profile:education')}</Text>
                 {isEditing ? (
-                  <TextInput style={styles.input} value={editedData.education || ''} onChangeText={(v) => handleInputChange('education', v)} placeholder="Your qualifications" placeholderTextColor="#9CA3AF" />
+                  <OptionSelect
+                    title={t('Qualification')}
+                    placeholder={t('Select qualification')}
+                    options={CONSULTANT_QUALIFICATIONS}
+                    value={editedData.education || ''}
+                    onChange={(v) => handleInputChange('education', v)}
+                    style={styles.input}
+                    accentColor={DOCTOR.primary}
+                    placeholderTextColor="#9CA3AF"
+                  />
                 ) : (
                   <Text style={styles.detailValue}>{counselor.education || t('profile:notSpecified')}</Text>
                 )}
@@ -2621,6 +2662,8 @@ const makeResponsiveScreenStyles = (width) => StyleSheet.create({
     color: '#64748B',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
+  selectTrigger: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  selectTriggerText: { flex: 1, color: '#9CA3AF', fontSize: 14 },
   specializationRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

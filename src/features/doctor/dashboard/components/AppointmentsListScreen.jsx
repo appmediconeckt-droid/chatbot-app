@@ -121,7 +121,8 @@ const shiftDateKey = (key, days) => {
 const formatDateLabel = (key) =>
   new Date(`${key}T00:00:00`).toLocaleDateString(displayLocale('en-US'), { month: 'short', day: '2-digit', year: 'numeric' });
 
-const percent = (part, total) => `${total ? Math.round((part / total) * 100) : 0}% of total`;
+// Share of the day's appointments, e.g. "91% of appointments".
+const percent = (part, total) => (total ? `${Math.round((part / total) * 100)}% of appointments` : 'No appointments');
 
 // Same day: by token; otherwise keep the API order.
 const byToken = (x, y) => {
@@ -353,11 +354,10 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
             </Text>
           </View>
         ) : (
-          visible.map((item, index) => (
+          visible.map((item) => (
             <AppointmentListCard
               key={item.key}
               item={item}
-              serial={index + 1}
               highlighted={isFocused(item)}
               onLayout={(e) => onCardLayout(item, e.nativeEvent.layout.y)}
               onDelete={deleteAppointment}
@@ -391,7 +391,7 @@ function SummaryCard({ hero, icon, value, label, sub }) {
 
 const getInitials = (name) => name.split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
-function AppointmentListCard({ item, serial, highlighted, onLayout, onDelete }) {
+function AppointmentListCard({ item, highlighted, onLayout, onDelete }) {
   const status = STATUS_META[item.status] || STATUS_META.Pending;
   const type = TYPE_META[item.type];
   const muted = item.status === 'Completed' || item.status === 'Cancelled';
@@ -407,8 +407,7 @@ function AppointmentListCard({ item, serial, highlighted, onLayout, onDelete }) 
       )}
       <View style={s.cardTop}>
         <View style={s.tokenCol}>
-          <Text translate={false} style={s.serial}>{serial}</Text>
-          <Text translate={false} style={s.tokenText}>
+          <Text translate={false} style={[s.tokenText, item.isEmergency && s.tokenEmergency]}>
             {item.isEmergency ? 'SOS' : item.token ? `#${item.token}` : '—'}
           </Text>
         </View>
@@ -499,8 +498,8 @@ const s = createDoctorStyles({
   grow: { flex: 1 },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   tokenCol: { width: 34, alignItems: 'center' },
-  serial: { fontSize: 10.5, color: '#94A3B8', fontWeight: '600' },
   tokenText: { fontSize: 14, fontWeight: '800', color: colors.navy },
+  tokenEmergency: { color: '#DC2626' },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 12, fontWeight: '800', color: '#FFFFFF' },
   avatarMale: { backgroundColor: '#3B82F6' },
