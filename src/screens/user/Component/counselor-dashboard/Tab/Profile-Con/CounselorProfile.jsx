@@ -25,7 +25,6 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { pick } from '@react-native-documents/picker';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import DateOfBirthPicker from '../../../../../../components/common/DateOfBirthPicker';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
@@ -56,6 +55,29 @@ import {
   toDateOnlyString,
 } from '../../../../../../utils/dateOfBirth';
 import displayLocale from '../../../../../../utils/displayLocale';
+import SignaturePad from '../../../../../../components/SignaturePad';
+
+// Certificate date limits for the calendars: the expiry is after the issue
+// date and not in the past; the issue date is up to today and before the expiry.
+const startOfToday = () => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+};
+const earliestExpiryDate = (issueDate) => {
+  const today = startOfToday();
+  if (!issueDate) return today;
+  const issue = getDatePickerValue(issueDate);
+  const dayAfter = new Date(issue.getFullYear(), issue.getMonth(), issue.getDate() + 1);
+  return dayAfter > today ? dayAfter : today;
+};
+const latestIssueDate = (expiryDate) => {
+  const today = startOfToday();
+  if (!expiryDate) return today;
+  const expiry = getDatePickerValue(expiryDate);
+  const dayBefore = new Date(expiry.getFullYear(), expiry.getMonth(), expiry.getDate() - 1);
+  return dayBefore < today ? dayBefore : today;
+};
+import { saveMySignature } from '../../../../../../utils/consultantSignature';
 
 
 
@@ -68,7 +90,6 @@ const VERIFICATION_DOCUMENT_OPTIONS = [
   'Government ID Proof',
   'Clinic / Hospital Affiliation Proof'
 ];
-const ALLOWED_DOCUMENT_TYPES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/jpg', 'image/png'];
 const DATE_PICKER_FIELDS = {
   issueDate: 'issueDate',
   expiryDate: 'expiryDate',
@@ -339,8 +360,6 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
     documentName: ''
   });
 
-  const [documents, setDocuments] = useState([]);
-  const [selectedDocumentType, setSelectedDocumentType] = useState(null);
   const [emailChange, setEmailChange] = useState(createBlankEmailChange);
   const [showRemainingAfterSave, setShowRemainingAfterSave] = useState(false);
   const [certDatePickerField, setCertDatePickerField] = useState(null);
@@ -416,7 +435,7 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
     }
   };
 
-  const getProfileChecklist = (data, verificationDocuments = documents) => {
+  const getProfileChecklist = (data) => {
     const hasText = (value) => String(value || '').trim().length > 0;
     const hasArrayItems = (value) => Array.isArray(value) && value.length > 0;
     const address = data?.address || {};
@@ -438,18 +457,19 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
       { label: 'State', done: hasText(address.state) },
       { label: 'Pincode', done: hasText(address.pincode) },
       { label: 'Country', done: hasText(address.country) },
+      // Documents live under Licenses & certificates only (no separate
+      // verification-document upload any more).
       { label: 'Licenses & certificates', done: hasArrayItems(data?.certifications) },
-      { label: 'Verification document upload', done: hasArrayItems(verificationDocuments) || hasArrayItems(data?.certifications) },
     ];
   };
 
-  const getMissingProfileItems = (data, verificationDocuments = documents) =>
-    getProfileChecklist(data, verificationDocuments)
+  const getMissingProfileItems = (data) =>
+    getProfileChecklist(data)
       .filter(item => !item.done)
       .map(item => item.label);
 
   const calcProfileCompletion = (data) => {
-    const fields = getProfileChecklist(data).filter(item => item.label !== 'Verification document upload');
+    const fields = getProfileChecklist(data);
     const filled = fields.filter(item => item.done).length;
     return Math.round((filled / fields.length) * 100);
   };
@@ -580,7 +600,8 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
             userData.image,
         );
         const prescriptionSignatureUrl = resolveAssetUrl(
-          userData.prescriptionSignature ||
+          userData.prescriptionSignatureUrl ||
+            userData.prescriptionSignature ||
             userData.signature ||
             userData.signatureImage ||
             userData.doctorSignature,
@@ -975,6 +996,39 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
     });
   };
 
+  // The prescription signature is saved to the profile straight away (drawn
+  // or uploaded, in or out of edit mode): every prescription the consultant
+  // approves is then signed with it automatically.
+  const [signaturePadVisible, setSignaturePadVisible] = useState(false);
+  const [savingSignature, setSavingSignature] = useState(false);
+  const saveSignature = async (file) => {
+    setSignaturePadVisible(false);
+    setSavingSignature(true);
+    try {
+      const url = await saveMySignature(file, counselor._id || undefined);
+      setCounselor(prev => ({ ...prev, prescriptionSignatureUrl: url }));
+      setEditedData(prev => ({ ...prev, prescriptionSignature: null, prescriptionSignatureUrl: url }));
+      showToast({
+        title: 'Signature saved',
+        message: 'It will be added automatically when you approve a prescription.',
+        type: 'success',
+        accent: DOCTOR.primary,
+        bg: '#EFF6FF',
+        border: '#BFDBFE',
+        icon: 'OK',
+        translate: false,
+        duration: 2800,
+      });
+    } catch (error) {
+      Alert.alert(
+        'Signature',
+        error?.response?.data?.message || error?.response?.data?.error || error?.message || 'Could not save the signature.',
+      );
+    } finally {
+      setSavingSignature(false);
+    }
+  };
+
   const handlePrescriptionAssetUpload = (kind) => {
     const isSignature = kind === 'signature';
     const options = {
@@ -1015,6 +1069,11 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
         type: asset.type || 'image/png',
         name: asset.fileName || `${isSignature ? 'signature' : 'seal'}.png`,
       };
+
+      if (isSignature) {
+        saveSignature(file);
+        return;
+      }
 
       setEditedData(prev => ({
         ...prev,
@@ -1087,28 +1146,38 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
   };
 
   const handleAddCertification = () => {
-    if (!newCertification.name.trim()) {
-      Alert.alert('Error', 'Please select certificate type');
+    // Every field is required: name what is missing in one alert.
+    const missing = [
+      !newCertification.name.trim() && 'Certificate type',
+      !String(newCertification.issuedBy || '').trim() && 'Issued by',
+      !newCertification.issueDate && 'Issue date',
+      !newCertification.expiryDate && 'Expiry date',
+      !newCertification.document?.uri && 'Document',
+    ].filter(Boolean);
+    if (missing.length) {
+      Alert.alert(
+        "Can't add certification",
+        `Please add the ${missing.length === 1 ? 'missing detail' : 'missing details'}: ${missing.join(', ')}.`,
+      );
       return;
     }
 
-    if ((editedData.certifications || []).length >= 5) {
-      Alert.alert('Error', 'You can add up to 5 certification documents.');
+    if ((editedData.certifications || []).length >= MAX_CERTIFICATION_DOCUMENTS) {
+      Alert.alert('Error', `You can add up to ${MAX_CERTIFICATION_DOCUMENTS} certification documents.`);
       return;
     }
 
-    if (!newCertification.document?.uri) {
-      Alert.alert('Error', 'Please upload a document before adding this certificate.');
+    // Date rules: the expiry is after the issue date (never the same day) and
+    // not in the past — an expired certificate can't be added.
+    const issueKey = String(newCertification.issueDate).slice(0, 10);
+    const expiryKey = String(newCertification.expiryDate).slice(0, 10);
+    if (expiryKey <= issueKey) {
+      Alert.alert("Can't add certification", 'Expiry date must be after the issue date.');
       return;
     }
-
-    if (newCertification.issueDate && newCertification.expiryDate) {
-      const issueTime = new Date(newCertification.issueDate).getTime();
-      const expiryTime = new Date(newCertification.expiryDate).getTime();
-      if (!Number.isNaN(issueTime) && !Number.isNaN(expiryTime) && expiryTime < issueTime) {
-        Alert.alert('Invalid Date', 'Expiry date cannot be before issue date.');
-        return;
-      }
+    if (expiryKey < toDateOnlyString(new Date())) {
+      Alert.alert("Can't add certification", 'This certificate has already expired. Expiry date cannot be in the past.');
+      return;
     }
 
     const newCert = {
@@ -1126,65 +1195,44 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
     setCertDatePickerField(null);
   };
 
-  const handleRemoveCertification = (certId) => {
-    setEditedData(prev => ({ ...prev, certifications: prev.certifications.filter(cert => cert._id !== certId) }));
-  };
-
-  // Document Upload Handlers
-  const handleDocumentUpload = async () => {
-    if (!selectedDocumentType) {
-      Alert.alert('Error', 'Please select a document type');
-      return;
-    }
-
-    if (documents.length >= MAX_CERTIFICATION_DOCUMENTS) {
-      Alert.alert('Limit Reached', `You can upload a maximum of ${MAX_CERTIFICATION_DOCUMENTS} verification documents.`);
-      return;
-    }
-
+  // Swap the file of an already-added certificate. The new file is sent on
+  // Save in that certificate's [document] slot (with its _id), so the server
+  // replaces the old document instead of creating a new certificate.
+  const handleReplaceCertificationDocument = async (certIndex) => {
     try {
-      const [selectedDocument] = await pick({ type: ALLOWED_DOCUMENT_TYPES });
+      const [selectedDocument] = await pick();
       if (!selectedDocument?.uri) {
         Alert.alert('Error', 'Unable to read selected document.');
         return;
       }
-
-      const fileType = selectedDocument.type || '';
-      if (fileType && !ALLOWED_DOCUMENT_TYPES.includes(fileType)) {
-        Alert.alert('Invalid File', 'Only PDF, DOC, DOCX, JPG, and PNG files are allowed.');
-        return;
-      }
-
-      const newDoc = {
-        _id: `doc_${Date.now()}`,
-        documentType: selectedDocumentType,
-        documentName: selectedDocument.name || 'document',
-        uri: selectedDocument.uri,
-        type: selectedDocument.type || 'application/octet-stream',
-        size: selectedDocument.size
-      };
-
-      setDocuments(prev => [...prev, newDoc]);
-      setSelectedDocumentType(null);
-      showToast({
-        title: 'Uploaded',
-        message: 'Verification document added. Save profile to submit it.',
-        type: 'success',
-        accent: DOCTOR.primary,
-        bg: '#EFF6FF',
-        border: '#BFDBFE',
-        icon: 'OK',
-        translate: false,
-        duration: 2800,
-      });
-    } catch (err) {
-      if (err?.code === 'OPERATION_CANCELED') return;
-      Alert.alert('Error', 'Failed to upload document');
+      const fileName = selectedDocument.name || `certificate-${Date.now()}`;
+      setEditedData(prev => ({
+        ...prev,
+        certifications: (prev.certifications || []).map((cert, i) => (
+          i === certIndex
+            ? {
+              ...cert,
+              document: {
+                uri: selectedDocument.uri,
+                type: selectedDocument.type || 'application/octet-stream',
+                name: fileName,
+              },
+              documentName: fileName,
+              documentUrl: selectedDocument.uri,
+              documentPublicId: undefined,
+              documentReplaced: true,
+            }
+            : cert
+        )),
+      }));
+    } catch (error) {
+      if (error?.code === 'OPERATION_CANCELED') return;
+      Alert.alert('Error', 'Unable to pick a document. Please try again.');
     }
   };
 
-  const handleRemoveDocument = (docId) => {
-    setDocuments(prev => prev.filter(doc => doc._id !== docId));
+  const handleRemoveCertification = (certId) => {
+    setEditedData(prev => ({ ...prev, certifications: prev.certifications.filter(cert => cert._id !== certId) }));
   };
 
   const handleSave = async () => {
@@ -1218,10 +1266,6 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
       setError('');
       setSuccessMessage('');
 
-      // NOTE: Verification documents are optional when editing an existing
-      // profile. The `documents` list only holds NEW uploads from this session
-      // (it isn't hydrated from the server), so requiring it here would block
-      // every returning counselor from saving basic profile edits.
 
       const formData = new FormData();
       formData.append('fullName', editedData.fullName);
@@ -1317,21 +1361,9 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
       // Sending them as one JSON `certifications` string next to
       // `certifications[i][document]` files made the server fail with
       // "Cannot convert object to primitive value".
-      //
-      // Verification documents are saved as certifications too (name = the
-      // document type), as on the web. The server has no
-      // `verificationDocuments[...]` field and rejected it with
-      // "Unexpected file field: verificationDocuments[0][document]".
-      const certificationItems = [
-        ...(editedData.certifications || []).filter(cert => cert && (cert._id || cert.name)),
-        ...documents
-          .filter((doc) => doc?.uri)
-          .map((doc) => ({
-            name: doc.documentType || 'Verification Document',
-            documentName: doc.documentName || '',
-            document: { uri: doc.uri, type: doc.type || 'application/octet-stream', name: doc.documentName },
-          })),
-      ];
+      // (The server has no separate verification-documents field — every
+      // document is a certification.)
+      const certificationItems = (editedData.certifications || []).filter(cert => cert && (cert._id || cert.name));
 
       certificationItems.forEach((cert, index) => {
         const key = `certifications[${index}]`;
@@ -1372,8 +1404,6 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
           duration: 3200,
         });
         setEmailChange(createBlankEmailChange());
-        // Now stored on the server as certifications; don't upload them again.
-        setDocuments([]);
         await fetchCounselorProfile();
         await onProfileSaved?.();
         setShowRemainingAfterSave(true);
@@ -1923,7 +1953,8 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
                     "Other" for one that isn't listed. */}
                 <TouchableOpacity
                   onPress={() => setSpecializationPickerOpen(true)}
-                  style={[styles.input, styles.selectTrigger]}
+                  // Gap under the added chips so the box doesn't touch them.
+                  style={[styles.input, styles.selectTrigger, editedData.specialization?.length > 0 && styles.selectTriggerSpaced]}
                   activeOpacity={0.8}
                 >
                   <Text style={styles.selectTriggerText} numberOfLines={1}>{t('Select specialization')}</Text>
@@ -1983,67 +2014,68 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
           </View>
 
           {/* Only psychiatrists issue prescriptions, so only they need a
-              signature/seal on file — everyone else never sees this card. */}
+              signature on file — everyone else never sees this card.
+              Prescriptions carry no seal / stamp. */}
           {isPsychiatristSpecialization(
             isEditing ? editedData.specialization : counselor.specialization,
           ) && (
             <View style={styles.card}>
               <View style={styles.sectionHead}>
                 <Icon name="draw" size={18} color="#004AC6" />
-                <Text style={styles.cardTitle}>{t('Prescription Signature & Seal')}</Text>
+                <Text style={styles.cardTitle}>{t('Prescription Signature')}</Text>
               </View>
               <Text style={styles.signatureHelpText}>
-                {t('Upload your signature and clinic seal to show them on patient prescriptions.')}
+                {t('Save your signature once — it is added automatically to every prescription you approve.')}
               </Text>
-              <View style={styles.prescriptionAssetGrid}>
-                {[
-                  {
-                    key: 'signature',
-                    title: 'Signature',
-                    icon: 'gesture',
-                    uri: isEditing
-                      ? editedData.prescriptionSignatureUrl
-                      : counselor.prescriptionSignatureUrl,
-                  },
-                  {
-                    key: 'seal',
-                    title: 'Seal / Stamp',
-                    icon: 'verified',
-                    uri: isEditing
-                      ? editedData.prescriptionSealUrl
-                      : counselor.prescriptionSealUrl,
-                  },
-                ].map(asset => (
+              {/* Signature: drawn or uploaded, saved to the profile at once. */}
+              <View style={styles.signatureCardBox}>
+                {savingSignature ? (
+                  <ActivityIndicator color="#2563EB" style={styles.signatureCardImage} />
+                ) : counselor.prescriptionSignatureUrl ? (
+                  <Image
+                    source={{ uri: String(counselor.prescriptionSignatureUrl) }}
+                    style={styles.signatureCardImage}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <View style={[styles.signatureCardImage, styles.signatureCardEmpty]}>
+                    <Icon name="gesture" size={26} color="#93C5FD" />
+                    <Text style={styles.signatureCardEmptyText}>{t('No signature saved yet')}</Text>
+                  </View>
+                )}
+                <View style={styles.signatureCardLine} />
+                <Text style={styles.prescriptionAssetTitle} translate={false}>
+                  {counselor.fullName || t('Signature')}
+                </Text>
+                <View style={styles.signatureCardActions}>
                   <TouchableOpacity
-                    key={asset.key}
-                    style={styles.prescriptionAssetTile}
-                    onPress={
-                      isEditing
-                        ? () => handlePrescriptionAssetUpload(asset.key)
-                        : undefined
-                    }
-                    activeOpacity={isEditing ? 0.85 : 1}
+                    style={[styles.signatureCardButton, styles.signatureCardButtonPrimary]}
+                    onPress={() => setSignaturePadVisible(true)}
+                    disabled={savingSignature}
+                    activeOpacity={0.85}
                   >
-                    {asset.uri ? (
-                      <Image
-                        source={{ uri: String(asset.uri) }}
-                        style={styles.prescriptionAssetImage}
-                        resizeMode="contain"
-                      />
-                    ) : (
-                      <View style={styles.prescriptionAssetPlaceholder}>
-                        <Icon name={asset.icon} size={24} color="#2563EB" />
-                      </View>
-                    )}
-                    <Text style={styles.prescriptionAssetTitle}>{asset.title}</Text>
-                    {isEditing && (
-                      <Text style={styles.prescriptionAssetAction}>
-                        {asset.uri ? 'Change image' : 'Upload image'}
-                      </Text>
-                    )}
+                    <Icon name="draw" size={16} color="#FFFFFF" />
+                    <Text style={[styles.signatureCardButtonText, styles.signatureCardButtonTextPrimary]}>
+                      {counselor.prescriptionSignatureUrl ? t('Draw new') : t('Draw signature')}
+                    </Text>
                   </TouchableOpacity>
-                ))}
+                  <TouchableOpacity
+                    style={styles.signatureCardButton}
+                    onPress={() => handlePrescriptionAssetUpload('signature')}
+                    disabled={savingSignature}
+                    activeOpacity={0.85}
+                  >
+                    <Icon name="file-upload" size={16} color="#2563EB" />
+                    <Text style={styles.signatureCardButtonText}>{t('Upload image')}</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
+              <SignaturePad
+                visible={signaturePadVisible}
+                signerName={counselor.fullName}
+                onCancel={() => setSignaturePadVisible(false)}
+                onDone={saveSignature}
+              />
             </View>
           )}
 
@@ -2096,76 +2128,16 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
             )}
           </View>
 
-          {/* Verification Documents - ABOVE (First) */}
-          {isEditing && (
-            <View style={styles.card}>
-              <View style={styles.documentHeader}>
-                <Icon name="verified-user" size={20} color="#059669" />
-                <Text style={styles.documentTitle}>Verification Documents</Text>
-                <Text style={styles.documentCount}>{documents.length}/{MAX_CERTIFICATION_DOCUMENTS}</Text>
-              </View>
-
-              {/* Document Type Selector - Only shows when limit not reached */}
-              {documents.length < MAX_CERTIFICATION_DOCUMENTS && (
-                <View style={styles.documentTypeSection}>
-                  <Text style={styles.documentTypeLabel}>Select Document Type:</Text>
-                  <View style={styles.documentTypeList}>
-                    {VERIFICATION_DOCUMENT_OPTIONS.map((docType, index) => {
-                      const isSelected = selectedDocumentType === docType;
-                      return (
-                        <TouchableOpacity
-                          key={index}
-                          onPress={() => setSelectedDocumentType(isSelected ? null : docType)}
-                          style={[styles.documentTypeOption, isSelected && styles.documentTypeOptionActive]}
-                        >
-                          <View style={[styles.documentTypeNumber, isSelected && styles.documentTypeNumberActive]}>
-                            <Text style={[styles.documentTypeNumberText, isSelected && styles.documentTypeNumberTextActive]}>
-                              {index + 1}
-                            </Text>
-                          </View>
-                          <Text style={[styles.documentTypeName, isSelected && styles.documentTypeNameActive]}>
-                            {docType}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={handleDocumentUpload}
-                    style={[styles.uploadBtn, !selectedDocumentType && styles.uploadBtnDisabled]}
-                    disabled={!selectedDocumentType}
-                  >
-                    <Icon name="cloud-upload" size={20} color={selectedDocumentType ? "#fff" : "#9CA3AF"} />
-                    <Text style={[styles.uploadBtnText, !selectedDocumentType && styles.uploadBtnTextDisabled]}>
-                      Upload Document
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          )}
-
-          {/* Certifications - BELOW (Second) */}
+          {/* Licenses & certificates — the one place for documents. (A separate
+              "Verification Documents" upload offered the same document types
+              and was saved as certifications anyway, so it was removed.) */}
           <View style={styles.card}>
             <View style={styles.sectionHead}>
               <Icon name="workspace-premium" size={18} color="#004AC6" />
               <Text style={styles.cardTitle}>{t('Licenses & Certificates')}</Text>
             </View>
-            {(isEditing ? editedData.certifications : counselor.certifications).map((cert, i) => (
-              <View key={cert._id || i} style={styles.certCard}>
-                <View style={styles.certHeader}>
-                  <Icon name="workspace-premium" size={18} color="#D97706" />
-                  <Text style={styles.certName}>{t(cert.name)}</Text>
-                  {isEditing && <TouchableOpacity onPress={() => handleRemoveCertification(cert._id)}><Icon name="delete-outline" size={18} color="#EF4444" /></TouchableOpacity>}
-                </View>
-                <View style={styles.certDetails}>
-                  <Text style={styles.certDetail}>{t('profile:issuedBy')}: {cert.issuedBy || 'N/A'}</Text>
-                  <Text style={styles.certDetail}>{t('profile:issueDate')}: {cert.issueDate ? formatDate(cert.issueDate) : 'N/A'}</Text>
-                  <Text style={styles.certDetail}>{t('profile:expiryDate')}: {cert.expiryDate ? formatDate(cert.expiryDate) : 'N/A'}</Text>
-                </View>
-              </View>
-            ))}
+            {/* While editing, the "Add new certification" form comes first and
+                the saved licences & certificates are listed below it. */}
             {isEditing && (
               <View style={styles.addCertForm}>
                 <Text style={styles.addCertTitle}>{t('profile:addNewCertification')}</Text>
@@ -2229,14 +2201,26 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
                     </Text>
                   </TouchableOpacity>
                 </View>
+                {/* App calendar with Month / Year dropdowns. Issue date: up to
+                    today (and before the expiry). Expiry: after the issue date
+                    and not in the past, up to 30 years ahead. */}
                 {certDatePickerField && (
-                  <DateTimePicker
+                  <DateOfBirthPicker
                     value={getDatePickerValue(newCertification[certDatePickerField])}
-                    mode="date"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    maximumDate={certDatePickerField === DATE_PICKER_FIELDS.issueDate ? new Date() : undefined}
-                    minimumDate={certDatePickerField === DATE_PICKER_FIELDS.expiryDate && newCertification.issueDate ? getDatePickerValue(newCertification.issueDate) : undefined}
+                    title={certDatePickerField === DATE_PICKER_FIELDS.issueDate ? 'Issue date' : 'Expiry date'}
+                    accentColor="#2563EB"
+                    maximumDate={
+                      certDatePickerField === DATE_PICKER_FIELDS.issueDate
+                        ? latestIssueDate(newCertification.expiryDate)
+                        : new Date(new Date().getFullYear() + 30, 11, 31)
+                    }
+                    minimumDate={
+                      certDatePickerField === DATE_PICKER_FIELDS.expiryDate
+                        ? earliestExpiryDate(newCertification.issueDate)
+                        : new Date(new Date().getFullYear() - 60, 0, 1)
+                    }
                     onChange={handleCertificationDateChange}
+                    onClose={() => setCertDatePickerField(null)}
                   />
                 )}
                 <TouchableOpacity onPress={handleUploadCertificationDocument} style={styles.uploadDocBtn}>
@@ -2244,8 +2228,8 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={handleAddCertification}
+                  // Always pressable: a missing field shows the "Can't add certification" alert.
                   style={[styles.addCertBtn, !newCertification.document && styles.addCertBtnDisabled]}
-                  disabled={!newCertification.document}
                 >
                   <Text style={[styles.addCertBtnText, !newCertification.document && styles.addCertBtnTextDisabled]}>
                     Add Certification
@@ -2256,52 +2240,49 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
                 )}
               </View>
             )}
+            {(isEditing ? editedData.certifications : counselor.certifications).map((cert, i) => (
+              <View key={cert._id || i} style={styles.certCard}>
+                <View style={styles.certHeader}>
+                  <Icon name="workspace-premium" size={18} color="#D97706" />
+                  <Text style={styles.certName}>{t(cert.name)}</Text>
+                  {isEditing && <TouchableOpacity onPress={() => handleRemoveCertification(cert._id)}><Icon name="delete-outline" size={18} color="#EF4444" /></TouchableOpacity>}
+                </View>
+                <View style={styles.certDetails}>
+                  <Text style={styles.certDetail}>{t('profile:issuedBy')}: {cert.issuedBy || 'N/A'}</Text>
+                  <Text style={styles.certDetail}>{t('profile:issueDate')}: {cert.issueDate ? formatDate(cert.issueDate) : 'N/A'}</Text>
+                  <Text style={styles.certDetail}>{t('profile:expiryDate')}: {cert.expiryDate ? formatDate(cert.expiryDate) : 'N/A'}</Text>
+                </View>
+                {isEditing && (
+                  <View style={styles.certDocRow}>
+                    <Icon
+                      name={cert.documentReplaced ? 'check-circle' : 'description'}
+                      size={16}
+                      color={cert.documentReplaced ? '#16A34A' : '#6B7280'}
+                    />
+                    <Text
+                      style={[styles.certDocName, cert.documentReplaced && styles.certDocNameNew]}
+                      numberOfLines={1}
+                    >
+                      {cert.documentReplaced
+                        ? `New: ${cert.documentName || 'document'} (save to apply)`
+                        : (cert.documentName || 'Document uploaded')}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => handleReplaceCertificationDocument(i)}
+                      style={styles.certReplaceBtn}
+                      activeOpacity={0.85}
+                    >
+                      <Icon name="upload-file" size={15} color="#2563EB" />
+                      <Text style={styles.certReplaceText}>Update</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            ))}
           </View>
 
-          {/* Uploaded Documents - At Bottom (After Certifications) */}
-          {isEditing && (
-            <View style={styles.card}>
-              <View style={styles.documentHeader}>
-                <Icon name="description" size={20} color="#2563EB" />
-                <Text style={styles.documentTitle}>Uploaded Documents</Text>
-                <Text style={styles.documentCount}>{documents.length}/{MAX_CERTIFICATION_DOCUMENTS}</Text>
-              </View>
-
-              {/* Documents List - Only shows when documents exist */}
-              {documents.length > 0 && (
-                <View style={styles.documentsList}>
-                  <Text style={styles.documentsListTitle}>Your Verification Documents:</Text>
-                  {documents.map((doc, index) => (
-                    <View key={doc._id} style={styles.documentItem}>
-                      <View style={styles.documentItemContent}>
-                        <Icon name="description" size={20} color="#2563EB" />
-                        <View style={styles.documentItemInfo}>
-                          <Text style={styles.documentItemType}>{doc.documentType}</Text>
-                          <Text style={styles.documentItemName} numberOfLines={1}>
-                            {doc.documentName}
-                          </Text>
-                        </View>
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => handleRemoveDocument(doc._id)}
-                        style={styles.removeDocBtn}
-                      >
-                        <Icon name="close" size={20} color="#EF4444" />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-              )}
-
-              {/* Empty state - only shows when no documents */}
-              {documents.length === 0 && (
-                <Text style={styles.noDocumentsText}>No documents uploaded yet. Upload documents above in Verification Documents section.</Text>
-              )}
-            </View>
-          )}
-
           {showRemainingAfterSave && (() => {
-            const missingItems = getMissingProfileItems(counselor, documents);
+            const missingItems = getMissingProfileItems(counselor);
             return (
               <View style={styles.remainingCard}>
                 <View style={styles.remainingHeader}>
@@ -2663,6 +2644,7 @@ const makeResponsiveScreenStyles = (width) => StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   selectTrigger: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  selectTriggerSpaced: { marginTop: 14 },
   selectTriggerText: { flex: 1, color: '#9CA3AF', fontSize: 14 },
   specializationRow: {
     flexDirection: 'row',
@@ -2975,6 +2957,34 @@ const makeResponsiveScreenStyles = (width) => StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
+  signatureCardBox: {
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 14,
+    backgroundColor: '#F8FBFF',
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  signatureCardImage: { width: '100%', height: 70, justifyContent: 'center' },
+  signatureCardEmpty: { alignItems: 'center', gap: 4 },
+  signatureCardEmptyText: { color: '#64748B', fontSize: 12, fontWeight: '600' },
+  signatureCardLine: { alignSelf: 'stretch', marginHorizontal: 30, borderTopWidth: 1, borderTopColor: '#94A3B8', marginTop: 2, marginBottom: 6 },
+  signatureCardActions: { flexDirection: 'row', gap: 10, marginTop: 12 },
+  signatureCardButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    backgroundColor: '#FFFFFF',
+  },
+  signatureCardButtonPrimary: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  signatureCardButtonText: { color: '#2563EB', fontSize: 13, fontWeight: '800' },
+  signatureCardButtonTextPrimary: { color: '#FFFFFF' },
   prescriptionAssetTile: {
     flex: 1,
     minHeight: 126,
@@ -3335,9 +3345,43 @@ const makeResponsiveScreenStyles = (width) => StyleSheet.create({
     fontSize: 12,
     color: '#6B7280',
   },
+  certDocRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#EEF1F5',
+  },
+  certDocName: {
+    flex: 1,
+    fontSize: 12,
+    color: '#4B5563',
+  },
+  certDocNameNew: {
+    color: '#15803D',
+    fontWeight: '600',
+  },
+  certReplaceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  certReplaceText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
   addCertForm: {
     gap: 12,
-    marginTop: 14,
+    marginBottom: 14,
     padding: 16,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,

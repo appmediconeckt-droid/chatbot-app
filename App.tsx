@@ -22,6 +22,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { flushPendingLoginReset, navigationRef } from './src/navigationRef';
 import { ResponsiveAppFrame } from './src/components/common/ResponsiveLayout';
 import { isTokenExpired, startTokenExpiryWatcher } from './src/utils/tokenExpiry';
+import { startSessionWatcher } from './src/utils/sessionWatcher';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import Landing from "./src/screens/auth/Landing";
 import Login from "./src/screens/auth/Login"
@@ -357,6 +358,7 @@ useEffect(() => {
             routeNameRef.current = navigationRef.current?.getCurrentRoute()?.name;
             void checkInitialNotification(navigationRef);
             startTokenExpiryWatcher();
+            startSessionWatcher();
           }}
           onStateChange={() => {
             const previousRouteName = routeNameRef.current;

@@ -299,26 +299,9 @@ export default function CreateStaffScreen({ onCancel, onCreated }) {
   // Android: open the dialog imperatively. The <DateTimePicker> component
   // re-opens its dialog on every re-render (its onChange prop is new each
   // render), which snapped the year back to the start value mid-scroll.
-  const openDatePicker = (field) => {
-    // Date of birth uses the app's own calendar (month + year dropdowns) on
-    // every platform; the hire date keeps the system dialog.
-    if (field === 'dateOfBirth') {
-      setDatePicker(field);
-      return;
-    }
-    if (Platform.OS === 'android') {
-      DateTimePickerAndroid.open({
-        value: pickerStart(field),
-        mode: 'date',
-        maximumDate: new Date(),
-        onChange: (event, selectedDate) => {
-          if (event?.type === 'set' && selectedDate) setField(field, toDateOnlyString(selectedDate));
-        },
-      });
-      return;
-    }
-    setDatePicker(field);
-  };
+  // Date of birth and hire date both use the app's own calendar (Month / Year
+  // dropdowns) on every platform.
+  const openDatePicker = (field) => setDatePicker(field);
 
   return (
     <View style={s.screen}>
@@ -754,15 +737,15 @@ export default function CreateStaffScreen({ onCancel, onCreated }) {
           onClose={() => setDatePicker(null)}
         />
       )}
-      {dateField === 'hireDate' && Platform.OS === 'ios' && (
-        <DateTimePicker
-          value={pickerStart(dateField)}
-          mode="date"
-          display="inline"
+      {datePicker === 'hireDate' && (
+        <DateOfBirthPicker
+          value={pickerStart('hireDate')}
+          title="Hire date"
           maximumDate={new Date()}
-          onChange={(_event, selectedDate) => {
-            if (selectedDate) setField(dateField, toDateOnlyString(selectedDate));
+          onChange={(event, selectedDate) => {
+            if (event?.type === 'set' && selectedDate) setField('hireDate', toDateOnlyString(selectedDate));
           }}
+          onClose={() => setDatePicker(null)}
         />
       )}
     </View>

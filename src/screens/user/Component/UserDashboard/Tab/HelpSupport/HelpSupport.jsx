@@ -50,7 +50,7 @@ const HelpSupport = ({ onClose, onOpenTab, onOpenAiChat }) => {
       subtitle: t('Chat with our support team'),
       iconBg: '#E6F6EC',
       iconColor: PATIENT.primary,
-      badge: t('Usually online within'),
+      badge: t('Usually online'),
       badgeColor: PATIENT.primary,
       badgeBg: '#E6F6EC',
       action: 'chat',

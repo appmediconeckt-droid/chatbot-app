@@ -65,3 +65,245 @@ patchFile({
         }
   }`,
 });
+
+patchFile({
+  target: path.join(__dirname, '..', 'node_modules', 'react-native-incall-manager', 'android', 'src', 'main', 'java', 'com', 'zxcpoiu', 'incallmanager', 'InCallManagerModule.java'),
+  label: 'incall-manager ringtone race',
+  original: `    @ReactMethod
+    public void startRingtone(final String ringtoneUriType, final int seconds) {
+        Thread thread = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    Looper.prepare();
+
+                    Log.d(TAG, "startRingtone(): UriType=" + ringtoneUriType);
+                    if (mRingtone != null) {
+                        if (mRingtone.isPlaying()) {
+                            Log.d(TAG, "startRingtone(): is already playing");
+                            return;
+                        } else {
+                            stopRingtone(); // --- use brandnew instance
+                        }
+                    }
+
+                    //if (!audioManager.isStreamMute(AudioManager.STREAM_RING)) {
+                    //if (origRingerMode == AudioManager.RINGER_MODE_NORMAL) {
+                    if (audioManager.getStreamVolume(AudioManager.STREAM_RING) == 0) {
+                        Log.d(TAG, "startRingtone(): ringer is silent. leave without play.");
+                        return;
+                    }
+
+                    // --- there is no _DTMF_ option in startRingtone()
+                    Uri ringtoneUri = getRingtoneUri(ringtoneUriType);
+                    if (ringtoneUri == null) {
+                        Log.d(TAG, "startRingtone(): no available media");
+                        return;
+                    }
+
+                    if (audioManagerActivated) {
+                        InCallManagerModule.this.stop();
+                    }
+
+                    wakeLockUtils.acquirePartialWakeLock();
+
+                    storeOriginalAudioSetup();
+                    Map data = new HashMap<String, Object>();
+                    mRingtone = new myMediaPlayer();
+
+                    data.put("name", "mRingtone");
+                    data.put("sourceUri", ringtoneUri);
+                    data.put("setLooping", true);
+
+                    //data.put("audioStream", AudioManager.STREAM_RING); // --- lagacy
+                    data.put("audioUsage", AudioAttributes.USAGE_NOTIFICATION_RINGTONE); // --- USAGE_NOTIFICATION_COMMUNICATION_REQUEST?
+                    data.put("audioContentType", AudioAttributes.CONTENT_TYPE_MUSIC);
+
+                    setMediaPlayerEvents((MediaPlayer) mRingtone, "mRingtone");
+
+                    mRingtone.startPlay(data);
+
+                    if (seconds > 0) {
+                        mRingtoneCountDownHandler = new Handler();
+                        mRingtoneCountDownHandler.postDelayed(new Runnable() {
+                            public void run() {
+                                try {
+                                    Log.d(TAG, String.format("mRingtoneCountDownHandler.stopRingtone() timeout after %d seconds", seconds));
+                                    stopRingtone();
+                                } catch(Exception e) {
+                                    Log.d(TAG, "mRingtoneCountDownHandler.stopRingtone() failed.");
+                                }
+                            }
+                        }, seconds * 1000);
+                    }
+
+                    Looper.loop();
+                } catch(Exception e) {
+                    wakeLockUtils.releasePartialWakeLock();
+                    Log.e(TAG, "startRingtone() failed", e);
+                }
+            }
+        };
+
+        thread.start();
+    }
+
+    @ReactMethod
+    public void stopRingtone() {
+        Thread thread = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    if (mRingtone != null) {
+                        mRingtone.stopPlay();
+                        mRingtone = null;
+                        restoreOriginalAudioSetup();
+                    }
+                    if (mRingtoneCountDownHandler != null) {
+                        mRingtoneCountDownHandler.removeCallbacksAndMessages(null);
+                        mRingtoneCountDownHandler = null;
+                    }
+                } catch (Exception e) {
+                    Log.d(TAG, "stopRingtone() failed");
+                }
+                wakeLockUtils.releasePartialWakeLock();
+            }
+        };
+
+        thread.start();
+    }`,
+  patched: `    // --- Humaeli patch: startRingtone/stopRingtone each run on their own thread,
+    // so a stop could land before its start had created the player and the
+    // start then left a looping, unreachable player ("ringtone keeps ringing
+    // after the call ended"). Both now take one lock, and every call bumps a
+    // generation number on the calling thread: a start that a later stop/start
+    // has superseded never plays, and a new player always replaces the old one.
+    private final Object ringtoneLock = new Object();
+    private int ringtoneGeneration = 0;
+
+    private void stopRingtoneLocked() {
+        if (mRingtone != null) {
+            try {
+                mRingtone.stopPlay();
+            } catch (Exception e) {
+                Log.d(TAG, "stopRingtoneLocked(): stopPlay failed");
+            }
+            mRingtone = null;
+            restoreOriginalAudioSetup();
+        }
+        if (mRingtoneCountDownHandler != null) {
+            mRingtoneCountDownHandler.removeCallbacksAndMessages(null);
+            mRingtoneCountDownHandler = null;
+        }
+    }
+
+    @ReactMethod
+    public void startRingtone(final String ringtoneUriType, final int seconds) {
+        final int generation;
+        synchronized (ringtoneLock) {
+            generation = ++ringtoneGeneration;
+        }
+        Thread thread = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    Looper.prepare();
+
+                    synchronized (ringtoneLock) {
+                        Log.d(TAG, "startRingtone(): UriType=" + ringtoneUriType);
+                        if (generation != ringtoneGeneration) {
+                            Log.d(TAG, "startRingtone(): superseded by a later stop/start, skip");
+                            return;
+                        }
+                        if (mRingtone != null && mRingtone.isPlaying()) {
+                            Log.d(TAG, "startRingtone(): is already playing");
+                            return;
+                        }
+                        stopRingtoneLocked(); // --- use brandnew instance
+
+                        if (audioManager.getStreamVolume(AudioManager.STREAM_RING) == 0) {
+                            Log.d(TAG, "startRingtone(): ringer is silent. leave without play.");
+                            return;
+                        }
+
+                        // --- there is no _DTMF_ option in startRingtone()
+                        Uri ringtoneUri = getRingtoneUri(ringtoneUriType);
+                        if (ringtoneUri == null) {
+                            Log.d(TAG, "startRingtone(): no available media");
+                            return;
+                        }
+
+                        if (audioManagerActivated) {
+                            InCallManagerModule.this.stop();
+                        }
+
+                        wakeLockUtils.acquirePartialWakeLock();
+
+                        storeOriginalAudioSetup();
+                        Map data = new HashMap<String, Object>();
+                        mRingtone = new myMediaPlayer();
+
+                        data.put("name", "mRingtone");
+                        data.put("sourceUri", ringtoneUri);
+                        data.put("setLooping", true);
+                        data.put("audioUsage", AudioAttributes.USAGE_NOTIFICATION_RINGTONE);
+                        data.put("audioContentType", AudioAttributes.CONTENT_TYPE_MUSIC);
+
+                        setMediaPlayerEvents((MediaPlayer) mRingtone, "mRingtone");
+
+                        mRingtone.startPlay(data);
+
+                        if (seconds > 0) {
+                            mRingtoneCountDownHandler = new Handler();
+                            mRingtoneCountDownHandler.postDelayed(new Runnable() {
+                                public void run() {
+                                    try {
+                                        Log.d(TAG, String.format("mRingtoneCountDownHandler.stopRingtone() timeout after %d seconds", seconds));
+                                        synchronized (ringtoneLock) {
+                                            if (generation == ringtoneGeneration) {
+                                                ringtoneGeneration++;
+                                                stopRingtoneLocked();
+                                            }
+                                        }
+                                        wakeLockUtils.releasePartialWakeLock();
+                                    } catch(Exception e) {
+                                        Log.d(TAG, "mRingtoneCountDownHandler.stopRingtone() failed.");
+                                    }
+                                }
+                            }, seconds * 1000);
+                        }
+                    }
+
+                    Looper.loop();
+                } catch(Exception e) {
+                    wakeLockUtils.releasePartialWakeLock();
+                    Log.e(TAG, "startRingtone() failed", e);
+                }
+            }
+        };
+
+        thread.start();
+    }
+
+    @ReactMethod
+    public void stopRingtone() {
+        synchronized (ringtoneLock) {
+            ringtoneGeneration++;
+        }
+        Thread thread = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    synchronized (ringtoneLock) {
+                        stopRingtoneLocked();
+                    }
+                } catch (Exception e) {
+                    Log.d(TAG, "stopRingtone() failed");
+                }
+                wakeLockUtils.releasePartialWakeLock();
+            }
+        };
+
+        thread.start();
+    }`,
+});

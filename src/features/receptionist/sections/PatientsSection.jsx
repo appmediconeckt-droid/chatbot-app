@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import TextInput from '../../../components/TranslatedTextInput';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../components/common/DateOfBirthPicker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../components/TranslatedText';
@@ -17,7 +17,7 @@ import {
   AlertBox, Card, Empty, Notice, NoticeText, OptionSheet, REC, RecButton, SelectField, StatTile,
 } from '../receptionistUi';
 import { apiError, fetchPatientHistory } from '../receptionistApi';
-import { clinicName, dateLabel, displayTime, isOrphanedBooking, statusLabel } from '../receptionistUtils';
+import { DATE_FIELD_PLACEHOLDER, clinicName, dateLabel, ddmmyy, displayTime, isOrphanedBooking, statusLabel } from '../receptionistUtils';
 import { appointmentToDocument } from '../../../utils/consultationPrescriptionDocument';
 import ConsultationPrescriptionDocument from '../../../screens/user/Component/UserDashboard/Tab/Prescription/ConsultationPrescriptionDocument';
 import { downloadConsultationPrescriptionPdf } from '../../doctor/dashboard/utils/consultationPrescriptionPdf';
@@ -26,7 +26,10 @@ import { formatPhoneNumber } from '../../../utils/countryCodes';
 import { translatePhrase } from '../../../hooks/useSmartT';
 
 const EMPTY = { from: '', to: '', clinic_id: '', source: 'all', search: '' };
-const SOURCES = [['all', 'All records'], ['online', 'Online visits'], ['walkin', 'Walk-in visits'], ['prescription', 'Prescriptions']];
+// 'all' is the default (nothing picked), so it isn't offered in the list; the
+// field's ✕ goes back to it. Only the visit types are filterable.
+const SOURCES = [['all', 'Select Record Type'], ['online', 'Online visits'], ['walkin', 'Walk-in visits']];
+const SOURCE_OPTIONS = SOURCES.filter(([value]) => value !== 'all');
 const FETCH_LIMIT = 50;    // records requested per API page
 const MAX_FETCH_PAGES = 40;
 const SOURCE_STYLE = {
@@ -99,7 +102,10 @@ const groupByPatient = (records = []) => {
 export default function PatientsSection({ refreshKey }) {
   const insets = useSafeAreaInsets();
   const requestVersion = useRef(0);
-  const { isWide } = useResponsiveLayout();
+  // gutter: same side margin as Home. The cards here have borders, and without
+  // a margin they touched the screen edges (corners cut off) on every size.
+  const { isWide, gutter } = useResponsiveLayout();
+  const inset = { marginHorizontal: gutter };
   const [filters, setFilters] = useState(EMPTY);
   const [query, setQuery] = useState(EMPTY);
   const [page, setPage] = useState(1);
@@ -240,7 +246,7 @@ export default function PatientsSection({ refreshKey }) {
 
   return (
     <>
-      <Card style={s.headerCard}>
+      <Card style={[s.headerCard, inset]}>
         <View style={s.headerRow}>
           <View style={s.headerIcon}>
             <Ionicons name="people" size={22} color={REC.primary} />
@@ -253,14 +259,14 @@ export default function PatientsSection({ refreshKey }) {
       </Card>
 
       {!!data && (
-        <View style={s.stats}>
+        <View style={[s.stats, inset]}>
           <StatTile title="Patients" value={patients.length} icon="people-outline" tone="teal" columns={3} />
           <StatTile title="Completed visits" value={data.summary?.visits} icon="calendar-outline" tone="blue" columns={3} />
           <StatTile title="Treatment records" value={data.summary?.prescriptions} icon="document-text-outline" tone="purple" columns={3} />
         </View>
       )}
 
-      <Card>
+      <Card style={inset}>
         <View style={s.searchRow}>
           <View style={[s.search, s.searchInRow]}>
             <Ionicons name="search" size={18} color={REC.muted} />
@@ -270,7 +276,7 @@ export default function PatientsSection({ refreshKey }) {
               onSubmitEditing={apply}
               returnKeyType="search"
               style={s.searchInput}
-              placeholder="Search patient, phone or token"
+              placeholder="Search patient name or phone"
               placeholderTextColor="#94A3B8"
             />
           </View>
@@ -314,7 +320,7 @@ export default function PatientsSection({ refreshKey }) {
             <SelectField
               label="Checked from"
               icon="calendar-outline"
-              valueLabel={filters.from ? dateLabel(filters.from) : 'Any date'}
+              valueLabel={filters.from ? ddmmyy(filters.from) : DATE_FIELD_PLACEHOLDER}
               active={Boolean(filters.from)}
               onPress={() => setPicker('from')}
               onClear={() => update({ from: '' })}
@@ -324,7 +330,7 @@ export default function PatientsSection({ refreshKey }) {
             <SelectField
               label="Checked to"
               icon="calendar-outline"
-              valueLabel={filters.to ? dateLabel(filters.to) : 'Any date'}
+              valueLabel={filters.to ? ddmmyy(filters.to) : DATE_FIELD_PLACEHOLDER}
               active={Boolean(filters.to)}
               onPress={() => setPicker('to')}
               onClear={() => update({ to: '' })}
@@ -336,7 +342,7 @@ export default function PatientsSection({ refreshKey }) {
             <SelectField
               label="Clinic"
               icon="business-outline"
-              valueLabel={filters.clinic_id ? clinicName(clinics, filters.clinic_id) : 'All clinics'}
+              valueLabel={filters.clinic_id ? clinicName(clinics, filters.clinic_id) : 'All Clinics'}
               active={Boolean(filters.clinic_id)}
               onPress={() => setPicker('clinic')}
               onClear={() => update({ clinic_id: '' })}
@@ -368,10 +374,11 @@ export default function PatientsSection({ refreshKey }) {
             {/* The API sets this flag on every response; the hint only makes sense once a clinic is picked. */}
             {data.separatePrescriptionsExcluded && !!query.clinic_id && (
               <Notice icon="alert-circle-outline" iconColor="#C27C0E" style={s.warning}>
-                <NoticeText>Prescriptions are not linked to a clinic. Select All clinics to include them.</NoticeText>
+                <NoticeText>Prescriptions are not linked to a clinic. Select All Clinics to include them.</NoticeText>
               </Notice>
             )}
-            {shown.length ? <ResponsiveGrid minItemWidth={320}>{shown.map((group) => (
+            {/* 280: two columns on an unfolded foldable (~608dp inside this card); phones stay one column. */}
+            {shown.length ? <ResponsiveGrid minItemWidth={280}>{shown.map((group) => (
               <PatientCard
                 key={group.key}
                 group={group}
@@ -384,19 +391,23 @@ export default function PatientsSection({ refreshKey }) {
         )}
       </Card>
 
+      {/* App calendar with Month / Year dropdowns (the stock dialog has none). */}
       {(picker === 'from' || picker === 'to') && (
-        <DateTimePicker
+        <DateOfBirthPicker
           value={filters[picker] ? new Date(`${filters[picker]}T00:00:00`) : new Date()}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'inline' : 'default'}
+          title={picker === 'from' ? 'From date' : 'To date'}
+          accentColor="#12756D"
+          minimumDate={new Date(new Date().getFullYear() - 10, 0, 1)}
+          maximumDate={new Date(new Date().getFullYear() + 2, 11, 31)}
           onChange={onPickDate}
+          onClose={() => setPicker(null)}
         />
       )}
       <OptionSheet
         visible={picker === 'clinic'}
         title="Clinic"
         value={filters.clinic_id}
-        options={[{ value: '', label: 'All clinics' }, ...clinics.map((row) => ({ value: String(row._id || row.id), label: row.clinic_name }))]}
+        options={[{ value: '', label: 'All Clinics' }, ...clinics.map((row) => ({ value: String(row._id || row.id), label: row.clinic_name }))]}
         onSelect={(value) => update({ clinic_id: value })}
         onClose={() => setPicker(null)}
       />
@@ -404,7 +415,7 @@ export default function PatientsSection({ refreshKey }) {
         visible={picker === 'source'}
         title="Record type"
         value={filters.source}
-        options={SOURCES.map(([value, label]) => ({ value, label }))}
+        options={SOURCE_OPTIONS.map(([value, label]) => ({ value, label }))}
         onSelect={(value) => update({ source: value })}
         onClose={() => setPicker(null)}
       />
@@ -798,7 +809,7 @@ const s = StyleSheet.create({
   inline: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   muted: { fontSize: 12.5, color: REC.muted },
   doctor: { fontSize: 14, fontWeight: '700', color: REC.ink },
-  stats: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginHorizontal: 14, marginBottom: 16 },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginHorizontal: 14, marginBottom: 10 },
   search: { height: 44, borderWidth: 1, borderColor: '#D8E1E8', borderRadius: 22, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, marginBottom: 12, backgroundColor: '#FAFBFD' },
   searchInput: { flex: 1, fontSize: 14, color: REC.ink, paddingVertical: 0 },
   twoCol: { flexDirection: 'row', gap: 10 },

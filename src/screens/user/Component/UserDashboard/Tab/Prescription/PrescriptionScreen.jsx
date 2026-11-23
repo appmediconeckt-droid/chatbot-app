@@ -20,6 +20,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import RNFS from 'react-native-fs';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../../../../components/TranslatedText';
 import axiosInstance, {
@@ -185,8 +186,11 @@ const getMedicines = item => {
 };
 
 // Who wrote the prescription — shown as a badge so the patient can tell a
-// psychiatrist's chat prescription from a doctor's consultation prescription.
-// Both use the patient green; the label and icon tell them apart.
+// psychiatrist's prescription from a doctor's consultation prescription.
+// Both use the patient green; the label and icon tell them apart. The
+// psychiatrist mark is Material's "psychology" (a head with a mind inside —
+// the standard mental-health icon, chosen by the user), not a chat bubble:
+// the prescription is a medical record, whatever channel the consultation used.
 const SOURCE_BADGES = {
   doctor: {
     label: 'Doctor',
@@ -196,11 +200,23 @@ const SOURCE_BADGES = {
   },
   psychiatrist: {
     label: 'Psychiatrist',
-    icon: 'chatbubble-ellipses-outline',
+    icon: 'psychology',
+    iconSet: 'material',
     bg: '#E6F6EC',
     text: '#006B2C',
   },
 };
+
+// A badge's icon from its own set (Ionicons unless `iconSet: 'material'`).
+// The "psychology" head is narrow with padding round it, so it is drawn a
+// quarter larger (tab 16 → 20, badge 11 → 14) to stand as tall as the
+// doctor's medkit beside it.
+const BadgeIcon = ({ badge, size, color }) =>
+  badge.iconSet === 'material' ? (
+    <MaterialIcons name={badge.icon} size={Math.round(size * 1.25)} color={color} />
+  ) : (
+    <Ionicons name={badge.icon} size={size} color={color} />
+  );
 
 
 // Where the patient-photo check of a psychiatrist prescription stands.
@@ -382,7 +398,7 @@ const SourceBadge = ({ kind }) => {
   const badge = SOURCE_BADGES[kind] || SOURCE_BADGES.doctor;
   return (
     <View style={[styles.sourceBadge, { backgroundColor: badge.bg }]}>
-      <Ionicons name={badge.icon} size={11} color={badge.text} />
+      <BadgeIcon badge={badge} size={11} color={badge.text} />
       <Text style={[styles.sourceBadgeText, { color: badge.text }]}>
         {badge.label}
       </Text>
@@ -677,13 +693,18 @@ const PrescriptionScreen = () => {
     const problem = item?.patientProblem || item?.problem || item?.diagnosis || '';
     const viewing = viewingId === id;
     const uploading = uploadingId === id;
+    // The prescription opens only once a photo is uploaded: until then the
+    // card's one action is "Upload photo" (where a doctor card has View). A
+    // rejected photo can be replaced; one under review or verified can't.
+    const needsPhoto = !item?.hasPatientPhoto || verificationStatus === 'photo_required';
+    const canReupload = !needsPhoto && verificationStatus === 'rejected';
 
     return (
       <TouchableOpacity
         key={id || item.createdAt}
         activeOpacity={0.85}
-        onPress={() => viewPrescription(item)}
-        disabled={viewing}
+        onPress={() => (needsPhoto ? uploadPhoto(item) : viewPrescription(item))}
+        disabled={viewing || uploading}
         style={[
           styles.card,
           styles.cardCompact,
@@ -725,30 +746,34 @@ const PrescriptionScreen = () => {
               <Text style={[styles.statusChipText, { color: status.text }]}>{status.label}</Text>
             </View>
           </View>
-          <TouchableOpacity
-            onPress={() => uploadPhoto(item)}
-            disabled={uploading}
-            hitSlop={6}
-            style={styles.photoBtn}
-            accessibilityLabel={hasPhoto ? 'Change photo' : 'Upload photo'}
-          >
-            {uploading ? (
-              <ActivityIndicator size="small" color="#006B2C" />
-            ) : (
-              <Ionicons name="camera-outline" size={15} color="#006B2C" />
-            )}
-            <Text style={styles.photoBtnText}>{hasPhoto ? 'Change' : 'Upload photo'}</Text>
-          </TouchableOpacity>
-          <View style={[styles.viewLink, { backgroundColor: badge.bg }]}>
-            {viewing ? (
-              <ActivityIndicator size="small" color={badge.text} />
-            ) : (
-              <>
-                <Text style={[styles.viewLinkText, { color: badge.text }]}>View</Text>
-                <Ionicons name="chevron-forward" size={14} color={badge.text} />
-              </>
-            )}
-          </View>
+          {(needsPhoto || canReupload) && (
+            <TouchableOpacity
+              onPress={() => uploadPhoto(item)}
+              disabled={uploading}
+              hitSlop={6}
+              style={[styles.photoBtn, needsPhoto && { backgroundColor: badge.bg, borderColor: badge.bg }]}
+              accessibilityLabel={hasPhoto ? 'Re-upload photo' : 'Upload photo'}
+            >
+              {uploading ? (
+                <ActivityIndicator size="small" color="#006B2C" />
+              ) : (
+                <Ionicons name="camera-outline" size={15} color="#006B2C" />
+              )}
+              <Text style={styles.photoBtnText}>{needsPhoto ? 'Upload photo' : 'Re-upload'}</Text>
+            </TouchableOpacity>
+          )}
+          {!needsPhoto && (
+            <View style={[styles.viewLink, { backgroundColor: badge.bg }]}>
+              {viewing ? (
+                <ActivityIndicator size="small" color={badge.text} />
+              ) : (
+                <>
+                  <Text style={[styles.viewLinkText, { color: badge.text }]}>View</Text>
+                  <Ionicons name="chevron-forward" size={14} color={badge.text} />
+                </>
+              )}
+            </View>
+          )}
         </View>
       </TouchableOpacity>
     );
@@ -886,7 +911,7 @@ const PrescriptionScreen = () => {
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
               >
-                <Ionicons name={badge.icon} size={16} color={active ? badge.text : '#64748B'} />
+                <BadgeIcon badge={badge} size={16} color={active ? badge.text : '#64748B'} />
                 <Text style={[styles.switchText, active && { color: badge.text }]} numberOfLines={1}>
                   {badge.label}
                 </Text>
@@ -1189,7 +1214,7 @@ const styles = StyleSheet.create({
   viewLinkText: { fontSize: 13, fontWeight: '900' },
   cardTitleWrap: { flex: 1 },
   cardTitle: { color: '#0F172A', fontSize: 16, fontWeight: '900' },
-  cardMeta: { color: '#64748B', fontSize: 12, fontWeight: '600', marginTop: 2 },
+  cardMeta: { color: '#64748B', fontSize: 12, fontWeight: '600', marginTop: 2 },
   rejectionText: {
     color: '#B91C1C',
     backgroundColor: '#FEF2F2',
@@ -1198,7 +1223,7 @@ const styles = StyleSheet.create({
     marginTop: 9,
     fontSize: 12,
     fontWeight: '700',
-  },
+  },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',

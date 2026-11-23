@@ -16,7 +16,7 @@ import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from 'react-native-vector-icons/Feather';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../../../components/common/DateOfBirthPicker';
 import axiosInstance from '../../../../../../axiosConfig';
 import LinearGradient from 'react-native-linear-gradient';
 import { DOCTOR } from '../../../../../../theme/palette';
@@ -50,6 +50,14 @@ const money = (v) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+
+// Date filter fields: dd-mm-yy.
+const ddmmyy = (d) => {
+  const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${String(date.getFullYear()).slice(-2)}`;
+};
 
 const formatDate = (d) => {
   if (!d) return '--';
@@ -277,7 +285,10 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
     handleKeyboardAwareScroll: kbOnScroll,
     handleKeyboardAwareScrollLayout: kbOnLayout,
   } = useKeyboardAwareScroll({ frameIsScroll: true });
-  const safeEdges = embedded ? ['bottom'] : ['top', 'bottom'];
+  // Embedded: the dashboard's bottom tab bar already clears the navigation
+  // bar, so no bottom edge either — it left a ~48dp blank strip above the tab
+  // bar on 3-button phones, cutting the scrolling cards off early.
+  const safeEdges = embedded ? [] : ['top', 'bottom'];
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -324,11 +335,23 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
     }
   }, []);
 
+  // Only the very first load shows the full-screen skeleton. Applying or
+  // clearing the date filter reloads quietly (a small spinner on the filter
+  // icon) — it used to blank the whole tab as if the screen had refreshed.
+  const hasLoadedRef = useRef(false);
+  const [filtering, setFiltering] = useState(false);
+
   // Earnings change only when a consultation completes: load on open, on
   // return to the app and on pull-down; the timer is a slow backup (60s, never
   // in the background) instead of an API call every 15s.
   useEffect(() => {
-    void loadEarnings();
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      void loadEarnings();
+    } else {
+      setFiltering(true);
+      loadEarnings({ silent: true }).finally(() => setFiltering(false));
+    }
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') void loadEarnings({ silent: true });
     }, 60000);
@@ -596,8 +619,10 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             activeOpacity={0.8}
           >
-            <Feather name="filter" size={16} color="#ffffff" />
-            {(dateFilter.from || dateFilter.to) && <View style={styles.filterActiveDot} />}
+            {filtering
+              ? <ActivityIndicator size="small" color="#ffffff" />
+              : <Feather name="filter" size={16} color="#ffffff" />}
+            {!filtering && (dateFilter.from || dateFilter.to) && <View style={styles.filterActiveDot} />}
           </TouchableOpacity>
         </LinearGradient>
 
@@ -633,14 +658,20 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
               <View style={styles.dateRow}>
                 <TouchableOpacity style={styles.dateBtn} onPress={() => setPicker('from')}>
                   <Text style={styles.dateBtnLabel}>{t('From')}</Text>
-                  <Text style={styles.dateBtnValue}>
-                    {draftRange.from ? formatDate(draftRange.from) : t('Any')}
+                  <Text
+                    translate={draftRange.from ? undefined : false}
+                    style={[styles.dateBtnValue, !draftRange.from && styles.dateBtnPlaceholder]}
+                  >
+                    {draftRange.from ? ddmmyy(draftRange.from) : 'dd-mm-yy'}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.dateBtn} onPress={() => setPicker('to')}>
                   <Text style={styles.dateBtnLabel}>{t('To')}</Text>
-                  <Text style={styles.dateBtnValue}>
-                    {draftRange.to ? formatDate(draftRange.to) : t('Any')}
+                  <Text
+                    translate={draftRange.to ? undefined : false}
+                    style={[styles.dateBtnValue, !draftRange.to && styles.dateBtnPlaceholder]}
+                  >
+                    {draftRange.to ? ddmmyy(draftRange.to) : 'dd-mm-yy'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -666,16 +697,20 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
           </View>
         </Modal>
 
+        {/* App calendar with Month / Year dropdowns (the stock Android dialog
+            has no month list). From can't pass To, and nothing after today. */}
         {picker && (
-          <DateTimePicker
+          <DateOfBirthPicker
             value={draftRange[picker] || new Date()}
-            mode="date"
-            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+            title={picker === 'from' ? t('From date') : t('To date')}
+            accentColor="#2563EB"
+            maximumDate={picker === 'from' && draftRange.to ? draftRange.to : new Date()}
+            minimumDate={picker === 'to' && draftRange.from ? draftRange.from : undefined}
             onChange={(event, selected) => {
-              setPicker(null);
               if (event.type === 'dismissed' || !selected) return;
               setDraftRange((current) => ({ ...current, [picker]: selected }));
             }}
+            onClose={() => setPicker(null)}
           />
         )}
 
@@ -1136,16 +1171,20 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   dateRow: { flexDirection: 'row', gap: 10 },
+  // From / To: label and date centred in each box.
   dateBtn: {
     flex: 1,
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
+    // Left-aligned like an input field (centred text looked off).
+    alignItems: 'flex-start',
   },
-  dateBtnLabel: { fontSize: 11, fontWeight: '700', color: '#64748b', textTransform: 'uppercase' },
-  dateBtnValue: { fontSize: 14, fontWeight: '700', color: '#0f172a', marginTop: 3 },
+  dateBtnLabel: { fontSize: 11, fontWeight: '700', color: '#64748b', textTransform: 'uppercase', textAlign: 'left' },
+  dateBtnValue: { fontSize: 14, fontWeight: '700', color: '#0f172a', marginTop: 3, textAlign: 'left' },
+  dateBtnPlaceholder: { color: '#9ca3af', fontWeight: '600', letterSpacing: 0.5 },
   dateActions: { flexDirection: 'row', gap: 10, marginTop: 12 },
   applyBtn: {
     borderRadius: 10,

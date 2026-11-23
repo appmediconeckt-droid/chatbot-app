@@ -32,6 +32,7 @@ import socketService from '../../../../../../services/socketService';
 import { API_BASE_URL } from '../../../../../../axiosConfig';
 import CounselorGradientButton from '../../../../../../components/common/CounselorGradientButton';
 import { readScreenCache, writeScreenCache } from '../../../../../../utils/screenCache';
+import { blockNoticeKind } from '../../../../../../utils/chatSafety';
 
 // Patient photos looked up by user id (one request per person per session).
 const knownAvatars = new Map();
@@ -278,8 +279,10 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
     avatar: anonymousUser.avatar,
     avatarUrl: anonymousUser.avatarUrl,
 
-    lastMessage:
-      chat.lastMessage?.content || t('messages:noMessages'),
+    // The patient's hidden block / unblock notice never shows as the preview.
+    lastMessage: blockNoticeKind(chat.lastMessage?.content)
+      ? ''
+      : chat.lastMessage?.content || t('messages:noMessages'),
 
     time: formatTime(lastMessageTime),
 
@@ -564,7 +567,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
           <View style={styles.emptyIconCircle}>
             <Ionicons name="search-outline" size={28} color="#64748B" />
           </View>
-          <Text style={styles.emptyTitle}>{t('messages:noChatsFound', 'No matching conversations')}</Text>
+          <Text style={styles.emptyTitle}>No matching conversations</Text>
           <Text style={styles.emptyDescription}>Try changing your search or filter.</Text>
         </View>
       );
@@ -637,7 +640,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
           renderItem={renderUserItem}
           ListHeaderComponent={profileIncomplete ? null : renderListHeader()}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={[styles.list, profileIncomplete && styles.profileGateList]}
+          contentContainerStyle={[styles.list, profileIncomplete && styles.profileGateList, !profileIncomplete && filteredUsers.length === 0 && styles.listGrow]}
           ListEmptyComponent={renderEmptyState()}
           refreshControl={refreshControl}
         />
@@ -873,7 +876,9 @@ const styles = StyleSheet.create({
   checklistTextDone: { color: '#16A34A' },
   completeProfileBtn: { width: '100%', minHeight: 48, marginTop: 22, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   completeProfileText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '800' },
-  emptyStateCard: { alignSelf: 'center', width: '92%', maxWidth: 520, marginTop: 70, padding: 24, alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 22, borderWidth: 1, borderColor: '#E2E8F0' },
+  // Open (no box), centred in the free space under the search bar.
+  emptyStateCard: { flex: 1, alignSelf: 'center', width: '92%', maxWidth: 520, paddingHorizontal: 20, paddingBottom: 60, alignItems: 'center', justifyContent: 'center' },
+  listGrow: { flexGrow: 1 },
   emptyIconCircle: { width: 60, height: 60, borderRadius: 20, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   emptyTitle: { fontSize: 19, fontWeight: '800', color: '#0F172A', textAlign: 'center' },
   emptyDescription: { fontSize: 13.5, lineHeight: 20, color: '#64748B', textAlign: 'center', marginTop: 8 },

@@ -1,7 +1,4 @@
 import AppVersionFooter from '../../../../components/common/AppVersionFooter';
-// Doctor settings — same sections as the web Setting/Setting.jsx:
-// Profile, Clinic, Payment, Profile QR, Change Password (POST /auth/changePassword,
-// then sign out), Logout, Help & Support, Delete Account (DELETE /auth/delete).
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';

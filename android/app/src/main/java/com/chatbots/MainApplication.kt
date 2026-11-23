@@ -24,6 +24,7 @@ class MainApplication : Application(), ReactApplication {
           add(PrescriptionPrintPackage())
           add(ReverseGeocoderPackage())
           add(SplashOverlayPackage())
+          add(KeyboardInsetsPackage())
         },
     )
   }

@@ -37,7 +37,7 @@ import {
   setGlobalCallUiActive,
   subscribeToIncomingCallIntents,
 } from '../../../services/callNotificationBridge';
-import { displayMissedCallNotification } from '../../../services/notificationService';
+import { displayMissedCallNotification, isDeviceSignedIn } from '../../../services/notificationService';
 
 const emptyIncomingCall = {
   callId: '',
@@ -421,8 +421,11 @@ const GlobalIncomingCallController = ({ exitOnDismiss = false }) => {
     }
   }, [exitOnDismiss, isVideoOpen, isVoiceOpen]);
 
-  const handleIntent = useCallback((intent) => {
+  const handleIntent = useCallback(async (intent) => {
     if (!intent?.callId) return;
+    if (handledCallIdsRef.current.has(String(intent.callId))) return;
+    // A call saved from a push before logout never rings a signed-out phone.
+    if (!(await isDeviceSignedIn())) return;
     if (handledCallIdsRef.current.has(String(intent.callId))) return;
     if (showIncoming || isVideoOpen || isVoiceOpen) return;
     if (!claimIncomingCallPresentation(intent.callId)) return;

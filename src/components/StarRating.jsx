@@ -3,24 +3,6 @@ import { View, TouchableOpacity, StyleSheet } from "react-native";
 import Text from './TranslatedText';
 import Ionicons from "react-native-vector-icons/Ionicons";
 
-/**
- * StarRating
- *
- * Dual-purpose star component:
- *  - Read-only display (default): pass `rating` (e.g. 4.6) to render full / half /
- *    empty stars, with an optional review `count` like "★ 4.6 (128)".
- *  - Interactive input: pass `onChange` to make the stars tappable (used by the
- *    rating popup). When interactive, only whole stars are shown.
- *
- * Props:
- *   rating    number   current value (0-5)
- *   count     number   optional number of reviews to show next to the stars
- *   size      number   icon size (default 16)
- *   color     string   filled star color (default gold)
- *   onChange  func     (value) => void; when provided, stars become tappable
- *   showValue bool     show the numeric value next to the stars (default true for display)
- *   style     object   container style override
- */
 const StarRating = ({
   rating = 0,
   count,

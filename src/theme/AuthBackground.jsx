@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, StatusBar, StyleSheet, useWindowDimensions } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 
 /**
@@ -35,6 +35,9 @@ const AuthBackground = ({ role = 'user', style, children }) => {
 
   return (
     <View style={[styles.root, style]}>
+      {/* Light backdrop → dark status-bar icons. Without this the Landing
+          screen's light-content setting stays and the clock/battery vanish. */}
+      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
       <LinearGradient
         colors={base}
         start={{ x: 0, y: 0 }}

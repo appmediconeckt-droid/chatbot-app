@@ -1359,7 +1359,7 @@ const UserSignup = ({ navigation, route }) => {
   const pageHeight = outerPageHeight ? outerPageHeight - insets.bottom : height;
   const signupPanelHeight = Math.min(
     isTablet ? 760 : 720,
-    Math.max(360, pageHeight - (isCompact ? 78 : 96))
+    Math.max(360, pageHeight - (isCompact ? 98 : 96))
   );
   const signupPanelPaddingY = isCompact ? 18 : 22;
   const signupLogoSize = isCompact ? 64 : 80;
@@ -1373,7 +1373,7 @@ const UserSignup = ({ navigation, route }) => {
     ...styles.scrollContent,
     justifyContent: 'flex-start',
     paddingHorizontal: isCompact ? 12 : 16,
-    paddingTop: isLogin ? (isCompact ? 72 : 88) : (isCompact ? 62 : 76),
+    paddingTop: isLogin ? (isCompact ? 72 : 88) : (isCompact ? 82 : 76),
     // Signup keeps the keyboard padding inside the form scroll only; adding it
     // here too made the page taller than the screen, so the whole card could
     // be dragged up once the form reached its end.

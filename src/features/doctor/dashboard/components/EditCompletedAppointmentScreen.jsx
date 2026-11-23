@@ -5,7 +5,7 @@
 // does the request).
 import React, { useRef, useState } from 'react';
 import { Platform, ScrollView, TouchableOpacity, View } from 'react-native';
-import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../components/common/DateOfBirthPicker';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
 import LinearGradient from 'react-native-linear-gradient';
@@ -117,19 +117,8 @@ export default function EditCompletedAppointmentScreen({ appointment, onCancel, 
     timings: m.timings.includes(time) ? m.timings.filter((x) => x !== time) : TIMINGS.filter((x) => x === time || m.timings.includes(x)),
   });
 
-  const openDatePicker = () => {
-    const value = followUpDate ? new Date(`${followUpDate}T00:00:00`) : new Date();
-    if (Platform.OS === 'android') {
-      DateTimePickerAndroid.open({
-        value,
-        mode: 'date',
-        minimumDate: new Date(),
-        onChange: (event, selected) => { if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected)); },
-      });
-    } else {
-      setShowIosPicker((v) => !v);
-    }
-  };
+  // App calendar (Month / Year dropdowns) on every platform.
+  const openDatePicker = () => setShowIosPicker(true);
 
   const save = async () => {
     if (saveLock.current) return;
@@ -289,13 +278,15 @@ export default function EditCompletedAppointmentScreen({ appointment, onCancel, 
                   <AppIcon name="chevron-down" size={14} color="#667085" strokeWidth={2.2} />
                 </TouchableOpacity>
               )}
-              {Platform.OS === 'ios' && followUpRequired && showIosPicker && (
-                <DateTimePicker
+              {followUpRequired && showIosPicker && (
+                <DateOfBirthPicker
                   value={followUpDate ? new Date(`${followUpDate}T00:00:00`) : new Date()}
-                  mode="date"
-                  display="inline"
+                  title="Follow-up date"
                   minimumDate={new Date()}
-                  onChange={(event, selected) => { if (selected) setFollowUpDate(formatLocalDateKey(selected)); }}
+                  onChange={(event, selected) => {
+                    if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected));
+                  }}
+                  onClose={() => setShowIosPicker(false)}
                 />
               )}
             </View>

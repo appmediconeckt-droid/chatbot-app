@@ -11,9 +11,10 @@ import {
   normalizeCallType,
   notifyIncomingCallIntent,
 } from './callNotificationBridge';
-import { startIncomingRingtone } from '../hooks/useRingtone';
+import { forceStopRingtone, startIncomingRingtone } from '../hooks/useRingtone';
 import { shouldDeliverNotification } from './notificationPreferences';
 import { addLocalNotification } from './localNotifications';
+import { blockNoticeKind, findBlockEntry, getBlockMap, isHiddenByBlock } from '../utils/chatSafety';
 
 // Notification icon: only the small icon (res/drawable-*/ic_notification.png,
 // a white silhouette) is used. With no large icon, Android 12+ draws it inside a
@@ -25,7 +26,12 @@ import { addLocalNotification } from './localNotifications';
 // new id makes sure installs that had an older silent channel get sound again.
 const NOTIFICATION_CHANNEL_ID = 'humaeli-default-v2';
 const INCOMING_CALL_CHANNEL_ID = 'humaeli-incoming-calls-v3';
-const DOWNLOADS_CHANNEL_ID = 'humaeli-downloads';
+// High importance so "Download complete" drops down at the top of the screen
+// (heads-up). The old 'humaeli-downloads' channel was DEFAULT — posted only
+// into the shade — and Android never raises an existing channel's importance,
+// hence the new id (the old channel is deleted on first use).
+const DOWNLOADS_CHANNEL_ID = 'humaeli-downloads-v2';
+const OLD_DOWNLOADS_CHANNEL_ID = 'humaeli-downloads';
 export const FILE_DOWNLOAD_NOTIFICATION_TYPE = 'FILE_DOWNLOAD';
 const MISSED_CALL_NOTIFIED_KEY_PREFIX = 'missedCallNotification:';
 export const PENDING_INCOMING_CALL_PUSH_KEY = 'pendingIncomingCallPush';
@@ -351,6 +357,11 @@ export const registerBackgroundNotificationHandler = () => {
         messaging,
         async remoteMessage => {
           const data = remoteMessage?.data || {};
+          // Logged out: no ringing, no notification for the old account.
+          if (!(await isDeviceSignedIn())) {
+            console.log('[Push] Ignored — no one is signed in on this device');
+            return;
+          }
           if (isIncomingCallNotification(data)) {
             await persistIncomingCallPush(remoteMessage, 'background-push');
             startIncomingRingtone(true);
@@ -411,6 +422,19 @@ export const displaySystemNotification = async remoteMessage => {
   const AndroidLaunchActivityFlag = notificationApi?.AndroidLaunchActivityFlag || {};
   if (!notifee?.displayNotification) return;
   if (isGreetingNotification(remoteMessage)) return;
+  if (!(await isDeviceSignedIn())) return;
+  // A chat message from a consultant the patient blocked (Chat → ⋮ → Block)
+  // isn't shown. The block lives on this phone; see utils/chatSafety.
+  // Matched by the consultant's id or the chat's id (pushes carry either).
+  const rawData = remoteMessage?.data || {};
+  if (isChatNotification(rawData) && String(rawData.senderRole || '').toLowerCase() !== 'user') {
+    const blockMap = await getBlockMap().catch(() => ({}));
+    const entry = findBlockEntry(blockMap, {
+      consultantIds: [rawData.senderId, rawData.sender_id, rawData.counselorId, rawData.counsellorId],
+      chatIds: [getNotificationChatId(rawData), rawData.chatId, rawData.publicChatId, rawData.chat_id],
+    });
+    if (entry && isHiddenByBlock(entry, rawData.createdAt || rawData.sentAt)) return;
+  }
 
   let title =
     remoteMessage?.notification?.title ||
@@ -423,6 +447,9 @@ export const displaySystemNotification = async remoteMessage => {
     remoteMessage?.data?.content ||
     'You have a new notification';
   ({ title, body } = await withDoctorRealPatientName(remoteMessage?.data, title, body));
+  // The patient's block / unblock notice travels as a chat message only so the
+  // consultant's app can read it — it is never shown as a notification.
+  if (blockNoticeKind(body) || blockNoticeKind(rawData.message) || blockNoticeKind(rawData.content)) return;
 
   const data = Object.fromEntries(
     Object.entries(remoteMessage?.data || {}).map(([key, value]) => [
@@ -601,6 +628,41 @@ export const requestNotificationPermission = async () => {
   }
 };
 
+// ── Signed-out device ─────────────────────────────────────────────────────
+// After a logout this phone must not ring or show notifications for the old
+// account. Two layers: the push token is deleted (the server's copy stops
+// working), and every push is ignored while nobody is signed in — covering a
+// push already in flight or a server that still holds the old token.
+export const isDeviceSignedIn = async () => {
+  try {
+    const [accessToken, legacyToken] = await Promise.all([
+      AsyncStorage.getItem('accessToken'),
+      AsyncStorage.getItem('token'),
+    ]);
+    return Boolean(accessToken || legacyToken);
+  } catch (_) {
+    return true; // storage unreadable: don't drop a real call
+  }
+};
+
+/** Call on logout / account delete: stops calls & notifications reaching this phone. */
+export const stopPushForSignedOutDevice = async () => {
+  try { forceStopRingtone(); } catch (_) {}
+  const notificationApi = getNotifeeApi();
+  const notifee = notificationApi?.default || notificationApi;
+  try { await notifee?.cancelAllNotifications?.(); } catch (_) {}
+  const api = getFirebaseMessagingApi();
+  const messaging = getMessagingInstance();
+  if (api?.deleteToken && messaging) {
+    // Needs the network; never let it hold up the logout.
+    await Promise.race([
+      api.deleteToken(messaging).catch((error) => console.warn('[Push] deleteToken failed:', error?.message)),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
+  }
+  try { await AsyncStorage.removeItem('fcmToken'); } catch (_) {}
+};
+
 /**
  * Firebase FCM Token
  */
@@ -738,6 +800,10 @@ export const listenForForegroundNotifications = () => {
     );
 
     const data = remoteMessage?.data || {};
+    if (!(await isDeviceSignedIn())) {
+      console.log('[Push] Ignored — no one is signed in on this device');
+      return;
+    }
     if (isIncomingCallNotification(data)) {
       await notifyIncomingCallIntent(remoteMessage, 'foreground-push');
       return;
@@ -772,11 +838,12 @@ export const displayDownloadNotification = async ({ fileName, openPath, mimeType
   if (!notifee?.displayNotification) return;
 
   if (Platform.OS === 'android') {
+    notifee.deleteChannel?.(OLD_DOWNLOADS_CHANNEL_ID)?.catch?.(() => {});
     await notifee.createChannel({
       id: DOWNLOADS_CHANNEL_ID,
       name: 'Downloads',
-      description: 'Files downloaded in the app, like prescription PDFs',
-      importance: AndroidImportance.DEFAULT,
+      description: 'Files downloaded in the app, like prescription PDFs and QR codes',
+      importance: AndroidImportance.HIGH,
     });
   }
 
@@ -793,6 +860,7 @@ export const displayDownloadNotification = async ({ fileName, openPath, mimeType
           smallIcon: 'ic_notification',
           color: '#0F8A9D',
           channelId: DOWNLOADS_CHANNEL_ID,
+          importance: AndroidImportance.HIGH,
           pressAction: { id: 'default' },
           autoCancel: true,
         }

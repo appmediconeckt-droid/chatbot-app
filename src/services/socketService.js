@@ -214,9 +214,22 @@ class SocketService {
     }
   }
 
+  // Listeners for the server closing this socket on purpose ("io server
+  // disconnect"), e.g. when the account signs in on another device.
+  onServerDisconnect(listener) {
+    if (!this._serverDisconnectListeners) this._serverDisconnectListeners = new Set();
+    this._serverDisconnectListeners.add(listener);
+    return () => this._serverDisconnectListeners.delete(listener);
+  }
+
   _setupPersistentListeners(socket) {
     socket.on('disconnect', (reason) => {
       console.warn('[SocketService] Disconnected:', reason);
+      if (reason === 'io server disconnect') {
+        (this._serverDisconnectListeners || []).forEach((fn) => {
+          try { fn(reason); } catch (_) { /* ignore */ }
+        });
+      }
     });
     socket.io.on('reconnect_attempt', async () => {
       const token = await this._getToken();

@@ -8,6 +8,8 @@ export const LIST_PAGE_SIZE = 10;
 
 // "Showing 1–10 of 23" on the left, ‹ 1 2 3 › on the right.
 export default function ListPagination({ page, total, onPageChange, disabled = false }) {
+  // Nothing to page through: no bar at all (it showed "0 of 0" under empty lists).
+  if (!total) return null;
   const pages = Math.max(1, Math.ceil(total / LIST_PAGE_SIZE));
   const current = Math.min(Math.max(1, page), pages);
   const start = Math.max(1, Math.min(current - 1, pages - 2));

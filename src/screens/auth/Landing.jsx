@@ -22,8 +22,19 @@ const Landing = ({ navigation }) => {
 
   const isTinyPhone = height < 650 || width < 360;
   const isCompactPhone = height < 760;
-  const heroTextWidth = Math.min(width - 44, 360);
-  const contentBottomPadding = Math.max(insets.bottom + 18, isTinyPhone ? 20 : 30);
+  // Tablets: contentBottomPadding already clears the (tall) taskbar inset, so
+  // the SafeAreaView must not add it a second time — that left a big empty
+  // band under Get Started. Phones keep their current spacing.
+  const isTablet = Math.min(width, height) >= 600;
+  const heroTextWidth = Math.min(width - 44, Math.min(width, height) >= 600 ? 600 : 360);
+  const isTabletLayout = Math.min(width, height) >= 600;
+  // Phones: the SafeAreaView already adds insets.bottom, so this is only the
+  // gap under Get Started. It used to add insets.bottom again, which pushed
+  // the whole text block up until "HUMAELI - YOUR MENTAL WELLNESS" sat on the
+  // man's feet in the hero picture.
+  const contentBottomPadding = isTabletLayout
+    ? insets.bottom + 40
+    : isTinyPhone ? 10 : 14;
 
   useEffect(() => {
     Animated.parallel([
@@ -73,7 +84,7 @@ const Landing = ({ navigation }) => {
         style={[styles.topShade, { height: Math.max(insets.top + 82, 120) }]}
       />
 
-      <SafeAreaView edges={['left', 'right', 'bottom']} style={styles.safeArea}>
+      <SafeAreaView edges={isTablet ? ['left', 'right'] : ['left', 'right', 'bottom']} style={styles.safeArea}>
         <View
           style={[
             styles.contentShell,
@@ -95,7 +106,7 @@ const Landing = ({ navigation }) => {
               maxFontSizeMultiplier={1}
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.kicker, isTinyPhone ? styles.kickerTiny : styles.kickerRegular]}
+              style={[styles.kicker, isTinyPhone ? styles.kickerTiny : styles.kickerRegular, isTablet && styles.kickerTablet]}
             >
               HUMAELI - YOUR MENTAL WELLNESS
             </Text>
@@ -108,6 +119,7 @@ const Landing = ({ navigation }) => {
                   : isCompactPhone
                     ? styles.titleCompact
                     : styles.titleRegular,
+                isTablet && styles.titleTablet,
               ]}
             >
               Human Empowered{'\n'}Mental Wellness Support
@@ -122,6 +134,7 @@ const Landing = ({ navigation }) => {
                   : isCompactPhone
                     ? styles.descriptionCompact
                     : styles.descriptionRegular,
+                isTablet && styles.descriptionTablet,
               ]}
             >
               In your difficult time of mental health to connect with consultants, psychologists,
@@ -130,16 +143,16 @@ const Landing = ({ navigation }) => {
 
             <TouchableOpacity
               activeOpacity={0.88}
-              style={[styles.ctaShadow, isTinyPhone ? styles.ctaShadowTiny : styles.ctaShadowRegular]}
+              style={[styles.ctaShadow, isTinyPhone ? styles.ctaShadowTiny : styles.ctaShadowRegular, isTablet && styles.ctaShadowTablet]}
               onPress={handleGetStarted}
             >
               <LinearGradient
                 colors={['#24c184', '#277d9c']}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
-                style={[styles.cta, isTinyPhone ? styles.ctaTiny : styles.ctaRegular]}
+                style={[styles.cta, isTinyPhone ? styles.ctaTiny : styles.ctaRegular, isTablet && styles.ctaTablet]}
               >
-                <Text maxFontSizeMultiplier={1} style={styles.ctaText}>Get Started</Text>
+                <Text maxFontSizeMultiplier={1} style={[styles.ctaText, isTablet && styles.ctaTextTablet]}>Get Started</Text>
               </LinearGradient>
             </TouchableOpacity>
           </Animated.View>
@@ -275,6 +288,32 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     letterSpacing: 0,
+  },
+  // Tablet (shortest side >= 600dp): wider text block, larger type and CTA.
+  kickerTablet: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  titleTablet: {
+    fontSize: 46,
+    lineHeight: 52,
+  },
+  descriptionTablet: {
+    fontSize: 17,
+    lineHeight: 25,
+    marginBottom: 32,
+  },
+  ctaShadowTablet: {
+    maxWidth: 440,
+    borderRadius: 34,
+  },
+  ctaTablet: {
+    height: 62,
+    borderRadius: 31,
+  },
+  ctaTextTablet: {
+    fontSize: 18,
   },
 });
 

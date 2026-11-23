@@ -46,6 +46,7 @@ import LanguageSelector from '../../../../../../components/common/LanguageSelect
 import { LANGUAGES } from '../../../../../../i18n';
 import { useLanguageContext } from '../../../../../../contexts/LanguageContext';
 import { KeyboardSheet, KeyboardSheetOverlay, KeyboardSheetScroll } from '../../../../../../components/common/KeyboardSheet';
+import { stopPushForSignedOutDevice } from '../../../../../../services/notificationService';
 
 const TERMS_URL = 'https://humaeli.com/terms-of-use/';
 
@@ -211,6 +212,7 @@ const CounselorSettings = ({ onNavigate, onLogout, notifCount = 0, onBellPress }
       await axios.delete(`${API_BASE_URL}/api/auth/delete`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
+      await stopPushForSignedOutDevice();
       await clearAccountLocalData();
       navigation.replace('RoleSelector');
     } catch (err) {
@@ -885,7 +887,7 @@ const CounselorSettings = ({ onNavigate, onLogout, notifCount = 0, onBellPress }
         >
           {/* Sheet header */}
           <View style={pwStyles.sheetHeader}>
-            <View>
+            <View style={pwStyles.sheetHeaderText}>
               <Text style={pwStyles.sheetTitle}>
                 {pwMode === 'set' ? t('settings:addPassword') : t('settings:changePassword')}
               </Text>
@@ -1536,7 +1538,11 @@ const pwStyles = StyleSheet.create({
     borderBottomColor: '#F3F4F6',
   },
   sheetTitle: { fontSize: 18, fontWeight: '800', color: '#0f172a' },
-  sheetSub: { fontSize: 12, color: '#64748b', marginTop: 3, maxWidth: '85%' },
+  // Takes the row's width (minus the close button), so the subtitle wraps only
+  // when it really has to — maxWidth '85%' of a shrink-wrapped box broke
+  // "Update your current password" onto two lines.
+  sheetHeaderText: { flex: 1, minWidth: 0, marginRight: 12 },
+  sheetSub: { fontSize: 12, color: '#64748b', marginTop: 3 },
   closeBtn: {
     width: 32,
     height: 32,

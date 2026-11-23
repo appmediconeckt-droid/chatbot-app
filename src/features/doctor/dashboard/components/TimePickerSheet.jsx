@@ -1,13 +1,3 @@
-// Analog clock time picker for the doctor calendar (Start / End Time).
-// Material-style: tap or drag on the dial to pick the hour — it then jumps to
-// minutes automatically — tap or drag again for minutes, toggle AM / PM, Set.
-// Pure JS (PanResponder + Views, no native dialog), so it never resets / loops
-// like the old native Android picker did inside a Modal. The result is a
-// plain local "HH:mm" string with no timezone conversion — exactly what
-// /api/availability/ranges expects.
-//
-// Render it INSIDE the Modal that opens it (it is an absolute overlay, not a
-// Modal itself) so it always sits on top of that sheet on iOS and Android.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -51,8 +41,7 @@ const labelPosition = (index) => {
 };
 
 export default function TimePickerSheet({ visible, title = 'Select time', value, fallback, onCancel, onConfirm }) {
-  // Sheets here render inside Modals, which draw under the system navigation
-  // bar (edge-to-edge) — pad them by its height so their buttons stay visible.
+ 
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState(() => parse(value, fallback));
   const [mode, setMode] = useState('hour'); // 'hour' | 'minute'

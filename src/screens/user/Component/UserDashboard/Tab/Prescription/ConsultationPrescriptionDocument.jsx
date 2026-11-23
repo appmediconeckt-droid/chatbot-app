@@ -64,6 +64,8 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
   const s = consultant ? CONSULTANT_STYLES : DOCTOR_STYLES;
   const palette = consultant ? CONSULTANT_PALETTE : DOCTOR_PALETTE;
   const themeImage = consultant ? data.themeImage || getPrescriptionFestivalTheme(data.themeId).image : null;
+  // The same per-theme fade the PDF prints with (dark artwork is softened).
+  const themeOpacity = consultant ? Number(data.themeOpacity) || getPrescriptionFestivalTheme(data.themeId).opacity || 1 : 1;
   // Small phones: a smaller logo and QR so the letterhead fits without cutting
   // anything off.
   const compact = useWindowDimensions().width < 400;
@@ -131,7 +133,7 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
       {themeImage ? (
         !!pageSize && (
         // The festival theme fills the page; its artwork replaces the watermark.
-        <Image pointerEvents="none" source={themeImage} style={[s.themeBackground, pageSize]} resizeMode="stretch" accessible={false} />
+        <Image pointerEvents="none" source={themeImage} style={[s.themeBackground, pageSize, { opacity: themeOpacity }]} resizeMode="stretch" accessible={false} />
         )
       ) : (
         <View pointerEvents="none" style={s.watermarkWrap}>
@@ -205,7 +207,16 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
 
       {/* Medicines */}
       <View style={s.section}>
-        <Text style={s.sectionHead}>Prescribed Medicines</Text>
+        {consultant ? (
+          // Consultant page: a classic serif Rx before the heading, as on the PDF.
+          <View style={s.rxHead}>
+            <Text translate={false} style={s.rxMark}>R</Text>
+            <Text translate={false} style={s.rxMarkX}>x</Text>
+            <Text style={[s.sectionHead, s.rxHeadText]}>Prescribed Medicines</Text>
+          </View>
+        ) : (
+          <Text style={s.sectionHead}>Prescribed Medicines</Text>
+        )}
         {/* The PDF's table: S. No., name, dosage, duration, instructions. */}
         {medicines.length ? (
           <View style={s.table}>
@@ -290,7 +301,10 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
               <Image source={{ uri: data.signature }} style={[s.signature, signatureSize]} accessibilityLabel={consultant ? 'Consultant signature' : 'Doctor signature'} />
             </View>
           )}
-          <Text translate={false} style={[s.signName, !!data.signature && s.signNameWithSignature]}>{data.doctor}</Text>
+          {/* Consultant page: a signature line over the name (room to sign
+              above it when there is no saved signature). */}
+          {consultant && <View style={[s.signRule, !data.signature && s.signRuleBlank]} />}
+          <Text translate={false} style={[s.signName, !!data.signature && !consultant && s.signNameWithSignature]}>{data.doctor}</Text>
           {has(data.qualification) && <Text translate={false} style={s.signMeta}>{data.qualification}</Text>}
           {has(data.registration) && <Text translate={false} style={s.signMeta}>Reg. No.: {data.registration}</Text>}
         </View>
@@ -311,6 +325,7 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
         </View>
         <Text style={s.brandFooterText}>Talk. Connect. Feel Supported.</Text>
       </View>
+      {consultant && <Text style={s.eNote}>This is an electronically generated prescription.</Text>}
     </View>
   );
 }
@@ -323,7 +338,9 @@ function PatientRow({ s, cells, first, stacked }) {
     <View style={[s.patientRow, first && s.patientRowFirst, !first && s.patientRowRule]}>
       {cells.map(([label, value], index) => (
         <View key={label} style={[s.patientCell, stacked && s.patientCellStacked, index > 0 && s.patientCellRule]}>
-          <Text style={[s.patientLabel, stacked && s.patientLabelStacked]} numberOfLines={1}>{label}</Text>
+          {/* Side-by-side labels sit in a 64dp column: on a 360dp phone one
+              line cut them to "Patient na…" / "Prescriptio…", so they wrap. */}
+          <Text style={[s.patientLabel, stacked && s.patientLabelStacked]} numberOfLines={stacked ? 1 : 2}>{label}</Text>
           <Text translate={false} style={[s.patientValue, first && index === 0 && s.patientValueStrong]}>{has(value) ? value : '-'}</Text>
         </View>
       ))}
@@ -401,6 +418,13 @@ const makeStyles = (p) => StyleSheet.create({
     paddingVertical: 5, paddingHorizontal: 9, fontSize: 14, lineHeight: 20, fontWeight: '700', color: p.ink,
     backgroundColor: p.soft, borderWidth: 1, borderColor: '#E2E8F0',
   },
+  rxHead: {
+    flexDirection: 'row', alignItems: 'center', paddingVertical: 3, paddingHorizontal: 9,
+    backgroundColor: p.soft, borderWidth: 1, borderColor: '#E2E8F0',
+  },
+  rxHeadText: { flex: 1, paddingVertical: 0, paddingHorizontal: 0, marginLeft: 7, borderWidth: 0, backgroundColor: 'transparent' },
+  rxMark: { fontFamily: 'serif', fontStyle: 'italic', fontWeight: '700', fontSize: 21, lineHeight: 26, color: p.accent },
+  rxMarkX: { fontFamily: 'serif', fontStyle: 'italic', fontWeight: '700', fontSize: 14, lineHeight: 18, color: p.accent, marginLeft: -2, marginTop: 9 },
   boxed: { borderWidth: 1, borderColor: RULE, backgroundColor: '#FFFFFF' },
   headInBox: { borderWidth: 0, borderBottomWidth: 1, borderBottomColor: RULE },
   adviceHead: { backgroundColor: '#FFFBEB', color: '#B45309' },
@@ -439,6 +463,9 @@ const makeStyles = (p) => StyleSheet.create({
   // ink. Pull the name into that canvas so the two look visually attached.
   signNameWithSignature: { marginTop: -8 },
   signMeta: { fontSize: 11, lineHeight: 15, color: p.ink, textAlign: 'center' },
+  signRule: { alignSelf: 'stretch', minWidth: 120, borderTopWidth: 1, borderTopColor: '#94A3B8', marginTop: -2, marginBottom: 3 },
+  signRuleBlank: { marginTop: 30 },
+  eNote: { marginTop: 3, fontSize: 7.5, fontStyle: 'italic', color: MUTED, textAlign: 'center' },
 
   contactFooter: { borderTopWidth: 1, borderTopColor: p.contactRule, paddingTop: 7, paddingBottom: 3, alignItems: 'center' },
   contactText: { fontSize: 11, lineHeight: 16, color: p.accent, textAlign: 'center' },

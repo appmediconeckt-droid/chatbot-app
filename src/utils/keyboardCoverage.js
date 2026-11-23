@@ -13,6 +13,7 @@
 // or, before the keyboard has ever been seen, a typical phone keyboard size.
 import { Dimensions, Keyboard, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { addNativeKeyboardListener, isSettledKeyboard } from './nativeKeyboard';
 
 const STORAGE_KEY = 'keyboardCoverageDp';
 // Any real soft keyboard is taller than this; smaller reports are mid-slide.
@@ -42,6 +43,16 @@ if (Platform.OS === 'android') {
     if (coverage == null || coverage === remembered) return;
     remembered = coverage;
     AsyncStorage.setItem(STORAGE_KEY, String(Math.round(coverage))).catch(() => {});
+  });
+  // The settled keyboard from Android (KeyboardInsetsModule) is the most
+  // reliable size of all: remember it too, so a mid-slide first open falls
+  // back to the real keyboard rather than one from another nav mode / app.
+  addNativeKeyboardListener((frame) => {
+    if (!isSettledKeyboard(frame)) return;
+    const coverage = Math.round(Math.max(0, Dimensions.get('screen').height - frame.top));
+    if (coverage === Math.round(remembered ?? -1)) return;
+    remembered = coverage;
+    AsyncStorage.setItem(STORAGE_KEY, String(coverage)).catch(() => {});
   });
 }
 

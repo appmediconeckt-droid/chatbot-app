@@ -1,16 +1,3 @@
-// Appointment payments — port of the web utils/providerPayments.js and
-// utils/paymentCheckoutConfig.js (same API calls):
-//   GET  /api/payments/providers/:providerId/methods      methods the provider accepts
-//   POST /api/payments/appointments/:id/order { method }  Razorpay order for a booked appointment
-//   POST /api/payments/appointments/:id/verify            Razorpay checkout response
-//   POST /api/payments/appointments/:id/reconcile         recover a lost verification
-//   POST /api/payments/appointments/:id/internal { method: 'wallet' }  pay from the wallet
-//   GET  /api/wallet/data                                 patient's wallet balance
-// The appointment is booked first (reserved, unpaid); an online method then
-// opens Razorpay checkout, where the patient enters their card / UPI details.
-// The wallet skips checkout: /internal with { method: 'wallet' } debits the
-// patient's Humaeli wallet and records the payment in the doctor's earnings
-// (the same call the web makes).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NativeModules, TurboModuleRegistry } from 'react-native';
 import RazorpayCheckout from 'react-native-razorpay';

@@ -23,5 +23,8 @@ export function getGridLayout(width, minItemWidth = 320, maxColumns = 3, gap = 1
   const step = minItemWidth + gap;
   const fit = step > 0 ? Math.floor((available + gap) / step) : maxColumns;
   const columns = Math.max(1, Math.min(maxColumns, fit));
-  return { columns, itemWidth: Math.max(0, (available - gap * (columns - 1)) / columns) };
+  // Rounded down to whole dp: the exact share (e.g. 171.75) plus the gaps can
+  // round a hair over the row on some screens, and flexWrap then pushes every
+  // second tile onto its own line (2×2 stats showed as one column).
+  return { columns, itemWidth: Math.max(0, Math.floor((available - gap * (columns - 1)) / columns)) };
 }

@@ -1,7 +1,4 @@
-// Staff Management — bottom-nav tab for the Doctor dashboard.
-// Real backend: /api/staff (doctor-owned directory records, no login —
-// see staffApi.js / staffModel.js). Search and role/department/status
-// filtering run client-side over the fetched roster.
+
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

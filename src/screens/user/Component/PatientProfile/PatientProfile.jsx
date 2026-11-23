@@ -1277,7 +1277,7 @@ const PatientProfile = ({ onProfileUpdate }) => {
             <View style={styles.modalBody}>
               {/* Avatar */}
               <View style={styles.formSection}>
-                <Text style={styles.sectionTitle}>{t('profile:createAvatar', 'Avatar')}</Text>
+                <Text style={styles.sectionTitle}>{t('profile:avatar', 'Avatar')}</Text>
                 <View style={styles.profilePictureEdit}>
                   <View style={styles.avatarPreview}>
                     {profileImage || patientData.personalInfo.profilePhoto ? (
@@ -1304,7 +1304,7 @@ const PatientProfile = ({ onProfileUpdate }) => {
                         {...GRADIENT_DIRECTION}
                         style={styles.generateAvatarBtn}
                       >
-                        <Text style={styles.generateAvatarBtnText}>✨ {t('profile:createAvatar')}</Text>
+                        <Text style={styles.generateAvatarBtnText}>✨ {t('profile:updateAvatar', 'Update Avatar')}</Text>
                       </LinearGradient>
                     </TouchableOpacity>
                   </View>
@@ -1724,7 +1724,7 @@ const PatientProfile = ({ onProfileUpdate }) => {
         >
           <View style={[styles.chooserSheet, { paddingBottom: Math.max(insets.bottom, 28) }]}>
             <View style={styles.chooserHandle} />
-            <Text style={styles.chooserTitle}>{t('profile:createAvatar', 'Change Avatar')}</Text>
+            <Text style={styles.chooserTitle}>{t('profile:updateAvatar', 'Update Avatar')}</Text>
 
             <TouchableOpacity
               style={styles.chooserOption}
@@ -1735,7 +1735,7 @@ const PatientProfile = ({ onProfileUpdate }) => {
                 <Ionicons name="happy-outline" size={22} color="#00652C" />
               </View>
               <View style={styles.chooserTextWrap}>
-                <Text style={styles.chooserOptionTitle}>{t('profile:createAvatar', 'Create Avatar')}</Text>
+                <Text style={styles.chooserOptionTitle}>{t('profile:updateAvatar', 'Update Avatar')}</Text>
                 <Text style={styles.chooserOptionSub}>{t('profile:createAvatarSub', 'Build a custom cartoon avatar')}</Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color="#cbd5e1" />
@@ -2380,8 +2380,9 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
     flexShrink: 1,
+    // Full width on tablets too: a 720dp cap left bare strips beside the
+    // bottom sheet on an 800dp tablet.
     width: '100%',
-    maxWidth: 720,
     alignSelf: 'center',
   },
   modalHeader: {

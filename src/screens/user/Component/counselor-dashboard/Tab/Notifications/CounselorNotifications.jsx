@@ -18,6 +18,7 @@ import axiosInstance from '../../../../../../axiosConfig';
 import socketService from '../../../../../../services/socketService';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import { respondToChatRequest } from '../../../../../../utils/chatRequestActions';
+import { blockNoticeKind } from '../../../../../../utils/chatSafety';
 
 // Counselor-side palette (blue).
 const C = {
@@ -160,7 +161,9 @@ const CounselorNotifications = ({ onClose, onChanged, onOpenChat, onAction }) =>
           : Array.isArray(p?.data)
           ? p.data
           : [];
-        setNotifications(list.map(normalizeNotification));
+        // The patient's block / unblock notice is a hidden chat signal, not a
+        // notification for the consultant to read.
+        setNotifications(list.map(normalizeNotification).filter((n) => !blockNoticeKind(n.body)));
       }
 
       if (reqRes.status === 'rejected' && notifRes.status === 'rejected') {

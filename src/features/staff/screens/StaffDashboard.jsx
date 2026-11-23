@@ -18,6 +18,7 @@ import { CLINICIAN_GRADIENT } from '../../../theme/palette';
 import { isOnShiftNow, normalizeStaff, shiftInfo, shiftTimeLabel } from '../../doctor/dashboard/components/staffApi';
 import axiosInstance from '../../../axiosConfig';
 import socketService from '../../../services/socketService';
+import { stopPushForSignedOutDevice } from '../../../services/notificationService';
 import { clearAccountLocalData } from '../../../utils/authSession';
 import ReceptionistPortal from '../../receptionist/ReceptionistPortal';
 import PatientsSection from '../../receptionist/sections/PatientsSection';
@@ -79,6 +80,7 @@ export default function StaffDashboard({ navigation }) {
     } catch (logoutError) {
       console.warn('Staff logout request failed:', logoutError?.message);
     } finally {
+      try { await stopPushForSignedOutDevice(); } catch (e) { /* ignore */ }
       try { socketService.disconnect(); } catch (e) { /* ignore */ }
       try { await clearAccountLocalData(); } catch (e) { /* ignore */ }
       resetToLoginScreen(navigation);
@@ -100,6 +102,7 @@ export default function StaffDashboard({ navigation }) {
 
   // After a password change the server ends every session: sign in again.
   const signInAgain = async () => {
+    try { await stopPushForSignedOutDevice(); } catch (e) { /* ignore */ }
     try { socketService.disconnect(); } catch (e) { /* ignore */ }
     try { await clearAccountLocalData(); } catch (e) { /* ignore */ }
     Alert.alert('Password updated', 'Sign in again with your new password.');

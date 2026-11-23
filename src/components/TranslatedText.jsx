@@ -41,6 +41,18 @@ const joinedChildren = (children) => {
   return children.join('');
 };
 
+// The app spells it "cancelled" everywhere. Server statuses and some API text
+// arrive as "canceled" / "CANCELED", so fix the spelling on the way out.
+const fixSpelling = (node) => {
+  if (typeof node === 'string') {
+    return node.indexOf('anceled') === -1 && node.indexOf('ANCELED') === -1
+      ? node
+      : node.replace(/\b([Cc])anceled\b/g, '$1ancelled').replace(/\bCANCELED\b/g, 'CANCELLED');
+  }
+  if (Array.isArray(node)) return node.map(fixSpelling);
+  return node;
+};
+
 /**
  * App text primitive.
  *
@@ -107,6 +119,7 @@ export const TranslatedText = ({
 
     return renderNode(children);
   }, [children, i18nKey, language, liveVersion, t, dictT, translate]);
+  const displayChildren = fixSpelling(translatedChildren);
 
   return (
     <RNText
@@ -116,7 +129,7 @@ export const TranslatedText = ({
       maxFontSizeMultiplier={maxFontSizeMultiplier}
       {...props}
     >
-      {translatedChildren}
+      {displayChildren}
     </RNText>
   );
 };

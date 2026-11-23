@@ -9,6 +9,7 @@ import TextInput from '../../../components/TranslatedTextInput';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../../components/TranslatedText';
 import { AlertBox, Card, REC, RecButton } from '../receptionistUi';
+import { useResponsiveLayout } from '../../../components/common/ResponsiveLayout';
 import { apiError, changePassword } from '../receptionistApi';
 import { PASSWORD_RULES } from '../receptionistUtils';
 
@@ -31,18 +32,25 @@ const initialsOf = (name) => shown(name)
   .join('') || 'R';
 
 // One account detail: icon tile, label, and the value (wraps, never cut).
-function InfoRow({ icon, label, value, last }) {
+function InfoRow({ icon, label, value, last, onPress }) {
   const text = shown(value);
+  // With onPress (Assigned doctor) the row opens that page.
+  const tappable = Boolean(onPress && text);
+  const Row = tappable ? Pressable : View;
   return (
-    <View style={[s.infoRow, !last && s.infoRowDivider]}>
+    <Row
+      {...(tappable ? { onPress, accessibilityRole: 'button' } : {})}
+      style={[s.infoRow, !last && s.infoRowDivider]}
+    >
       <View style={s.infoIcon}><Ionicons name={icon} size={17} color={REC.primary} /></View>
       <View style={s.flex}>
         <Text style={s.infoLabel}>{label}</Text>
-        <Text translate={false} style={[s.infoValue, !text && s.infoEmpty]} selectable>
+        <Text translate={false} style={[s.infoValue, !text && s.infoEmpty, tappable && s.infoLink]} selectable={!tappable}>
           {text || 'Not provided'}
         </Text>
       </View>
-    </View>
+      {tappable && <Ionicons name="chevron-forward" size={17} color={REC.primary} />}
+    </Row>
   );
 }
 
@@ -59,10 +67,14 @@ function SectionTitle({ icon, tone, title, subtitle, right }) {
   );
 }
 
-export default function SettingsSection({ profile, onPasswordChanged }) {
+export default function SettingsSection({ profile, onPasswordChanged, onNavigate }) {
   const [passwords, setPasswords] = useState({ oldPassword: '', newPassword: '', confirmation: '' });
   const [visible, setVisible] = useState({});
   const [busy, setBusy] = useState(false);
+  // Same side margin as Home: without it the bordered cards touched the
+  // screen edges (corners cut off) on every size.
+  const { gutter } = useResponsiveLayout();
+  const inset = { marginHorizontal: gutter };
   const [passwordError, setPasswordError] = useState('');
 
   const updatePassword = (key, value) => {
@@ -98,7 +110,7 @@ export default function SettingsSection({ profile, onPasswordChanged }) {
 
   return (
     <>
-      <Card>
+      <Card style={inset}>
         <SectionTitle
           icon="person-outline"
           tone={{ bg: '#E3F6F2', fg: '#1C9686' }}
@@ -138,12 +150,12 @@ export default function SettingsSection({ profile, onPasswordChanged }) {
 
         <Text style={s.groupLabel}>Assignment</Text>
         <View style={s.infoGroup}>
-          <InfoRow icon="medkit-outline" label="Assigned doctor" value={profile.assignedDoctorName} />
+          <InfoRow icon="medkit-outline" label="Assigned doctor" value={profile.assignedDoctorName} onPress={onNavigate ? () => onNavigate('doctor') : undefined} />
           <InfoRow icon="business-outline" label="Assigned clinic" value={profile.clinic_name} last />
         </View>
       </Card>
 
-      <Card>
+      <Card style={inset}>
         <SectionTitle icon="lock-closed-outline" tone={{ bg: '#E8F1FF', fg: '#3975C7' }} title="Password & security" subtitle="Update the password you use to sign in." />
         {FIELDS.map(([key, label]) => (
           <View key={key} style={s.field}>
@@ -179,7 +191,8 @@ export default function SettingsSection({ profile, onPasswordChanged }) {
         <View style={s.gap}><AlertBox text={passwordError} /></View>
         <View style={s.inline}>
           <Ionicons name="shield-checkmark-outline" size={15} color={REC.muted} />
-          <Text style={s.hint}>After saving, sign in again with your new password.</Text>
+          {/* flex: wrap inside the card instead of running past its right padding on narrow screens. */}
+          <Text style={[s.hint, s.flex]}>After saving, sign in again with your new password.</Text>
         </View>
         <View style={s.actions}>
           <RecButton
@@ -216,6 +229,7 @@ const s = StyleSheet.create({
   infoLabel: { fontSize: 11.5, color: REC.muted, marginBottom: 2 },
   infoValue: { fontSize: 14, fontWeight: '600', color: REC.ink, lineHeight: 19 },
   infoEmpty: { fontWeight: '500', color: '#9AA8B5', fontStyle: 'italic' },
+  infoLink: { color: REC.primary },
   gap: { marginTop: 12 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },

@@ -4,6 +4,16 @@ const STREAM_JOIN_RETRY_DELAY_MS = 350;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Server call statuses meaning the other side picked up. The caller's ringback
+// stops on these at once — joining the media room can take a few more seconds
+// (longest from the web), and nothing should ring after "accept".
+const ACCEPTED_CALL_STATUSES = new Set([
+  'accepted', 'active', 'ongoing', 'in-progress', 'in_progress', 'inprogress',
+  'connected', 'answered', 'joined', 'started',
+]);
+export const isAcceptedCallStatus = (status) =>
+  ACCEPTED_CALL_STATUSES.has(String(status || '').trim().toLowerCase());
+
 export const normalizeStreamCallId = (value) => {
   if (value === null || value === undefined) return null;
   const raw = typeof value === 'object'
@@ -16,9 +26,20 @@ export const normalizeStreamCallId = (value) => {
     : id;
 };
 
+// The Stream room is the call's own id first — the same order as the web
+// (VideoCallModal resolveCallId: callId → id → roomId → apiCallData.id →
+// apiCallData.callId). The app used to put a separate server room id first, so
+// a call started in the app and answered on the web sat in two different rooms:
+// the web accepted, but the app stayed on "Connecting…" with the ringback
+// playing. App-to-app still works: the receiver tries every candidate.
 export const getStreamCallIdCandidates = (callData) => {
   const apiCall = callData?.apiCallData || {};
   return [
+    callData?.callId,
+    callData?.id,
+    callData?.roomId,
+    apiCall?.id,
+    apiCall?.callId,
     callData?.streamCallId,
     callData?.stream_call_id,
     callData?.streamId,

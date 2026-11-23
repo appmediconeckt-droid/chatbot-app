@@ -231,6 +231,8 @@ export const isConsultantDocument = data => data?.variant === 'consultant';
 export const buildConsultationDocumentHtml = (data = {}) => {
   const consultant = isConsultantDocument(data);
   const themeImage = consultant && /^data:image\//i.test(String(data.themeImage || '')) ? data.themeImage : '';
+  // How strongly the theme is printed (per theme: dark artwork is faded more).
+  const themeOpacity = Math.min(1, Math.max(0.1, Number(data.themeOpacity) || 1));
   const detail = (label, value) => `<div><span>${esc(label)}</span><strong>${esc(value || '-')}</strong></div>`;
   const has = value => Boolean(String(value ?? '').trim());
   const gender = has(data.gender) && data.gender !== '—' ? data.gender : '';
@@ -244,10 +246,22 @@ export const buildConsultationDocumentHtml = (data = {}) => {
   const hasContactFooter = has(data.address) || Boolean(contact);
   // Height of the footer printed on every page: brand line, plus the address
   // and phone / email lines when there are any (each kept to one line).
-  const footerHeight = hasContactFooter ? (has(data.address) && contact ? 70 : 54) : 32;
+  // A consultant page adds the one-line e-prescription note under it.
+  const footerHeight = (hasContactFooter ? (has(data.address) && contact ? 70 : 54) : 32) + (consultant ? 14 : 0);
 
+  // Consultant page: the patient's verified photo where a doctor's booking QR
+  // would be (`patientPhoto`, a data URI set only once the photo is verified).
+  const patientPhoto = consultant && /^data:image\//i.test(String(data.patientPhoto || '')) ? data.patientPhoto : '';
   const qr = data.bookingQr && !consultant
     ? `<img src="${esc(data.bookingQr)}" alt="Doctor appointment booking QR"/><span>Scan to book<br/>an appointment</span>`
+    : patientPhoto
+      ? `<img class="rx-patient-photo" src="${esc(patientPhoto)}" alt="Patient photo"/><span>Patient photo</span>`
+      : '';
+  // Consultant page: a slim "patient · Rx No." strip in the repeating
+  // letterhead, so every page of a long prescription says whose it is. On the
+  // first page the patient table is drawn over it (see .rx-continued).
+  const continued = consultant
+    ? `<div class="rx-continued"><span><b>Patient:</b> ${esc(data.patient)}${ageGender ? ` · ${esc(ageGender)}` : ''}</span><span>${has(data.prescriptionId) ? `<b>Rx No.:</b> ${esc(data.prescriptionId)}` : ''}${has(data.date) && data.date !== '—' ? `${has(data.prescriptionId) ? ' · ' : ''}${esc(data.date)}` : ''}</span></div>`
     : '';
 
   const medicineSection = medicines.length
@@ -319,10 +333,40 @@ ${consultant ? consultantCss(PRESCRIPTION_DOCUMENT_CSS) : PRESCRIPTION_DOCUMENT_
 .prescription-signature-space img { display: block; width: auto; height: auto; max-width: 145px; max-height: 46px; margin: 0; padding: 0; }
 .prescription-signoff > strong { margin-top: 0; }
 .prescription-signature-space + strong { margin-top: -8px; }
+${consultant ? `/* Consultant page: a classic serif Rx before the medicines, a signature line
+   above the consultant's name (with room to sign when there is no saved
+   signature), and the e-prescription note under the brand footer. */
+.prescription-medicines h3 { display: flex; align-items: center; }
+.rx-mark { font: italic 700 22px/1 Georgia, "Times New Roman", serif; color: #1d4ed8; margin-right: 8px; }
+.rx-mark > span { font-size: 15px; position: relative; top: 4px; margin-left: -2px; }
+.rx-sign-rule { display: block; width: 150px; border-top: 1px solid #94a3b8; margin: 2px 0 4px; }
+.rx-sign-rule-blank { margin-top: 38px; }
+.prescription-signature-space + .rx-sign-rule { margin-top: -4px; }
+.rx-e-note { margin: 2px 0 0; text-align: center; font: italic 8px/1.3 Arial, Helvetica, sans-serif; color: #64748b; }
+/* The patient's verified photo in the letterhead's right-hand slot. */
+.prescription-export .prescription-booking-qr img.rx-patient-photo { width: 76px; height: 76px; aspect-ratio: auto; object-fit: cover; image-rendering: auto; padding: 0; border: 2px solid #bfdbfe; border-radius: 8px; }
+/* "Patient · Rx No." strip at the foot of the repeating letterhead. The first
+   page's patient table is pulled up over it (exactly its height plus the 10px
+   below the header), so page one looks as before and every later page shows
+   the strip. */
+.rx-continued { display: flex; justify-content: space-between; gap: 12px; height: 24px; margin-top: 10px; padding: 0 10px; box-sizing: border-box;
+  align-items: center; border: 1px solid #bfdbfe; background: #eff6ff; color: #0f2a5f; font: 11px/1 Arial, Helvetica, sans-serif; white-space: nowrap; overflow: hidden; }
+.rx-continued b { color: #64748b; font-weight: 400; }
+.rx-page .prescription-patient { margin-top: -34px; position: relative; z-index: 3; }` : ''}
 ${themeImage ? `/* Festival theme (last, so it wins over the rules above): fixed, so it
    prints behind every page; the page itself is see-through and the theme's
-   own artwork replaces the logo watermark. */
-.rx-theme-bg { position: fixed; left: 0; top: 0; width: 100%; height: 100%; object-fit: fill; z-index: 0; pointer-events: none; }
+   own artwork replaces the logo watermark.
+   Edge to edge: the page has no printer margin (a margin stays plain white,
+   which left a white band above and below the artwork), the artwork is the
+   full A4 sheet, and the 8mm / 6mm the margin used to give moves inside the
+   page — the header's top space, the footer's bottom offset and the room the
+   page table keeps for it — so the text sits where it always did. */
+@page { size: A4; margin: 0; }
+.rx-theme-bg { position: fixed; left: 0; top: 0; width: 210mm; height: 297mm; object-fit: fill; opacity: ${themeOpacity}; z-index: 0; pointer-events: none; }
+.prescription-document table.rx-page { height: 296mm; }
+.prescription-document table.rx-page > thead > tr > td { padding-top: 8mm; }
+.rx-footer-space { height: calc(${footerHeight + 8}px + 6mm); }
+.prescription-export .prescription-document > .rx-page-footer { bottom: 6mm; }
 .prescription-export, .prescription-export .prescription-document { background: transparent; }
 .prescription-export { position: relative; z-index: 1; }
 .prescription-export .prescription-document > .prescription-watermark { display: none; }
@@ -334,7 +378,7 @@ ${themeImage ? `/* Festival theme (last, so it wins over the rules above): fixed
 <div class="prescription-brand"><img src="${prescriptionBrand}" alt="Humaeli - Talk. Connect. Feel Supported."/>${has(data.clinic) ? `<strong>${esc(data.clinic)}</strong>` : ''}</div>
 <div class="prescription-issuer"><span class="prescription-issuer-label">${consultant ? 'Consultant' : 'Consulting doctor'}</span><h2>${esc(data.doctor)}</h2>${has(data.qualification) ? `<p class="prescription-qualification">${esc(data.qualification)}</p>` : ''}${has(data.specialization) ? `<p class="prescription-specialization">${esc(data.specialization)}</p>` : ''}<div class="prescription-doctor-contact">${has(data.registration) ? `<p>${STETHOSCOPE}<span>Reg. No.: ${esc(data.registration)}</span></p>` : ''}</div></div>
 <div class="prescription-booking-qr">${qr}</div>
-</header>
+</header>${continued}
 </td></tr></thead>
 <tfoot><tr><td><div class="rx-footer-space"></div></td></tr></tfoot>
 <tbody><tr><td>
@@ -343,16 +387,17 @@ ${patientRows}
 </section>
 <div class="prescription-title"><h3>Consultation Prescription</h3></div>
 ${clinical}
-<section class="prescription-section prescription-medicines" aria-label="Prescribed medicines"><h3>Prescribed Medicines</h3>${medicineSection}</section>
+<section class="prescription-section prescription-medicines" aria-label="Prescribed medicines"><h3>${consultant ? '<span class="rx-mark" aria-hidden="true">R<span>x</span></span>' : ''}Prescribed Medicines</h3>${medicineSection}</section>
 ${advice ? `<section class="prescription-section prescription-advice"><div><h3>Advice &amp; Instructions</h3>${adviceLines.length > 1 ? `<ul>${adviceLines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : `<p>${esc(advice)}</p>`}</div></section>` : ''}
 ${tests.length ? `<section class="prescription-section prescription-tests"><h3>Recommended tests</h3>${tests.map(test => `<p><strong>${esc(test.testName || test.name)}</strong>${esc(testLine(test))}</p>`).join('')}</section>` : ''}
 </td></tr>
 <tr class="rx-signoff-row"><td>
-<footer class="prescription-document-footer"${consultant ? ' style="justify-content:flex-end"' : ''}>${consultant ? '' : `<div class="prescription-followup">${CALENDAR_DAYS}<div><span>Next Follow-up:</span><strong>${esc(followUp)}</strong></div></div>`}<div class="prescription-signoff">${data.signature ? `<div class="prescription-signature-space"><img src="${esc(data.signature)}" alt="${consultant ? 'Consultant' : 'Doctor'} signature"/></div>` : ''}<strong>${esc(data.doctor)}</strong>${has(data.qualification) ? `<p>${esc(data.qualification)}</p>` : ''}${has(data.registration) ? `<p>Reg. No.: ${esc(data.registration)}</p>` : ''}</div></footer>
+<footer class="prescription-document-footer"${consultant ? ' style="justify-content:flex-end"' : ''}>${consultant ? '' : `<div class="prescription-followup">${CALENDAR_DAYS}<div><span>Next Follow-up:</span><strong>${esc(followUp)}</strong></div></div>`}<div class="prescription-signoff">${data.signature ? `<div class="prescription-signature-space"><img src="${esc(data.signature)}" alt="${consultant ? 'Consultant' : 'Doctor'} signature"/></div>` : ''}${consultant ? `<span class="rx-sign-rule${data.signature ? '' : ' rx-sign-rule-blank'}"></span>` : ''}<strong>${esc(data.doctor)}</strong>${has(data.qualification) ? `<p>${esc(data.qualification)}</p>` : ''}${has(data.registration) ? `<p>Reg. No.: ${esc(data.registration)}</p>` : ''}</div></footer>
 </td></tr></tbody></table>
 <div class="rx-page-footer">
 ${hasContactFooter ? `<div class="prescription-contact-footer">${has(data.address) ? `<p>${esc(data.address)}</p>` : ''}<p>${esc(contact)}</p></div>` : ''}
 <div class="prescription-brand-footer"><span>This prescription is provided by</span><div><img src="${prescriptionWatermark}" alt="" aria-hidden="true"/><strong>HUMAELI</strong></div><span>Talk. Connect. Feel Supported.</span></div>
+${consultant ? '<p class="rx-e-note">This is an electronically generated prescription.</p>' : ''}
 </div>
 </article></div></body></html>`;
 };

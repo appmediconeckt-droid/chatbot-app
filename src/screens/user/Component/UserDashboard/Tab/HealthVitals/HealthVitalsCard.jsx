@@ -1,7 +1,4 @@
-// Health Vitals tracker — shown only once the patient has a completed
-// appointment with a Doctor (psychiatrist), not a plain Consultant. UI ONLY:
-// values are local state, nothing is sent to the backend. Tap a tile to log
-// a new reading for that metric.
+
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import TextInput from '../../../../../../components/TranslatedTextInput';

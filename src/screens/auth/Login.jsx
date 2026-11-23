@@ -88,6 +88,9 @@ const Login = ({ navigation, route }) => {
   // onFocus below), which brings both into view together since the button
   // sits immediately below the field.
   const loginButtonRef = useRef(null);
+  // ...but on a short phone both don't fit above the keyboard: the password
+  // field is then kept in view (keepTop) and the button sits just below.
+  const passwordFieldRef = useRef(null);
   const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -891,7 +894,7 @@ const Login = ({ navigation, route }) => {
                 </View>
 
                 {/* Password Input */}
-                <View style={[styles.inputWrapper, styles.inputWrapperSpaced, focusedField === 'password' && { borderColor: C.primary, shadowColor: C.primary, shadowOpacity: 0.16 }]}>
+                <View ref={passwordFieldRef} collapsable={false} style={[styles.inputWrapper, styles.inputWrapperSpaced, focusedField === 'password' && { borderColor: C.primary, shadowColor: C.primary, shadowOpacity: 0.16 }]}>
                   <Ionicons
                     name="lock-closed-outline"
                     size={19}
@@ -912,7 +915,7 @@ const Login = ({ navigation, route }) => {
                       // Target the Login button, not this field itself — see
                       // the loginButtonRef comment above.
                       const handle = findNodeHandle(loginButtonRef.current);
-                      if (handle) scrollFocusedInputIntoView({ target: handle });
+                      if (handle) scrollFocusedInputIntoView({ target: handle, keepTop: passwordFieldRef.current });
                     }}
                     onBlur={() => setFocusedField(null)}
                     secureTextEntry={!showPassword}

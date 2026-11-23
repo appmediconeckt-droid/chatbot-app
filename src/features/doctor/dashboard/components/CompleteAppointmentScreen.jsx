@@ -2,7 +2,7 @@
 // dashboard's complete-appointment payload through onSave (parent PATCHes).
 import React, { useRef, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
-import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../components/common/DateOfBirthPicker';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
 import LinearGradient from 'react-native-linear-gradient';
@@ -11,7 +11,7 @@ import { createDoctorStyles } from '../theme';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import { formatLocalDateKey, getConsultationModeInfo, getRemoteConsultationMode, getTokenLabel } from '../api/doctorAppointments';
 import useKeyboardAwareScroll from '../../../../hooks/useKeyboardAwareScroll';
-import useKeyboardLift from '../../../../hooks/useKeyboardLift';
+import useKeyboardLift from '../../../../hooks/useKeyboardLift';
 import displayLocale from '../../../../utils/displayLocale';
 
 const DURATION_TYPES = ['Days', 'Weeks', 'Months'];
@@ -156,40 +156,16 @@ export default function CompleteAppointmentScreen({ patient, onCancel, onSave })
   const [testDateId, setTestDateId] = useState(null);
   const testSeq = useRef(0);
   const updateTest = (id, field, value) => setRecommendedTests(current => current.map(test => test.id === id ? { ...test, [field]: value } : test));
-  const openTestDate = test => {
-    const value = test.completeBy ? new Date(`${test.completeBy}T00:00:00`) : new Date();
-    if (Platform.OS === 'android') {
-      DateTimePickerAndroid.open({
-        value, mode: 'date', minimumDate: new Date(),
-        onChange: (event, selected) => {
-          if (event?.type === 'set' && selected) updateTest(test.id, 'completeBy', formatLocalDateKey(selected));
-        },
-      });
-    } else {
-      setTestDateId(test.id);
-    }
-  };
+  // App calendar (Month / Year dropdowns) on every platform.
+  const openTestDate = test => setTestDateId(test.id);
   const [followUpRequired, setFollowUpRequired] = useState(false);
   const [followUpDate, setFollowUpDate] = useState('');
   const [showFollowUpPicker, setShowFollowUpPicker] = useState(false);
   // Android: open the native dialog imperatively and only take the date on
   // OK ("set"). An inline picker also fires a "dismissed" event carrying the
   // old value, which put the previous date (e.g. the 10th) back after picking.
-  const openFollowUpPicker = () => {
-    const value = followUpDate ? new Date(`${followUpDate}T00:00:00`) : new Date();
-    if (Platform.OS === 'android') {
-      DateTimePickerAndroid.open({
-        value,
-        mode: 'date',
-        minimumDate: new Date(),
-        onChange: (event, selected) => {
-          if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected));
-        },
-      });
-      return;
-    }
-    setShowFollowUpPicker(true);
-  };
+  // Now the app calendar (Month / Year dropdowns); only OK changes the date.
+  const openFollowUpPicker = () => setShowFollowUpPicker(true);
   const [saving, setSaving] = useState(false);
   // Ref lock: a double tap must not complete (and create the follow-up) twice.
   const saveLock = useRef(false);
@@ -276,13 +252,16 @@ export default function CompleteAppointmentScreen({ patient, onCancel, onSave })
               <Text style={styles.dateButtonText}>{test.completeBy || 'Select date'}</Text>
             </TouchableOpacity>
             {!!test.completeBy && <TouchableOpacity accessibilityRole="button" onPress={() => updateTest(test.id, 'completeBy', '')}><Text style={styles.fieldLabel}>Clear date</Text></TouchableOpacity>}
-            {Platform.OS === 'ios' && testDateId === test.id && (
-              <View>
-                <DateTimePicker value={test.completeBy ? new Date(`${test.completeBy}T00:00:00`) : new Date()} mode="date" display="inline" minimumDate={new Date()} onChange={(event, selected) => {
-                  if (selected) updateTest(test.id, 'completeBy', formatLocalDateKey(selected));
-                }} />
-                <TouchableOpacity onPress={() => setTestDateId(null)}><Text style={styles.addMedicineText}>Done</Text></TouchableOpacity>
-              </View>
+            {testDateId === test.id && (
+              <DateOfBirthPicker
+                value={test.completeBy ? new Date(`${test.completeBy}T00:00:00`) : new Date()}
+                title="Complete by"
+                minimumDate={new Date()}
+                onChange={(event, selected) => {
+                  if (event?.type === 'set' && selected) updateTest(test.id, 'completeBy', formatLocalDateKey(selected));
+                }}
+                onClose={() => setTestDateId(null)}
+              />
             )}
             <Field label="Reason" placeholder="Why this test is required" value={test.reason} onChangeText={value => updateTest(test.id, 'reason', value)} />
             <Field label="Instructions" placeholder="e.g., 8 hours fasting" value={test.instructions} onChangeText={value => updateTest(test.id, 'instructions', value)} />
@@ -344,16 +323,15 @@ export default function CompleteAppointmentScreen({ patient, onCancel, onSave })
             </TouchableOpacity>
           </View>
         )}
-        {Platform.OS === 'ios' && followUpRequired && showFollowUpPicker && (
-          <DateTimePicker
+        {followUpRequired && showFollowUpPicker && (
+          <DateOfBirthPicker
             value={followUpDate ? new Date(`${followUpDate}T00:00:00`) : new Date()}
-            mode="date"
-            display={Platform.OS === 'ios' ? 'inline' : 'default'}
+            title="Follow-up date"
             minimumDate={new Date()}
             onChange={(event, selected) => {
-              if (event?.type === 'dismissed') { setShowFollowUpPicker(false); return; }
-              if (selected) setFollowUpDate(formatLocalDateKey(selected));
+              if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected));
             }}
+            onClose={() => setShowFollowUpPicker(false)}
           />
         )}
       </ScrollView>

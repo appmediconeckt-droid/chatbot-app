@@ -16,6 +16,7 @@ import {
   RefreshControl,
   Vibration,
   useWindowDimensions,
+  DeviceEventEmitter,
 } from 'react-native';
 import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
@@ -35,6 +36,14 @@ import PATIENT from '../../../../../../theme/palette';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import PatientGradientButton from '../../../../../../components/common/PatientGradientButton';
 import { formatLocationLabel, getCachedLocationSummary } from '../../../../../../utils/locationHelper';
+import {
+  CHAT_BLOCK_EVENT,
+  blockNoticeKind,
+  findBlockEntry,
+  getBlockMap,
+  isBlockActive,
+  isHiddenByBlock,
+} from '../../../../../../utils/chatSafety';
 
 // Same gradient and direction as the wallet balance card.
 const WALLET_GRADIENT = ['#006B2C', '#01CE54'];
@@ -435,14 +444,30 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
     };
   }, [fetchChats]);
 
+  // Consultants the patient blocked (Chat → ⋮ → Block, kept on this phone).
+  // The server still sends their messages, so their row shows "You blocked
+  // this consultant" with no preview or unread count; anything they sent
+  // during an earlier block stays hidden after unblocking too.
+  const [blockMap, setBlockMap] = useState({});
+  const refreshBlockMap = useCallback(() => {
+    getBlockMap().then(setBlockMap).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener(CHAT_BLOCK_EVENT, refreshBlockMap);
+    return () => subscription.remove();
+  }, [refreshBlockMap]);
+
   useFocusEffect(
     useCallback(() => {
+      refreshBlockMap();
       fetchChats(false);
-    }, [fetchChats])
+    }, [fetchChats, refreshBlockMap])
   );
 
-  const handleCounselorSelect = useCallback(async (counselor) => {
-    await markChatAsRead(counselor.chatId || counselor.id);
+  const handleCounselorSelect = useCallback((counselor) => {
+    // Open the chat at once; the read receipt goes out in the background.
+    // Awaiting it first made a tap look dead on a slow phone or network.
+    Promise.resolve(markChatAsRead(counselor.chatId || counselor.id)).catch(() => {});
     safeVibrate(80);
     navigation.navigate('ChatBox', {
       id: counselor.id,
@@ -587,9 +612,29 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
     ];
   }, [t]);
 
+  const counselorsForList = useMemo(() => counselors.map((rawCounselor) => {
+    // The block / unblock notice this app posted for the consultant reads as
+    // what the patient did, not the consultant-facing text.
+    const noticeKind = blockNoticeKind(rawCounselor.lastMessage);
+    const counselor = noticeKind
+      ? { ...rawCounselor, lastMessage: noticeKind === 'blocked' ? 'You blocked this consultant' : 'You unblocked this consultant' }
+      : rawCounselor;
+    const entry = findBlockEntry(blockMap, {
+      consultantIds: [counselor.id],
+      chatIds: [counselor.chatId, counselor.chatMongoId],
+    });
+    if (!entry) return counselor;
+    if (isBlockActive(entry)) {
+      return { ...counselor, blocked: true, unread: 0, lastMessage: 'You blocked this consultant' };
+    }
+    return isHiddenByBlock(entry, counselor.lastMessageTime)
+      ? { ...counselor, unread: 0, lastMessage: '' }
+      : counselor;
+  }), [counselors, blockMap]);
+
   const filteredCounselors = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    const source = activeFilter === 'nearby' ? nearbyCounselors : counselors;
+    const source = activeFilter === 'nearby' ? nearbyCounselors : counselorsForList;
     return source.filter((counselor) => {
       const matchesSearch =
         !term ||
@@ -605,7 +650,7 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
       if (activeFilter === 'nearby') return true;
       return true;
     });
-  }, [counselors, nearbyCounselors, searchTerm, activeFilter]);
+  }, [counselorsForList, nearbyCounselors, searchTerm, activeFilter]);
 
   const renderAvatar = (counselor) => {
     // `?.url` alone missed Cloudinary objects that only carry `secure_url`, and
@@ -658,9 +703,18 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
             <Text style={styles.specialization} numberOfLines={1}>
               {item.specialization}
             </Text>
-            <Text style={styles.lastMessage} numberOfLines={1}>
-              {item.lastMessage}
-            </Text>
+            {item.blocked ? (
+              <View style={styles.blockedRow}>
+                <Ionicons name="ban-outline" size={13} color="#DC2626" />
+                <Text style={[styles.lastMessage, styles.lastMessageBlocked]} numberOfLines={1}>
+                  {item.lastMessage}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.lastMessage} numberOfLines={1}>
+                {item.lastMessage}
+              </Text>
+            )}
             {item.isExpired && (
               <View style={styles.metaContainer}>
                 <View style={styles.expiredBadge}>
@@ -1129,6 +1183,19 @@ const styles = {
     fontSize: 13,
     color: PATIENT.textSecondary,
     marginTop: 5,
+  },
+  // Blocked consultant's row: "🚫 You blocked this consultant".
+  blockedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 5,
+  },
+  lastMessageBlocked: {
+    flexShrink: 1,
+    marginTop: 0,
+    color: '#DC2626',
+    fontWeight: '600',
   },
   chatRight: {
     alignItems: 'flex-end',

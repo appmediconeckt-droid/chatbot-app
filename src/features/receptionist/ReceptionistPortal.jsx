@@ -8,9 +8,12 @@ import { AppState, BackHandler, Image, Modal, Pressable, RefreshControl, ScrollV
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { alertNewBookings } from '../../services/newBookingAlerts';
+import { alertShiftChange, rememberStaffProfile } from '../../services/shiftChangeAlerts';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../components/TranslatedText';
 import { AlertBox, Avatar, PatientDetailsSheet, REC } from './receptionistUi';
+import { useResponsiveLayout } from '../../components/common/ResponsiveLayout';
+import useKeyboardAwareScroll from '../../hooks/useKeyboardAwareScroll';
 import { apiError, fetchMe, fetchReceptionistDashboard } from './receptionistApi';
 import { assignedClinicId, indiaToday, patientKey, profilePhotoOf } from './receptionistUtils';
 import { DoctorSection, LiveQueueSection, OverviewSection, ProfileSection } from './sections/DashboardSections';
@@ -40,9 +43,21 @@ const MENU = [
   { key: 'settings', title: 'Settings', icon: 'settings-outline' },
 ];
 const POLL_MS = 10000;
+const SHIFT_CHECK_MS = 30000;
 
 export default function ReceptionistPortal({ initialProfile, onLogout, loggingOut, onPasswordChanged }) {
   const insets = useSafeAreaInsets();
+  const { gutter } = useResponsiveLayout();
+  // The app is edge-to-edge, so the window doesn't shrink for the keyboard:
+  // without this, the lower Settings password fields (and any field near the
+  // bottom) stayed hidden behind it. Same pattern as the doctor's password screen.
+  const {
+    scrollRef: kbScrollRef,
+    frameInset: kbInset,
+    scrollFocusedInputIntoView: kbFocus,
+    handleKeyboardAwareScroll: kbOnScroll,
+    handleKeyboardAwareScrollLayout: kbOnLayout,
+  } = useKeyboardAwareScroll({ frameIsScroll: true });
   const [profile, setProfile] = useState(initialProfile || null);
   const [accountError, setAccountError] = useState('');
   const [section, setSection] = useState('dashboard');
@@ -66,10 +81,33 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
         if (cancelled || !user) return;
         setProfile((current) => ({ ...(current || {}), ...user }));
         setClinic(assignedClinicId(user));
+        alertShiftChange({ userId: user._id || user.id, profile: user }).catch(() => {});
       })
       .catch((err) => { if (!cancelled && !initialProfile) setAccountError(apiError(err, 'Your account could not be loaded.')); });
     return () => { cancelled = true; };
   }, [initialProfile, refresh, accountScreenOpen]);
+
+  // The doctor changing this receptionist's profile (shift, role, clinic, …):
+  // the server sends no push,
+  // so the account is re-read every 30s while the app is open (and on return
+  // to the app); a changed shift shows a phone notification and updates the
+  // profile. Untouched otherwise, so the dashboard feed isn't restarted.
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      if (AppState.currentState !== 'active') return;
+      try {
+        const user = await fetchMe();
+        if (cancelled || !user) return;
+        const changed = await alertShiftChange({ userId: user._id || user.id, profile: user });
+        if (changed && !cancelled) setProfile((current) => ({ ...(current || {}), ...user }));
+      } catch { /* next tick */ }
+    };
+    const timer = setInterval(check, SHIFT_CHECK_MS);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
+    return () => { cancelled = true; clearInterval(timer); sub.remove(); };
+  }, []);
+
 
   // Today's saved copy of the feed shows at once (WhatsApp-style); the first
   // live read below replaces it. Marked so booking alerts ignore it.
@@ -154,7 +192,13 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
   // After Edit profile: show the new name / phone / photo everywhere (header,
   // sidebar, profile) and keep the stored account in step for the next launch.
   const applyProfileUpdate = useCallback((changes) => {
-    setProfile((current) => ({ ...(current || {}), ...changes }));
+    setProfile((current) => {
+      const next = { ...(current || {}), ...changes };
+      // The receptionist's own edit: record it so it never shows as a
+      // "your doctor updated your profile" alert.
+      rememberStaffProfile({ userId: next._id || next.id, profile: next }).catch(() => {});
+      return next;
+    });
     AsyncStorage.getItem('userData')
       .then((raw) => {
         const stored = JSON.parse(raw || '{}') || {};
@@ -196,7 +240,7 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
       case 'led-display': return <LedDisplaySection profile={profile} clinic={clinic} onNavigate={navigateTo} />;
       case 'patients': return <PatientsSection refreshKey={refresh} />;
       case 'doctor': return <DoctorSection {...common} />;
-      case 'profile': return <ProfileSection profile={accountProfile} onProfileUpdated={applyProfileUpdate} />;
+      case 'profile': return <ProfileSection profile={accountProfile} onProfileUpdated={applyProfileUpdate} onNavigate={navigateTo} />;
       case 'settings':
         return (
           <SettingsSection
@@ -227,7 +271,12 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
       </View>
 
       <ScrollView
-        contentContainerStyle={s.content}
+        ref={kbScrollRef}
+        contentContainerStyle={[s.content, kbInset > 0 && { paddingBottom: kbInset + 24 }]}
+        onScroll={kbOnScroll}
+        onLayout={kbOnLayout}
+        onFocusCapture={kbFocus}
+        scrollEventThrottle={16}
         keyboardShouldPersistTaps="always"
         keyboardDismissMode="none"
         removeClippedSubviews={false}
@@ -236,8 +285,11 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
       >
         {/* No clinic / refresh bar: the receptionist has one assigned clinic,
             and the data refreshes by itself (every 10–15s) and on pull-down. */}
-        <AlertBox text={accountError} />
-        {!!error && <AlertBox text={`${error}${data ? ` ${translatePhrase('The displayed data may be out of date.')}` : ''}`} />}
+        {/* Page side margin, like Home: alone in the scroll these touched the screen edges. */}
+        <View style={{ marginHorizontal: gutter }}>
+          <AlertBox text={accountError} />
+          {!!error && <AlertBox text={`${error}${data ? ` ${translatePhrase('The displayed data may be out of date.')}` : ''}`} />}
+        </View>
 
         {profile ? renderSection() : !accountError && (
           <View style={s.loadingAccount}><Text style={s.contextHint}>Loading your receptionist account...</Text></View>

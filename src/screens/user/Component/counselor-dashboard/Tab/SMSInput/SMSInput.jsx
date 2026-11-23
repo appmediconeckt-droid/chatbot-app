@@ -21,6 +21,7 @@ import {
   Linking,
   Pressable,
   BackHandler,
+  AppState,
 } from 'react-native';
 import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
@@ -32,7 +33,6 @@ import MicButton from '../../../../../../components/MicButton';
 import LinearGradient from 'react-native-linear-gradient';
 import RNFS from 'react-native-fs';
 import { pick } from '@react-native-documents/picker';
-import { launchImageLibrary } from 'react-native-image-picker';
 import { DOCTOR } from '../../../../../../theme/palette';
 
 import socketService from '../../../../../../services/socketService';
@@ -66,6 +66,14 @@ import {
   isNotificationOnlyCallResponse,
 } from '../../../../../../utils/callRequestStatus';
 import { useSpeechToText } from '../../../../../../hooks/useSpeechToText';
+import {
+  blockNoticeKind,
+  fetchChatBlockStatus,
+  getSeenBlock,
+  latestBlockNotice,
+  newerBlockNotice,
+  saveSeenBlock,
+} from '../../../../../../utils/chatSafety';
 import { DEFAULT_PRESCRIPTION_THEME_ID } from '../../../../../../utils/prescriptionFestivalThemes';
 import { DEFAULT_PRESCRIPTION_VALID_DAYS } from '../../../../../../utils/prescriptionValidity';
 import { KeyboardSheet, KeyboardSheetOverlay, KeyboardSheetScroll } from '../../../../../../components/common/KeyboardSheet';
@@ -587,6 +595,36 @@ const SMSInput = ({ navigation, route }) => {
 
   const userDetails = getUserDetailsFromSelected();
   const USER_ID = userDetails.id;
+
+  // Whether the patient blocked this consultant: their app posts a block /
+  // unblock notice into the chat (utils/chatSafety) and the latest one
+  // decides. It's remembered on this phone per patient, because clearing the
+  // chat deletes the notice — the block must survive that until the patient
+  // unblocks. While blocked, sends fail and calls don't go out.
+  const blockPatientKey = USER_ID || chatId || selectedUser?.userId || '';
+  const noticeInChat = useMemo(
+    () => latestBlockNotice(messages, (msg) => msg.sender !== 'me'),
+    [messages],
+  );
+  const [seenBlock, setSeenBlock] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setSeenBlock(null);
+    getSeenBlock(blockPatientKey).then((value) => { if (active) setSeenBlock(value); });
+    return () => { active = false; };
+  }, [blockPatientKey]);
+  useEffect(() => {
+    // Remember a notice newer than the one already remembered.
+    if (!noticeInChat || (seenBlock && seenBlock.at >= noticeInChat.at)) return;
+    setSeenBlock(noticeInChat);
+    saveSeenBlock(blockPatientKey, noticeInChat).catch(() => {});
+  }, [noticeInChat, seenBlock, blockPatientKey]);
+  const noticeSaysBlocked = newerBlockNotice(noticeInChat, seenBlock)?.kind === 'blocked';
+  // The server's block status (GET /api/chat/chat/{chatId}/block) decides — it
+  // is shared with the website, so an unblock there lifts it here too. The
+  // in-chat notice is only a fallback for when the server can't be reached.
+  const [serverBlockedByUser, setServerBlockedByUser] = useState(null);
+  const blockedByUser = serverBlockedByUser ?? noticeSaysBlocked;
   const USER_NAME = userDetails.name;
   const USER_PHOTO =
     toImageUri(userDetails.avatarUrl) ||
@@ -695,6 +733,33 @@ const SMSInput = ({ navigation, route }) => {
     }
     return fallbackChatIdRef.current;
   };
+
+  // Fresh block status from the server. Resolves true / false, or null when the
+  // server couldn't be asked (the in-chat notice then stays the fallback).
+  const getChatIdForAPIRef = useRef(getChatIdForAPI);
+  getChatIdForAPIRef.current = getChatIdForAPI;
+  const refreshBlockStatus = useCallback(async () => {
+    const apiChatId = getChatIdForAPIRef.current();
+    if (!apiChatId) return null;
+    try {
+      const { blockedByUser: fresh } = await fetchChatBlockStatus(apiChatId);
+      if (fresh !== null) setServerBlockedByUser(fresh);
+      return fresh;
+    } catch (error) {
+      console.warn('[Chat] block status check failed:', error?.response?.status || error?.message);
+      return null;
+    }
+  }, []);
+
+  // On chat open, and whenever the app comes back to the foreground.
+  useEffect(() => {
+    setServerBlockedByUser(null);
+    refreshBlockStatus();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshBlockStatus();
+    });
+    return () => sub.remove();
+  }, [chatId, USER_ID, counselorId, refreshBlockStatus]);
 
   const getDeletedMessagesStorageKey = useCallback(() => `deletedMessages_${getChatIdForAPI()}`, [chatId, USER_ID, counselorId, selectedUser]);
 
@@ -1057,42 +1122,6 @@ const SMSInput = ({ navigation, route }) => {
     setPrescriptionSealFile(null);
   };
 
-  const pickPrescriptionAsset = (type) => new Promise((resolve) => {
-    launchImageLibrary(
-      {
-        mediaType: 'photo',
-        includeBase64: false,
-        quality: 0.9,
-        selectionLimit: 1,
-      },
-      (response) => {
-        if (response.didCancel) return resolve(null);
-        const asset = response.assets?.[0];
-        if (!asset?.uri) {
-          Alert.alert('Image required', 'Unable to read selected image.');
-          return resolve(null);
-        }
-        if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
-          Alert.alert('File too large', 'Signature or seal image must be less than 5MB.');
-          return resolve(null);
-        }
-        const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-        if (asset.type && !allowedTypes.includes(String(asset.type).toLowerCase())) {
-          Alert.alert('Invalid format', 'Only JPG, PNG, and WEBP images are allowed.');
-          return resolve(null);
-        }
-        const file = {
-          uri: asset.uri,
-          type: asset.type || 'image/png',
-          name: asset.fileName || `prescription-${type}-${Date.now()}.png`,
-        };
-        if (type === 'signature') setPrescriptionSignatureFile(file);
-        else setPrescriptionSealFile(file);
-        resolve(file);
-      },
-    );
-  });
-
   const savePrescriptionAssetsToProfile = async ({ signatureFile, sealFile }) => {
     if (!signatureFile && !sealFile) {
       return {
@@ -1193,15 +1222,13 @@ const SMSInput = ({ navigation, route }) => {
     }
     const signatureFile = prescriptionSignatureFile;
     const sealFile = prescriptionSealFile;
-    // Signature and seal are added in the form (with a preview) before
-    // sending; never open a picker here and upload without the consultant seeing it.
+    // The signature is added in the form (with a preview) before sending —
+    // the profile's saved one, or a fresh drawing. Prescriptions carry no
+    // seal / stamp any more: none is asked for (a seal already saved on an
+    // older profile is still passed along as before, so nothing breaks).
     if (!currentPrescriptionSignatureUri && !signatureFile) {
       Alert.alert('Signature required', 'Please draw your signature before sending this prescription.');
       setShowSignaturePad(true);
-      return;
-    }
-    if (!currentPrescriptionSealUri && !sealFile) {
-      Alert.alert('Humaeli seal required', 'Please add Humaeli seal before sending this prescription.');
       return;
     }
 
@@ -1415,6 +1442,26 @@ const SMSInput = ({ navigation, route }) => {
   };
   const handleSendMessage = async () => {
     if ((message.trim() === "" && !pendingAttachment) || !selectedUser || isSending) return;
+    // Blocked by the patient: the message is not sent; it shows as failed.
+    if (blockedByUser) {
+      const attachment = pendingAttachment;
+      shouldAutoScrollRef.current = true;
+      setMessages(prev => [...prev, {
+        id: `blocked_${Date.now()}`,
+        text: message.trim() || `📎 ${attachment?.name || "Attachment"}`,
+        sender: "me",
+        senderRole: "counsellor",
+        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        createdAt: new Date().toISOString(),
+        fullTime: new Date().toISOString(),
+        status: "blocked",
+        isTemporary: false,
+        isBlockedFailure: true,
+      }]);
+      setMessage("");
+      setPendingAttachment(null);
+      return;
+    }
     const keepComposerFocused = Boolean(
       keyboardVisibleRef.current || messageInputRef.current?.isFocused?.(),
     );
@@ -1538,7 +1585,17 @@ const SMSInput = ({ navigation, route }) => {
   };
 
   // ─── Call initiation and handling ────────────────────────────────────────
+  // Asks the server right before calling; falls back to the last known state.
+  const isBlockedForCall = async () => {
+    const fresh = await refreshBlockStatus();
+    return fresh ?? blockedByUser;
+  };
+
   const initiateVideoCall = async () => {
+    if (await isBlockedForCall()) {
+      Alert.alert("Call not available", "You are blocked by this user, so you can't call them.");
+      return;
+    }
     if (!selectedUser || !counselorId) {
       setCallError("Unable to make call");
       return;
@@ -1592,6 +1649,10 @@ const SMSInput = ({ navigation, route }) => {
   };
 
   const initiateVoiceCall = async () => {
+    if (await isBlockedForCall()) {
+      Alert.alert("Call not available", "You are blocked by this user, so you can't call them.");
+      return;
+    }
     if (!selectedUser || !counselorId) {
       setCallError("Unable to make call");
       return;
@@ -1851,9 +1912,13 @@ const SMSInput = ({ navigation, route }) => {
         const onConnect = () => {
           setIsSocketConnected(true);
           socket.emit('join-chat', { chatId: apiChatId });
+          // Reconnected: the patient may have (un)blocked meanwhile.
+          refreshBlockStatus();
         };
         unsubscribers.push(await socketService.on('connect', onConnect));
         if (socket.connected) onConnect();
+        // A block / unblock (app or website) updates the chat on the server.
+        unsubscribers.push(await socketService.on('chats:updated', () => refreshBlockStatus()));
         unsubscribers.push(await socketService.on('disconnect', () => setIsSocketConnected(false)));
         unsubscribers.push(await socketService.on('presence-update', ({ userId, isOnline, lastSeen }) => {
           if (String(userId) === String(USER_ID)) {
@@ -2019,7 +2084,11 @@ const SMSInput = ({ navigation, route }) => {
 
   // ─── Scroll handling ─────────────────────────────────────────────────────
   const messagesForList = useMemo(() => {
-    const merged = getMergedTimeline();
+    // The patient's block / unblock notices stay out of the thread (no banner
+    // either); `blockedByUser` still reads them from `messages`.
+    const merged = getMergedTimeline().filter(
+      (item) => item?.isCall || item?.sender === "me" || !blockNoticeKind(item?.text),
+    );
     // inject day-separator sentinels
     const withDays = [];
     let lastDay = null;
@@ -2109,6 +2178,9 @@ const SMSInput = ({ navigation, route }) => {
         </View>
       );
       case "error": return <Text style={styles.messageStatusError}>⚠️ Failed</Text>;
+      // Not sent because the patient blocked this consultant (the banner above
+      // the thread says why; the bubble only says it failed).
+      case "blocked": return <Text style={styles.messageStatusError}>⚠️ Failed</Text>;
       default: return null;
     }
   };
@@ -2542,7 +2614,9 @@ const SMSInput = ({ navigation, route }) => {
                   <View style={styles.prescriptionAssetSection}>
                     <Text style={styles.prescriptionAssetTitle}>Prescription authorization *</Text>
                     <Text style={styles.prescriptionAssetHelp}>
-                      Add consultant signature and Humaeli seal before sending.
+                      {currentPrescriptionSignatureUri
+                        ? 'Your saved signature is added. Tap it to draw a new one.'
+                        : 'Draw your signature before sending.'}
                     </Text>
                     <View style={styles.prescriptionAssetRow}>
                       {[
@@ -2552,18 +2626,12 @@ const SMSInput = ({ navigation, route }) => {
                           icon: 'create-outline',
                           uri: currentPrescriptionSignatureUri,
                         },
-                        {
-                          key: 'seal',
-                          title: 'Humaeli seal',
-                          icon: 'ribbon-outline',
-                          uri: currentPrescriptionSealUri,
-                        },
                       ].map((asset) => (
                         <TouchableOpacity
                           key={asset.key}
                           style={styles.prescriptionAssetTile}
-                          // Signature is drawn live on the pad; the seal is still an image.
-                          onPress={() => (asset.key === 'signature' ? setShowSignaturePad(true) : pickPrescriptionAsset(asset.key))}
+                          // The signature is drawn on the pad (no seal / stamp).
+                          onPress={() => setShowSignaturePad(true)}
                           activeOpacity={0.82}
                           disabled={issuingPrescription}
                         >
@@ -2641,8 +2709,12 @@ const SMSInput = ({ navigation, route }) => {
                 </View>
               ) : null}
               ListEmptyComponent={
+                // Empty thread (new or cleared chat): a centred card with a
+                // vector icon in the consultant blue, not a faded emoji.
                 <View style={styles.emptyMessages}>
-                  <Text style={styles.emptyMessagesIcon}>💬</Text>
+                  <View style={styles.emptyMessagesIconCircle}>
+                    <Ionicons name="chatbubbles-outline" size={34} color="#1D4ED8" />
+                  </View>
                   <Text style={styles.emptyMessagesText}>{t('No messages yet')}</Text>
                   <Text style={styles.emptyMessagesSubtext}>{t('Start a conversation by sending a message')}</Text>
                 </View>
@@ -2770,6 +2842,7 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   errorBanner: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FEF2F2', paddingHorizontal: 16, paddingVertical: 10, marginHorizontal: 16, marginTop: 12, marginBottom: 4, borderRadius: 12, gap: 8 },
   errorIcon: { fontSize: 16, marginRight: 6 },
   errorText: { flex: 1, color: '#DC2626', fontSize: 12, fontWeight: '500' },
+  // The patient blocked this consultant (their notice in the chat).
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12, backgroundColor: '#F1F5F9' },
   loadingText: { fontSize: 14, color: '#6B7280', fontWeight: '500' },
   messagesArea: { flex: 1, width: '100%', backgroundColor: '#F1F5F9' },
@@ -2851,10 +2924,11 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   fileMetaMe: { color: 'rgba(255,255,255,0.8)' },
   errorMessage: { alignItems: 'center', paddingTop: 80, backgroundColor: '#F8FAFC' },
   retryBtn: { marginTop: 16, color: '#2563EB', fontWeight: '600', fontSize: 14 },
-  emptyMessages: { alignItems: 'center', paddingTop: 60, paddingHorizontal: 40 },
-  emptyMessagesIcon: { fontSize: 48, marginBottom: 16, opacity: 0.4 },
-  emptyMessagesText: { fontSize: 16, fontWeight: '600', color: '#6B7280', marginBottom: 6 },
-  emptyMessagesSubtext: { fontSize: 12, color: '#9CA3AF', marginTop: 2, textAlign: 'center' },
+  // Fills the (flexGrow) list so the card sits in the middle of the thread.
+  emptyMessages: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40, paddingVertical: 24 },
+  emptyMessagesIconCircle: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DBEAFE', borderWidth: 1, borderColor: '#BFDBFE', marginBottom: 16 },
+  emptyMessagesText: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginBottom: 6, textAlign: 'center' },
+  emptyMessagesSubtext: { fontSize: 13, lineHeight: 19, color: '#64748B', textAlign: 'center' },
   typingContainer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginBottom: 4, marginLeft: 38, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FFFFFF', alignSelf: 'flex-start', borderRadius: 18, borderBottomLeftRadius: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3, elevation: 1 },
   typingDots: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   typingDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB', opacity: 0.6 },
@@ -2939,7 +3013,7 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   attachmentBubbleText: { fontSize: 12, fontWeight: '600', flex: 1 },
   userAttachmentBubbleText: { color: '#FFFFFF' },
   counselorAttachmentBubbleText: { color: '#374151' },
-  inputArea: { width: '100%', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: -2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 8 },
+  inputArea: { width: '100%', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: -2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 0 },
   inputAreaInner: { width: '100%', maxWidth: 760, alignSelf: 'center' },
   attachmentPreview: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 10, gap: 8 },
   attachmentPreviewText: { flex: 1, color: '#111827', fontSize: 12, fontWeight: '500' },

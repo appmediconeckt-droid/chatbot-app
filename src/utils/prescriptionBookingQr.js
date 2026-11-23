@@ -1,9 +1,7 @@
-// The doctor's appointment-booking QR for the prescription letterhead — the
-// web's loadPrescriptionBookingQr (GET /api/auth/doctor-qr/:doctorId), one
-// request per doctor. Unlike the web, a QR that cannot be loaded does not stop
-// the download: the page is printed without it.
+
+import RNFS from 'react-native-fs';
 import axiosInstance from '../axiosConfig';
-import { prescriptionThemeDataUri } from './prescriptionFestivalThemes';
+import { prescriptionThemeDataUri, prescriptionThemeOpacity } from './prescriptionFestivalThemes';
 
 const requests = new Map();
 
@@ -35,10 +33,45 @@ export const withBookingQr = async (data = {}) => {
   }
 };
 
+// The patient's uploaded photo as a data URI for the PDF (the native printer
+// renders offline): a downloaded copy (file://…) is read as it is, a web
+// address is downloaded first. '' when there is none or it can't be read.
+const photoDataUri = async (uri) => {
+  try {
+    const value = String(uri || '');
+    let path = '';
+    if (/^file:/i.test(value)) path = value.replace(/^file:\/\//i, '');
+    else if (value.startsWith('/')) path = value;
+    else if (/^https?:/i.test(value)) {
+      path = `${RNFS.CachesDirectoryPath}/rx-pdf-patient-photo.jpg`;
+      const result = await RNFS.downloadFile({ fromUrl: value, toFile: path }).promise;
+      if (result.statusCode !== 200) return '';
+    } else if (/^data:image\//i.test(value)) return value;
+    if (!path) return '';
+    const base64 = await RNFS.readFile(path, 'base64');
+    if (!base64) return '';
+    const mime = base64.startsWith('iVBOR') ? 'image/png' : base64.startsWith('UklGR') ? 'image/webp' : 'image/jpeg';
+    return `data:${mime};base64,${base64}`;
+  } catch {
+    return '';
+  }
+};
+
 // Everything the PDF page embeds: the doctor's booking QR, or for a
-// consultant page its festival theme background (as a data URI).
+// consultant page its festival theme background (as a data URI) and — once
+// the consultant has verified it — the patient's uploaded photo in the
+// letterhead's right-hand slot.
 export const withPrescriptionPdfAssets = async (data = {}) => {
   const loaded = await withBookingQr(data);
   if (loaded.variant !== 'consultant') return loaded;
-  return { ...loaded, themeImage: await prescriptionThemeDataUri(loaded.themeId) };
+  const [themeImage, patientPhoto] = await Promise.all([
+    prescriptionThemeDataUri(loaded.themeId),
+    loaded.identityVerified === true && loaded.photoUri ? photoDataUri(loaded.photoUri) : '',
+  ]);
+  return {
+    ...loaded,
+    themeImage,
+    themeOpacity: prescriptionThemeOpacity(loaded.themeId),
+    patientPhoto,
+  };
 };

@@ -94,6 +94,7 @@ import VideoCallModal from '../../../screens/user/Component/UserDashboard/Tab/Ca
 import axiosInstance from '../../../axiosConfig';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import socketService from '../../../services/socketService';
+import { stopPushForSignedOutDevice } from '../../../services/notificationService';
 import { alertNewBookings } from '../../../services/newBookingAlerts';
 import useLiveRefresh from '../../../hooks/useLiveRefresh';
 import { clearAccountLocalData } from '../../../utils/authSession';
@@ -580,6 +581,7 @@ export default function DoctorDashboard({ navigation, route }) {
     } catch (logoutError) {
       console.warn('Doctor logout request failed:', logoutError?.message);
     } finally {
+      try { await stopPushForSignedOutDevice(); } catch (e) { /* ignore */ }
       try { socketService.disconnect(); } catch (e) { /* ignore */ }
       try { await clearAccountLocalData(); } catch (e) { /* ignore */ }
       setSidebarVisible(false);

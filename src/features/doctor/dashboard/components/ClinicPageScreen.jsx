@@ -1,8 +1,3 @@
-// Clinic profile — port of the web ClinicAllView/ClinicPage.jsx, styled with
-// the app's clinician theme. Same data:
-//   GET /api/clinics?doctor_id&role               (doctor's clinics; arrows switch between them)
-//   GET /api/auth/me?clinic_id&doctor_id          (clinic doctors)
-//   GET /api/appointments?clinic_id&doctor_id     (patient count / departments)
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, ImageBackground, Linking, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -894,7 +889,9 @@ const s = createDoctorStyles({
 
   // Stats (3 per row)
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  statCard: { width: '31.6%', backgroundColor: '#FFF', borderWidth: 1, borderColor: '#EAECF0', borderRadius: 14, paddingVertical: 12, paddingHorizontal: 10, shadowColor: '#101828', shadowOpacity: 0.04, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  // Grow to fill the row: a fixed 31.6% only lined up with the 8dp gaps at
+  // phone width; on tablets the row ended ~24dp short of the right edge.
+  statCard: { flexBasis: '30%', flexGrow: 1, minWidth: 0, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#EAECF0', borderRadius: 14, paddingVertical: 12, paddingHorizontal: 10, shadowColor: '#101828', shadowOpacity: 0.04, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   statIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   statValue: { fontSize: 19, fontWeight: '800', color: '#101828', marginTop: 8 },
   statLabel: { fontSize: 11.5, fontWeight: '600', color: '#667085', marginTop: 1 },

@@ -39,6 +39,7 @@ import {
   mergeProfileIntoPatient,
 } from '../../../../../../utils/patientProfileDetails';
 import {
+  fetchMySignature,
   prescriptionSignatureUrlOf,
   saveMySignature,
 } from '../../../../../../utils/consultantSignature';
@@ -293,7 +294,7 @@ const PrescriptionPreviewBody = ({
                     option.id === theme.id && s.themeSelected,
                   ]}
                 >
-                  <Image source={option.image} style={s.themeThumb} />
+                  <Image source={option.image} style={[s.themeThumb, { opacity: option.opacity ?? 1 }]} />
                   <Text style={s.themeLabel}>{option.label}</Text>
                   {option.id === theme.id && (
                     <Ionicons
@@ -402,17 +403,39 @@ export default function PrescriptionReviews({ onClose } = {}) {
     };
   }, [items, photos]);
 
-  // Every approval is signed live: the consultant draws their signature on the
-  // pad for this prescription, and it's uploaded only when they approve.
-  // No saved image is reused and there's no seal / stamp.
-  const [signedFile, setSignedFile] = useState(null); // PNG drawn for this approval
+  // Approvals use the signature saved in the consultant's profile (Profile →
+  // Prescription Signature): with one on file, Approve signs with it straight
+  // away. Without one — or to change it — the consultant draws on the pad; the
+  // drawing is saved to the profile too, so the next approval reuses it.
+  const [savedSignature, setSavedSignature] = useState(''); // profile signature URL
+  const [checkingSignature, setCheckingSignature] = useState(false);
+  const [signedFile, setSignedFile] = useState(null); // PNG newly drawn for this approval
   const [padVisible, setPadVisible] = useState(false);
   const [uploadingSignature, setUploadingSignature] = useState(false);
 
-  const openApprove = (item) => {
+  useEffect(() => {
+    let active = true;
+    fetchMySignature()
+      .then(({ url }) => { if (active && url) setSavedSignature(url); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const openApprove = async (item) => {
     setSignedFile(null);
     setApproving(item);
-    setPadVisible(true); // go straight to signing
+    // Re-read the profile signature: it may have been set or changed in the
+    // profile since this screen opened.
+    setCheckingSignature(true);
+    let url = savedSignature;
+    try {
+      url = (await fetchMySignature()).url || '';
+      setSavedSignature(url);
+    } catch (_) {
+      // Offline: fall back to the signature already known.
+    }
+    setCheckingSignature(false);
+    if (!url) setPadVisible(true); // nothing on file: go straight to signing
   };
 
   const handleSignatureDrawn = (file) => {
@@ -422,14 +445,19 @@ export default function PrescriptionReviews({ onClose } = {}) {
 
   const confirmApproval = async () => {
     if (!approving) return;
-    if (!signedFile) {
+    if (!signedFile && !savedSignature) {
       setPadVisible(true);
       return;
     }
     try {
-      setUploadingSignature(true);
-      const signatureUrl = await saveMySignature(signedFile);
-      setUploadingSignature(false);
+      let signatureUrl = savedSignature;
+      if (signedFile) {
+        // A new drawing replaces the profile signature, then signs this one.
+        setUploadingSignature(true);
+        signatureUrl = await saveMySignature(signedFile);
+        setSavedSignature(signatureUrl);
+        setUploadingSignature(false);
+      }
       await review(approving, 'approve', '', signatureUrl);
       setSignedFile(null);
     } catch (e) {
@@ -721,8 +749,11 @@ export default function PrescriptionReviews({ onClose } = {}) {
       {!!approving && (() => {
         const signerName = getPractitioner(approving).name;
         const isWorking = workingId === idOf(approving);
-        const busy = isWorking || uploadingSignature;
-        const hasSignature = Boolean(signedFile);
+        const busy = isWorking || uploadingSignature || checkingSignature;
+        // The signature that will go on: a fresh drawing, else the profile's.
+        const signatureUri = signedFile?.uri || savedSignature;
+        const hasSignature = Boolean(signatureUri);
+        const usingSaved = !signedFile && Boolean(savedSignature);
         // One modal at a time: Android can't show the signature pad's Modal
         // inside this dialog's Modal (it stayed hidden while padVisible was
         // already true, so "Tap to sign" did nothing). The dialog hides while
@@ -739,9 +770,11 @@ export default function PrescriptionReviews({ onClose } = {}) {
               <View style={s.dialog}>
                 <Text style={s.dialogTitle}>Approve prescription</Text>
                 <Text style={s.muted}>
-                  {hasSignature
-                    ? 'Check your signature, then approve to sign this prescription.'
-                    : 'Sign on the pad to approve this prescription.'}
+                  {usingSaved
+                    ? 'Your saved profile signature will be added to this prescription.'
+                    : hasSignature
+                      ? 'Check your signature, then approve to sign this prescription. It will also be saved to your profile.'
+                      : 'Sign on the pad to approve this prescription.'}
                 </Text>
                 <TouchableOpacity
                   style={[s.approvalSignatureBox, !hasSignature && s.approvalSignatureEmpty]}
@@ -749,11 +782,11 @@ export default function PrescriptionReviews({ onClose } = {}) {
                   disabled={busy}
                   activeOpacity={0.85}
                 >
-                  {uploadingSignature ? (
+                  {uploadingSignature || checkingSignature ? (
                     <ActivityIndicator color="#2563EB" style={s.signatureLoader} />
                   ) : hasSignature ? (
                     <Image
-                      source={{ uri: signedFile.uri }}
+                      source={{ uri: signatureUri }}
                       style={s.signatureImage}
                       resizeMode="contain"
                     />
@@ -765,15 +798,17 @@ export default function PrescriptionReviews({ onClose } = {}) {
                   )}
                   <View style={s.signatureLine} />
                   <Text style={s.signatureName}>{signerName}</Text>
-                  {hasSignature && !uploadingSignature && (
-                    <Text style={s.redrawText}>Tap to sign again</Text>
+                  {hasSignature && !uploadingSignature && !checkingSignature && (
+                    <Text style={s.redrawText}>
+                      {usingSaved ? 'Tap to sign with a new signature' : 'Tap to sign again'}
+                    </Text>
                   )}
                 </TouchableOpacity>
                 <View style={s.dialogActions}>
                   <TouchableOpacity
                     onPress={() => setApproving(null)}
                     style={s.cancel}
-                    disabled={busy}
+                    disabled={isWorking || uploadingSignature}
                   >
                     <Text>Cancel</Text>
                   </TouchableOpacity>

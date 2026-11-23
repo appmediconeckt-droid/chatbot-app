@@ -124,6 +124,10 @@ export const forceSignOut = async ({ silent = false, reason = 'otherDevice' } = 
     // Read the role BEFORE clearing, so the login screen keeps the right theme
     // (green for a user, blue for a counselor).
     const role = await AsyncStorage.getItem('userRole');
+    // Loaded lazily: notificationService → axiosConfig → this file would loop.
+    try {
+      await require('../services/notificationService').stopPushForSignedOutDevice();
+    } catch (_) { /* ignore */ }
     await clearStoredSessionAndAccountCache();
 
     const navigated = resetToLogin(role);

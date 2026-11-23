@@ -46,14 +46,15 @@ import Ionicons from "react-native-vector-icons/Ionicons";
 import LinearGradient from 'react-native-linear-gradient';
 import { BlurView } from "@react-native-community/blur";
 import safeVibrate from "../../../../../utils/safeVibrate";
-import { getKeyboardCoverage } from "../../../../../utils/keyboardCoverage";
+import { getKeyboardCoverage, MIN_REAL_KEYBOARD_DP } from "../../../../../utils/keyboardCoverage";
+import { addNativeKeyboardListener, getNativeKeyboardTop, isSettledKeyboard } from "../../../../../utils/nativeKeyboard";
 import {
   INCOMING_RING_TIMEOUT_MS,
   forceStopRingtone,
   startIncomingRingtone,
 } from "../../../../../hooks/useRingtone";
 import { isGlobalCallUiActive } from "../../../../../services/callNotificationBridge";
-import { displayMissedCallNotification } from "../../../../../services/notificationService";
+import { displayMissedCallNotification, stopPushForSignedOutDevice } from "../../../../../services/notificationService";
 import { DeviceEventEmitter } from 'react-native';
 import { LOCAL_NOTIFICATION_EVENT, getLocalNotifications } from "../../../../../services/localNotifications";
 import { useToast } from "../../../../../components/common/ToastProvider";
@@ -301,11 +302,6 @@ const ChatPopup = ({
     if (Platform.OS !== 'android') return;
     if (Keyboard.metrics?.()) setKeyboardVisible(true);
   }, []);
-  const handleOverlayLayout = useCallback((e) => {
-    const h = e?.nativeEvent?.layout?.height || 0;
-    if (!h) return;
-    setOverlayHeight(h);
-  }, []);
   // Keep the popup clear of the status bar / notch.
   const insets = useSafeAreaInsets();
   
@@ -341,6 +337,37 @@ const ChatPopup = ({
   
   const overlayHeightRef = useRef(height);
   overlayHeightRef.current = overlayHeight;
+  // Measured keyboard lift (Android), like KeyboardSpacer in ChatBox: the
+  // first value is a guess that assumes the popup's window starts at the top
+  // of the screen and hasn't been resized; it is then corrected from where the
+  // popup's frame really ends on screen. That covers phones whose window
+  // starts below the status bar (vivo) — the guess was short by the status
+  // bar, leaving the input under the keyboard — and phones / ROMs that DO
+  // shrink the window for the keyboard after the event, where the guess
+  // counted the keyboard twice (gap above it).
+  const frameRef = useRef(null);
+  const keyboardTopRef = useRef(null);
+  const keyboardInsetRef = useRef(0);
+  const settleTimersRef = useRef([]);
+  const settleKeyboardInset = useCallback(() => {
+    const keyboardTop = keyboardTopRef.current;
+    if (keyboardTop == null) return;
+    frameRef.current?.measure?.((x, y, w, h, pageX, pageY) => {
+      if (keyboardTopRef.current == null || !Number.isFinite(pageY) || !(h > 0)) return;
+      const next = Math.max(0, Math.round(pageY + h - keyboardTopRef.current));
+      if (Math.abs(next - keyboardInsetRef.current) > 2) {
+        keyboardInsetRef.current = next;
+        setKeyboardInset(next);
+      }
+    });
+  }, []);
+  const handleOverlayLayout = useCallback((e) => {
+    const h = e?.nativeEvent?.layout?.height || 0;
+    if (!h) return;
+    setOverlayHeight(h);
+    // The window resized while the keyboard is open (adjustResize ROMs).
+    if (keyboardTopRef.current != null) setTimeout(settleKeyboardInset, 40);
+  }, [settleKeyboardInset]);
   useEffect(() => {
     // iOS fires keyboardWillShow; Android only reliably fires keyboardDidShow.
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -348,24 +375,49 @@ const ChatPopup = ({
     const animate = () => LayoutAnimation.configureNext(
       LayoutAnimation.create(180, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity),
     );
+    const clearSettle = () => {
+      settleTimersRef.current.forEach(clearTimeout);
+      settleTimersRef.current = [];
+    };
     const show = Keyboard.addListener(showEvt, (event) => {
       if (Platform.OS === 'android') {
-        
-        const coverage = getKeyboardCoverage(event);
-        const overlap = Math.max(0, overlayHeightRef.current - (Dimensions.get('screen').height - coverage));
+        clearSettle();
+        // Keyboard top in screen dp; a mid-slide report (first open after
+        // launch) falls back to the remembered keyboard size.
+        const kbHeight = event?.endCoordinates?.height || 0;
+        const screenY = event?.endCoordinates?.screenY;
+        // The native module's settled value beats RN's one-off (often mid-slide) report.
+        const keyboardTop = getNativeKeyboardTop()
+          ?? (kbHeight >= MIN_REAL_KEYBOARD_DP && Number.isFinite(screenY) && screenY > 0
+            ? screenY
+            : Dimensions.get('screen').height - getKeyboardCoverage(event));
+        keyboardTopRef.current = keyboardTop;
+        const guess = Math.max(0, Math.round(overlayHeightRef.current - keyboardTop));
         animate();
-        setKeyboardInset(overlap);      }
+        keyboardInsetRef.current = guess;
+        setKeyboardInset(guess);
+        settleTimersRef.current = [120, 360].map((ms) => setTimeout(settleKeyboardInset, ms));
+      }
       setKeyboardVisible(true);
     });
     const hide = Keyboard.addListener(hideEvt, () => {
       if (Platform.OS === 'android') {
-       ``
+        clearSettle();
+        keyboardTopRef.current = null;
+        keyboardInsetRef.current = 0;
         setKeyboardInset(0);
       }
       setKeyboardVisible(false);
     });
-    return () => { show.remove(); hide.remove(); };
-  }, []);
+    // Settled keyboard position from Android (after the slide-in, and when its
+    // height changes while open): re-place the popup above it.
+    const removeNative = addNativeKeyboardListener((frame) => {
+      if (keyboardTopRef.current == null || !isSettledKeyboard(frame)) return;
+      keyboardTopRef.current = frame.top;
+      settleKeyboardInset();
+    });
+    return () => { clearSettle(); show.remove(); hide.remove(); removeNative(); };
+  }, [settleKeyboardInset]);
 
   useEffect(() => {
     const id = setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 60);
@@ -445,6 +497,8 @@ const ChatPopup = ({
       onClose?.();
     }}
   >
+    {/* The popup's full window frame, measured to place it exactly above the keyboard. */}
+    <View ref={frameRef} collapsable={false} style={{ flex: 1 }}>
     <KeyboardAvoidingView
       style={[
         styles.chatPopupOverlay,
@@ -737,6 +791,7 @@ const ChatPopup = ({
       </View>
       </View>
     </KeyboardAvoidingView>
+    </View>
   </Modal>
   );
 };
@@ -1968,7 +2023,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const timeLabel = aptDate ? aptDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "-";
   const dateLabel = aptDate ? aptDate.toLocaleDateString(displayLocale('en-US'), { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "-";
   const statusRaw = selectedApt?.status || "pending";
-  const statusLower = String(statusRaw).toLowerCase();
+  const statusLower = String(statusRaw).toLowerCase().replace(/^canceled$/, 'cancelled');
   const statusCap = statusLower.charAt(0).toUpperCase() + statusLower.slice(1);
   const selectedIsClinicVisit = isDoctorClinicVisit(selectedApt);
   const modeLabel = selectedIsClinicVisit
@@ -3809,12 +3864,14 @@ export default function UserDashboard() {
 
       // Close this account's socket, as the doctor and staff logouts do: the
       // next account must not inherit it (its calls would be refused).
+      await stopPushForSignedOutDevice();
       try { socketService.disconnect(); } catch { /* ignore */ }
       await clearAllExceptDevicePreferences();
       setShowLogoutConfirm(false);
       resetToLoginScreen(navigation);
     } catch (error) {
       console.error("Logout error:", error);
+      await stopPushForSignedOutDevice();
       try { socketService.disconnect(); } catch { /* ignore */ }
       await clearAllExceptDevicePreferences();
       setShowLogoutConfirm(false);
@@ -3830,6 +3887,7 @@ export default function UserDashboard() {
     setDeletingAccount(true);
     try {
       await axiosInstance.delete('/api/auth/delete');
+      await stopPushForSignedOutDevice();
       await clearAccountLocalData();
       setShowDeleteConfirm(false);
       setDeleteSuccess(true);
@@ -4142,7 +4200,12 @@ export default function UserDashboard() {
       case "Video":
         return <CallHistory />;
       case "Token":
-        return <TokenStatusScreen />;
+        return (
+          <TokenStatusScreen
+            onFindDoctor={() => switchDashboardTab('Counselor')}
+            onOpenAppointments={() => switchDashboardTab('Appointment')}
+          />
+        );
       case "profile":
         // The dashboard reads userData once on mount, so a photo changed inside
         // the profile tab left the sidebar avatar (and the header) showing the
@@ -4454,7 +4517,14 @@ export default function UserDashboard() {
               </TouchableOpacity>
             </LinearGradient>
 
-            {/* Menu */}
+            {/* Menu — scrolls on short (e.g. 640dp, 3-button) phones, where it
+                used to run under the navigation bar and hide Logout. flexGrow
+                keeps Language/Logout pinned to the bottom on taller phones. */}
+            <ScrollView
+              style={styles.sbScroll}
+              contentContainerStyle={styles.sbScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
             <View style={styles.sbMenu}>
               {/* Pressable, not TouchableOpacity: opacity alone gave no visible
                   feedback, so Help and Privacy looked dead when tapped. */}
@@ -4523,6 +4593,7 @@ export default function UserDashboard() {
                 <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.85)" />
               </TouchableOpacity>
             </View>
+            </ScrollView>
           </View>
 
           <TouchableOpacity
@@ -4704,7 +4775,7 @@ export default function UserDashboard() {
         >
           <View style={styles.avatarChooserSheet}>
             <View style={styles.avatarChooserHandle} />
-            <Text style={styles.avatarChooserTitle}>{t('profile:createAvatar', 'Change Avatar')}</Text>
+            <Text style={styles.avatarChooserTitle}>{t('profile:updateAvatar', 'Update Avatar')}</Text>
 
             <TouchableOpacity
               style={styles.avatarChooserOption}
@@ -4715,7 +4786,7 @@ export default function UserDashboard() {
                 <MaterialIcons name="face" size={22} color="#6366f1" />
               </View>
               <View style={styles.avatarChooserTextWrap}>
-                <Text style={styles.avatarChooserOptionTitle}>{t('profile:createAvatar', 'Create Avatar')}</Text>
+                <Text style={styles.avatarChooserOptionTitle}>{t('profile:updateAvatar', 'Update Avatar')}</Text>
                 <Text style={styles.avatarChooserOptionSub}>{t('profile:createAvatarSub', 'Build a custom cartoon avatar')}</Text>
               </View>
               <MaterialIcons name="chevron-right" size={20} color="#cbd5e1" />
@@ -4938,6 +5009,12 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: 'rgba(255,255,255,0.75)',
     marginTop: 1,
+  },
+  sbScroll: {
+    flex: 1,
+  },
+  sbScrollContent: {
+    flexGrow: 1,
   },
   sbMenu: {
     marginTop: 22,

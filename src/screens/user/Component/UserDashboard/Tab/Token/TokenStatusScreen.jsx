@@ -1,16 +1,11 @@
-// "My Token" - live queue status for the patient's appointments.
-// Same data source and behaviour as the web TokenStatusPage:
-//   GET /api/appointments/my-token-status  ->  { success, appointments: [
-//     { appointment, token, current, queue, emergency } ] }
-// refreshed on mount, every 10s while the app is foregrounded, and (debounced)
-// on the `queueUpdated` socket event.
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, AppState, Easing, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../../../../components/TranslatedText';
-import { PATIENT } from '../../../../../../theme/palette';
+import { GRADIENT_DIRECTION, PATIENT, PATIENT_GRADIENT } from '../../../../../../theme/palette';
 import api from '../../../../../../axiosConfig';
 import socketService from '../../../../../../services/socketService';
 import {
@@ -171,7 +166,7 @@ const getFriendlyError = (err) => {
   };
 };
 
-export default function TokenStatusScreen() {
+export default function TokenStatusScreen({ onFindDoctor, onOpenAppointments } = {}) {
   const [appointments, setAppointments] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -326,9 +321,16 @@ export default function TokenStatusScreen() {
     >
       {/* Title */}
       <View style={s.titleRow}>
+        <LinearGradient colors={PATIENT_GRADIENT} {...GRADIENT_DIRECTION} style={s.titleIcon}>
+          <Ionicons name="ticket" size={22} color="#FFFFFF" />
+        </LinearGradient>
         <View style={s.grow}>
           <Text style={s.eyebrow}>QUEUE STATUS</Text>
           <Text style={s.title}>My Token</Text>
+          <View style={s.titleMeta}>
+            <View style={s.titleMetaDot} />
+            <Text style={s.titleMetaText}>Live clinic queue · auto-updates</Text>
+          </View>
         </View>
         <Pressable onPress={() => fetchTokenStatus({ silent: true })} style={({ pressed }) => [s.refreshBtn, pressed && s.pressed]} accessibilityLabel="Refresh token status">
           <Ionicons name="refresh" size={20} color={PATIENT.primary} />
@@ -359,11 +361,7 @@ export default function TokenStatusScreen() {
       )}
 
       {!isLoading && !error && appointments.length === 0 && (
-        <View style={s.stateBox}>
-          <View style={s.emptyIcon}><Ionicons name="ticket-outline" size={24} color={PATIENT.primary} /></View>
-          <Text style={s.stateTitle}>No active token</Text>
-          <Text style={s.stateText}>Book an appointment with a doctor and your token will show here.</Text>
-        </View>
+        <EmptyTokenState onFindDoctor={onFindDoctor} onOpenAppointments={onOpenAppointments} />
       )}
 
       {!isLoading && !error && appointments.length > 1 && (
@@ -601,6 +599,73 @@ function PulseDot({ style }) {
   return <Animated.View style={[style, { transform: [{ scale }] }]} />;
 }
 
+const EMPTY_STEPS = [
+  { icon: 'calendar-outline', title: 'Book', text: 'Pick a doctor & clinic slot' },
+  { icon: 'ticket-outline', title: 'Get token', text: 'Your number is assigned' },
+  { icon: 'pulse-outline', title: 'Track live', text: 'See your turn & wait time' },
+];
+
+// Empty state: a faded "ghost" ticket where the live token will appear, the
+// three steps to get one, and shortcuts to book or check appointments.
+function EmptyTokenState({ onFindDoctor, onOpenAppointments }) {
+  return (
+    <View style={s.emptyCard}>
+      <LinearGradient colors={['#ECF8EF', '#F7FCF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.ghostTicket}>
+        <View style={[s.ghostNotch, s.ghostNotchL]} />
+        <View style={[s.ghostNotch, s.ghostNotchR]} />
+        <View style={s.ghostTop}>
+          <View style={s.ghostIcon}><Ionicons name="ticket" size={22} color="#FFFFFF" /></View>
+          <View style={s.grow}>
+            <Text style={s.ghostLabel}>TOKEN NUMBER</Text>
+            <Text style={s.ghostHint}>Your token will appear here</Text>
+          </View>
+        </View>
+        <Text style={s.ghostNumber}>#--</Text>
+        <View style={s.ghostDivider} />
+        <View style={s.ghostBottom}>
+          <View style={s.ghostChip}><View style={s.ghostChipDot} /><Text style={s.ghostChipText}>No active queue</Text></View>
+          <Text style={s.ghostWait}>Wait --</Text>
+        </View>
+      </LinearGradient>
+
+      <Text style={s.emptyTitle}>No active token</Text>
+      <Text style={s.emptyText}>Book a clinic visit with a doctor and your live token, queue position and wait time will show here.</Text>
+
+      <View style={s.steps}>
+        {EMPTY_STEPS.map((step, index) => (
+          <React.Fragment key={step.title}>
+            <View style={s.step}>
+              <View style={s.stepIcon}><Ionicons name={step.icon} size={18} color="#2E7D3A" /></View>
+              <Text style={s.stepTitle}>{step.title}</Text>
+              <Text style={s.stepText}>{step.text}</Text>
+            </View>
+            {index < EMPTY_STEPS.length - 1 && <Ionicons name="chevron-forward" size={14} color="#A7D7B3" style={s.stepArrow} />}
+          </React.Fragment>
+        ))}
+      </View>
+
+      {(onFindDoctor || onOpenAppointments) && (
+        <View style={s.emptyActions}>
+          {onFindDoctor && (
+            <Pressable onPress={onFindDoctor} style={({ pressed }) => [s.emptyPrimaryWrap, pressed && s.pressed]}>
+              <LinearGradient colors={PATIENT_GRADIENT} {...GRADIENT_DIRECTION} style={s.emptyPrimary}>
+                <MaterialCommunityIcons name="stethoscope" size={17} color="#FFFFFF" />
+                <Text style={s.emptyPrimaryText}>Find a doctor</Text>
+              </LinearGradient>
+            </Pressable>
+          )}
+          {onOpenAppointments && (
+            <Pressable onPress={onOpenAppointments} style={({ pressed }) => [s.emptySecondary, pressed && s.pressed]}>
+              <Ionicons name="calendar-outline" size={16} color="#2E7D3A" />
+              <Text style={s.emptySecondaryText}>My appointments</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function Tile({ icon, value, label, danger, tone = 'green' }) {
   return (
     <View style={s.tile}>
@@ -619,13 +684,46 @@ const s = StyleSheet.create({
   grow: { flex: 1 },
   pressed: { opacity: 0.7 },
 
-  titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  eyebrow: { fontSize: 12.5, fontWeight: '800', letterSpacing: 1, color: '#2E7D3A' },
-  title: { fontSize: 28, fontWeight: '900', color: '#111827', marginTop: 2 },
-  refreshBtn: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: GREEN_BORDER, alignItems: 'center', justifyContent: 'center' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFFFFF', borderRadius: 20, borderWidth: 1, borderColor: GREEN_BORDER, paddingVertical: 14, paddingHorizontal: 14, marginBottom: 16, shadowColor: '#0F172A', shadowOpacity: 0.05, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+  titleIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.2, color: PATIENT.primary },
+  title: { fontSize: 22, lineHeight: 27, fontWeight: '900', color: '#111827', marginTop: 1 },
+  titleMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
+  titleMetaDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#22C55E' },
+  titleMetaText: { fontSize: 12, fontWeight: '600', color: '#6B7280' },
+  refreshBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#ECF8EF', borderWidth: 1, borderColor: GREEN_BORDER, alignItems: 'center', justifyContent: 'center' },
 
   stateBox: { backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 1, borderColor: GREEN_BORDER, paddingVertical: 24, paddingHorizontal: 18, alignItems: 'center', gap: 7, marginBottom: 14 },
-  emptyIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#ECF8EF', alignItems: 'center', justifyContent: 'center' },
+  emptyCard: { backgroundColor: '#FFFFFF', borderRadius: 22, borderWidth: 1, borderColor: GREEN_BORDER, padding: 16, marginBottom: 14, shadowColor: '#0F172A', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
+  ghostTicket: { borderRadius: 18, borderWidth: 1.5, borderColor: '#BFE3C8', borderStyle: 'dashed', padding: 16, overflow: 'hidden' },
+  ghostNotch: { position: 'absolute', top: 104, width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#BFE3C8' },
+  ghostNotchL: { left: -11 },
+  ghostNotchR: { right: -11 },
+  ghostTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  ghostIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#2E7D3A', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }] },
+  ghostLabel: { fontSize: 11, fontWeight: '900', letterSpacing: 1, color: '#2E7D3A' },
+  ghostHint: { fontSize: 13, fontWeight: '600', color: '#4B5563', marginTop: 2 },
+  ghostNumber: { fontSize: 46, lineHeight: 54, fontWeight: '900', color: '#C9E6D1', marginTop: 8, letterSpacing: 1 },
+  ghostDivider: { height: 1, borderTopWidth: 1.5, borderColor: '#CFEAD6', borderStyle: 'dashed', marginTop: 8, marginHorizontal: 4 },
+  ghostBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  ghostChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFFFFF', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },
+  ghostChipDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#9CA3AF' },
+  ghostChipText: { fontSize: 11.5, fontWeight: '700', color: '#6B7280' },
+  ghostWait: { fontSize: 12.5, fontWeight: '800', color: '#9CBFA6' },
+  emptyTitle: { fontSize: 19, fontWeight: '900', color: '#111827', textAlign: 'center', marginTop: 18 },
+  emptyText: { fontSize: 13, lineHeight: 19, color: '#6B7280', textAlign: 'center', marginTop: 6, paddingHorizontal: 6 },
+  steps: { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#F7FAF8', borderRadius: 16, paddingVertical: 14, paddingHorizontal: 8, marginTop: 16 },
+  step: { flex: 1, alignItems: 'center', paddingHorizontal: 2 },
+  stepIcon: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#E3F4E8', alignItems: 'center', justifyContent: 'center' },
+  stepTitle: { fontSize: 12.5, fontWeight: '800', color: '#111827', marginTop: 7 },
+  stepText: { fontSize: 11, lineHeight: 15, color: '#6B7280', textAlign: 'center', marginTop: 2 },
+  stepArrow: { marginTop: 12 },
+  emptyActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
+  emptyPrimaryWrap: { flex: 1, borderRadius: 14, shadowColor: PATIENT.primary, shadowOpacity: 0.28, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
+  emptyPrimary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, height: 46, borderRadius: 14 },
+  emptyPrimaryText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  emptySecondary: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, height: 46, borderRadius: 14, borderWidth: 1.5, borderColor: '#BFE3C8', backgroundColor: '#FFFFFF' },
+  emptySecondaryText: { fontSize: 14, fontWeight: '800', color: '#2E7D3A' },
   stateTitle: { fontSize: 16, fontWeight: '800', color: '#111827', textTransform: 'capitalize' },
   stateText: { fontSize: 13, lineHeight: 19, color: '#6B7280', textAlign: 'center' },
   retryBtn: { marginTop: 6, paddingHorizontal: 18, paddingVertical: 9, borderRadius: 10, backgroundColor: '#2E7D3A' },

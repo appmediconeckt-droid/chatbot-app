@@ -1,18 +1,3 @@
-// Calendar & Availability — screen-for-screen port of the web doctor calendar
-// (chatbot/src/Component/DoctorDashboard/Calendar/Calendar.jsx, live render),
-// in the app's clinician colors. Same tabs (Recurring Schedule / Specific
-// Dates / Exceptions-Unavailable), date editor (Saved Slots + Add Slot +
-// Save Slot / unavailable reason), multi-range "Add Time Ranges" modal,
-// slot preview, local draft and status bar — and the same API contract:
-//   GET    /api/clinics?doctor_id&role=doctor
-//   GET    /api/availability/ranges?doctor_id&clinic_id
-//   POST   /api/availability/ranges   { doctor_id, clinic_id, date | weekday, start_time, end_time, slot_duration }
-//   DELETE /api/availability/ranges/:id
-//   POST   /api/availability/unavailable { doctor_id, clinic_id, date, reason }
-//   DELETE /api/availability/clear-date  { doctor_id, clinic_id, date }
-//   DELETE /api/availability/clear-all   { doctor_id, clinic_id }
-// Availability is also cached per doctor+clinic (web: localStorage,
-// app: AsyncStorage `doctorAvailability:<doctorId>:<clinicId>`).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -1526,7 +1511,7 @@ export default function CalendarAvailabilityScreen() {
             {showNewClinicForm ? (
               <View style={s.newClinicForm}>
                 <TextInput style={s.input} placeholder="Clinic name" placeholderTextColor="#94A3B8" value={newClinic.name} onChangeText={(v) => setNewClinic((p) => ({ ...p, name: v }))} />
-                <CountryPhoneInput mobile={false} placeholder="Phone (optional)" value={newClinic.phone} countryCode={newClinic.phoneCountryCode} onChangePhoneNumber={(phone) => setNewClinic((p) => ({ ...p, phone }))} onChangeCountryCode={(phoneCountryCode) => setNewClinic((p) => ({ ...p, phoneCountryCode }))} accentColor="#0D9488" />
+                <CountryPhoneInput mobile={false} placeholder="Phone" value={newClinic.phone} countryCode={newClinic.phoneCountryCode} onChangePhoneNumber={(phone) => setNewClinic((p) => ({ ...p, phone }))} onChangeCountryCode={(phoneCountryCode) => setNewClinic((p) => ({ ...p, phoneCountryCode }))} accentColor="#0D9488" />
                 <TextInput style={s.input} placeholder="Address / location" placeholderTextColor="#94A3B8" value={newClinic.location} onChangeText={(v) => setNewClinic((p) => ({ ...p, location: v }))} />
                 <TextInput
                   style={s.input}
@@ -1548,7 +1533,7 @@ export default function CalendarAvailabilityScreen() {
                 ) : (
                   <Pressable style={s.clinicPhotoPicker} onPress={pickNewClinicPhoto}>
                     <AppIcon name="camera" size={18} color={colors.blue} />
-                    <Text style={s.addLink}>Add clinic photo (optional)</Text>
+                    <Text style={s.addLink}>Add clinic photo</Text>
                   </Pressable>
                 )}
                 <View style={s.modalActions}>
@@ -1852,7 +1837,9 @@ const s = createDoctorStyles({
   week: { flexDirection: 'row', paddingHorizontal: 6 },
   dayHead: { flex: 1, textAlign: 'center', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5, color: '#667085' },
   dayHeadWeekend: { color: '#E11D48' },
-  cell: { flex: 1, aspectRatio: 0.9, margin: 2.5, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#F8FAFC' },
+  // maxHeight: on tablets the 0.9 ratio made each day ~120dp tall, so the month
+  // filled the screen and pushed the slot editor out of view. Phones stay < 64.
+  cell: { flex: 1, aspectRatio: 0.9, maxHeight: 64, margin: 2.5, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#F8FAFC' },
   cellConfigured: { backgroundColor: '#CCFBF1' },
   cellUnavailable: { backgroundColor: '#FEE2E2' },
   cellToday: { borderWidth: 2, borderColor: colors.blue },

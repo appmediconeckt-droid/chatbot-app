@@ -1,9 +1,3 @@
-// Queue row for the doctor dashboard — mirrors the web queue row
-// (Dashboard/DoctorDashboard.jsx `dd-queue-row`): initials avatar, token,
-// consultation mode (top right), gender, issue, time, delay, follow-up, and
-// the same action rules (call / View / Start / Continue). The queue tabs
-// already say Pending / In Progress / Completed, so the card shows how the
-// patient is being seen instead of repeating the status.
 import React from 'react';
 import { Pressable, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';

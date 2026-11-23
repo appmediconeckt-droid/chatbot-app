@@ -1,8 +1,4 @@
-// Patients — port of the web "Patients Medical Records" directory
-// (PatientAppointmentDetails/PatientDetailsPage.jsx). Patients + visits come
-// from GET /api/appointments?doctor_id (api/doctorPatients). Same stats,
-// search, sort and 10-per-page pagination as the web. Doctors don't add
-// patients here — patients come from their appointments.
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
@@ -240,7 +236,8 @@ export default function PatientsScreen({ onPatientPress }) {
           </View>
         ) : (
           <>
-            <ResponsiveGrid minItemWidth={350} maxColumns={2}>{pageRows.map((p) => (
+            {/* 300: two columns on an unfolded foldable (~690dp); phones stay one column. */}
+            <ResponsiveGrid minItemWidth={300} maxColumns={2} gap={12} style={s.cardGrid}>{pageRows.map((p) => (
               // Press feedback is a tint, not an opacity fade (fading an elevated
               // card makes Android draw its shadow as a rectangle).
               <Pressable key={p.id} onPress={() => onPatientPress?.(p)} style={({ pressed }) => [s.card, pressed && s.cardPressed]}>
@@ -403,7 +400,10 @@ const s = createDoctorStyles({
   clearText: { fontSize: 13, fontWeight: '800', color: '#0D9488' },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 36 },
   emptyText: { fontSize: 13, color: '#667085', textAlign: 'center' },
-  card: { backgroundColor: '#FFF', borderRadius: 18, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: '#E3EEEC', shadowColor: '#0F172A', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+  // Spacing between cards comes from the grid's gap only (a card margin on top
+  // of it made tablet rows 28dp apart but columns 16dp).
+  cardGrid: { marginTop: 8, marginBottom: 12 },
+  card: { backgroundColor: '#FFF', borderRadius: 18, padding: 14, borderWidth: 1, borderColor: '#E3EEEC', shadowColor: '#0F172A', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
   cardPressed: { backgroundColor: '#F6FBFA' },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },

@@ -18,6 +18,11 @@ const useKeyboardAwareScroll = ({ frameRef, frameIsScroll = false, layoutAvoidsK
   const scrollRef = useRef(null);
   const baseHeightRef = useRef(Dimensions.get('window').height);
   const focusedInputHandleRef = useRef(null);
+  // Optional view that must stay visible at the top while scrolling to
+  // focusedInputHandleRef (e.g. the password field when scrolling to the
+  // Login button below it). On a short phone, where both don't fit above the
+  // keyboard, this view wins: the user must see what they are typing.
+  const keepTopHandleRef = useRef(null);
   // The input that was focused when focusedInputHandleRef was last set.
   const requestedByInputRef = useRef(null);
   const keyboardInsetRef = useRef(0);
@@ -86,11 +91,30 @@ const useKeyboardAwareScroll = ({ frameRef, frameIsScroll = false, layoutAvoidsK
             nextY = Math.max(0, inputTop - 16);
           } else if (inputBottom > visibleBottom) {
             nextY = Math.max(0, inputBottom - visibleHeight + focusGap);
+            // On a short screen the focusGap (room for the button below) can
+            // push the field itself above the viewport — e.g. Confirm Password
+            // ended up behind the sheet header. The field the user is typing
+            // in always wins: never scroll its top out of view.
+            nextY = Math.min(nextY, Math.max(0, inputTop - 16));
           }
 
-          if (Math.abs(nextY - currentY) > 2) {
-            scrollView.scrollTo?.({ y: nextY, animated });
+          const scrollTo = (y) => {
+            if (Math.abs(y - currentY) > 2) scrollView.scrollTo?.({ y, animated });
+          };
+          const keepTopNode = keepTopHandleRef.current
+            ? findNodeHandle(keepTopHandleRef.current) || keepTopHandleRef.current
+            : null;
+          if (!keepTopNode) {
+            scrollTo(nextY);
+            return;
           }
+          // Never scroll the keep-top view above the visible area.
+          UIManager.measureLayout(
+            keepTopNode,
+            scrollContentNode,
+            () => scrollTo(nextY),
+            (_kx, keepTop) => scrollTo(Math.max(0, Math.min(nextY, keepTop - 16))),
+          );
         }
       );
     } catch (_error) {
@@ -124,6 +148,7 @@ const useKeyboardAwareScroll = ({ frameRef, frameIsScroll = false, layoutAvoidsK
       const focusedInput = TextInput.State?.currentlyFocusedInput?.();
       if (focusedInput && focusedInput !== requestedByInputRef.current) {
         focusedInputHandleRef.current = focusedInput;
+        keepTopHandleRef.current = null;
         requestedByInputRef.current = focusedInput;
       }
 
@@ -186,6 +211,7 @@ const useKeyboardAwareScroll = ({ frameRef, frameIsScroll = false, layoutAvoidsK
     const nativeHandle = event?.target;
     if (!nativeHandle) return;
     focusedInputHandleRef.current = nativeHandle;
+    keepTopHandleRef.current = event?.keepTop || null;
     requestedByInputRef.current = TextInput.State?.currentlyFocusedInput?.() || null;
 
     // Wait for the keyboard/inset relayout before calculating the destination.

@@ -18,6 +18,7 @@ import {
   AppState,
   KeyboardAvoidingView,
   Keyboard,
+  Platform,
 } from "react-native";
 import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
@@ -28,7 +29,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import socketService from "../../../../../../services/socketService";
 import { createPollGate } from "../../../../../../utils/incomingCallPollGate";
 import { readScreenCache, writeScreenCache } from "../../../../../../utils/screenCache";
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../../../components/common/DateOfBirthPicker';
 import api, { API_BASE_URL } from "../../../../../../axiosConfig";
 import StarRating from "../../../../../../components/StarRating";
 import { useAutoTranslate } from "../../../../../../hooks/useAutoTranslate";
@@ -72,16 +74,6 @@ const FilterChip = ({ label, active, onPress }) => {
   </TouchableOpacity>);
 };
 
-// Psychiatrists are medical doctors (can prescribe); everyone else in this
-// directory is a non-medical counselor/therapist. Same classifier already
-// used by PsychiatristDirectory, surfaced here as a small badge so the two
-// read differently at a glance.
-// NOTE: the backend's `role` field is only ever "user" / "counsellor" / "admin"
-// — there is no "doctor" value in the DB (DoctorSignup stores a real
-// `counsellor`-role account; "Doctor" is a local-only label on that device).
-// So a Doctor account can only be told apart from a Consultant by its
-// specialization, which DoctorSignup enforces must contain "Psychiatrist" —
-// the same signal isPsychiatristSpecialization already uses.
 const isDoctorRole = (person) =>
   isPsychiatristSpecialization(person?.specialization);
 
@@ -96,8 +88,6 @@ const RoleBadge = ({ isDoctor }) => {
 
 
 
-// Counselor availability status → display color + label (mirrors the counselor
-// settings picker). 'offline' is used as the fallback when status is unknown.
 const AVAIL_STATUS_META = {
   online:  { color: "#10B981", label: "Online" },
   busy:    { color: "#EF4444", label: "Busy" },
@@ -182,6 +172,28 @@ const CounselorDirectoryScreen = ({ navigation }) => {
   // Offered booking time starts on a clean slot (:00/:15/:30/:45) about an
   // hour ahead, not "now" — that saved odd times like 14:33.
   const [bookingDate, setBookingDate] = useState(() => nextSlotTime(60));
+  // 'date' → the app calendar (Month / Year dropdowns); 'time' → iOS time
+  // spinner (Android opens the system time dialog directly).
+  const [bookingPicker, setBookingPicker] = useState(null);
+  const openBookingTime = () => {
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: bookingDate,
+        mode: 'time',
+        is24Hour: false,
+        onChange: (event, selected) => {
+          if (event?.type !== 'set' || !selected) return;
+          setBookingDate((current) => {
+            const next = new Date(current);
+            next.setHours(selected.getHours(), selected.getMinutes(), 0, 0);
+            return next;
+          });
+        },
+      });
+      return;
+    }
+    setBookingPicker('time');
+  };
   const [bookingNotes, setBookingNotes] = useState("");
   const [bookingValidationError, setBookingValidationError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1076,19 +1088,52 @@ const CounselorDirectoryScreen = ({ navigation }) => {
             >
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Select Date and Time</Text>
-                <DateTimePicker
-                  value={bookingDate}
-                  mode="datetime"
-                  display="default"
-                  onChange={(event, selectedDate) => {
-                    if (selectedDate) {
-                      const picked = new Date(selectedDate);
-                      picked.setSeconds(0, 0);
-                      setBookingDate(picked);
-                    }
-                  }}
-                  minimumDate={new Date()}
-                />
+                <View style={styles.bookingPickRow}>
+                  <TouchableOpacity style={styles.bookingPickBtn} onPress={() => setBookingPicker('date')} activeOpacity={0.85}>
+                    <Text style={styles.bookingPickLabel}>Date</Text>
+                    <Text translate={false} style={styles.bookingPickValue}>
+                      {bookingDate.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' })}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.bookingPickBtn} onPress={openBookingTime} activeOpacity={0.85}>
+                    <Text style={styles.bookingPickLabel}>Time</Text>
+                    <Text translate={false} style={styles.bookingPickValue}>
+                      {bookingDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                {bookingPicker === 'date' && (
+                  <DateOfBirthPicker
+                    value={bookingDate}
+                    title="Appointment date"
+                    accentColor={PATIENT.primary}
+                    minimumDate={new Date()}
+                    onChange={(event, selected) => {
+                      if (event?.type !== 'set' || !selected) return;
+                      setBookingDate((current) => {
+                        const next = new Date(selected);
+                        next.setHours(current.getHours(), current.getMinutes(), 0, 0);
+                        return next;
+                      });
+                    }}
+                    onClose={() => setBookingPicker(null)}
+                  />
+                )}
+                {bookingPicker === 'time' && Platform.OS === 'ios' && (
+                  <DateTimePicker
+                    value={bookingDate}
+                    mode="time"
+                    display="spinner"
+                    onChange={(_event, selected) => {
+                      if (!selected) return;
+                      setBookingDate((current) => {
+                        const next = new Date(current);
+                        next.setHours(selected.getHours(), selected.getMinutes(), 0, 0);
+                        return next;
+                      });
+                    }}
+                  />
+                )}
               </View>
 
               <View style={styles.inputGroup}>
@@ -1815,6 +1860,18 @@ const makeResponsiveScreenStyles = (width, height) => StyleSheet.create({
     color: "#0F172A",
     marginBottom: 10,
   },
+  bookingPickRow: { flexDirection: "row", gap: 10 },
+  bookingPickBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: "#FFFFFF",
+  },
+  bookingPickLabel: { fontSize: 11.5, fontWeight: "600", color: "#64748B" },
+  bookingPickValue: { fontSize: 15, fontWeight: "700", color: "#0F172A", marginTop: 3 },
   textArea: {
     borderWidth: 1,
     borderColor: "#E2E8F0",

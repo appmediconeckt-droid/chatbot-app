@@ -1,8 +1,3 @@
-// Visit details — port of the web Patient Details "Visit Details" view
-// (PatientAppointmentDetails/PatientDetailsPage.jsx): patient banner, Visit
-// Information, the full prescription (which carries the diagnosis)
-// (each medicine with dose, timing and duration), advice, recommended tests,
-// doctor's notes, follow-up, and Download Prescription (the shared paper PDF).
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
@@ -22,8 +17,7 @@ const isSet = (value) => {
   return Boolean(v) && v !== 'N/A';
 };
 
-// A phone like "+91 98765 43210" never wraps between the country code and the
-// number: spaces become non-breaking spaces, hyphens non-breaking hyphens.
+
 const unbreakable = (value) => (isSet(value) ? String(value).trim().replace(/\s+/g, ' ').replace(/-/g, '‑') : null);
 
 const titleCase = (value) => String(value || '')

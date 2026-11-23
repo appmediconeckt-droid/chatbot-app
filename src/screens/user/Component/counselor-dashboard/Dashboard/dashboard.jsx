@@ -34,7 +34,7 @@ import { getCounselorRating } from "../../../../../services/ratingService";
 import useLiveCounselorRating from "../../../../../hooks/useLiveCounselorRating";
 import { isPatientAccountDeleted } from "../../../../../utils/deletedAccount";
 import { launchImageLibrary } from 'react-native-image-picker';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../../components/common/DateOfBirthPicker';
 
 // Icons
 import Icon from "react-native-vector-icons/FontAwesome6";
@@ -52,7 +52,7 @@ import {
   startIncomingRingtone,
 } from "../../../../../hooks/useRingtone";
 import { isGlobalCallUiActive } from "../../../../../services/callNotificationBridge";
-import { displayMissedCallNotification } from "../../../../../services/notificationService";
+import { displayMissedCallNotification, stopPushForSignedOutDevice } from "../../../../../services/notificationService";
 import Dashboard from "../Tab/CounselorDashboard/Dashboardcou";
 import Messagesou from "../Tab/Messages/Messagesou";
 import PatientRequests from "../Tab/PatientRequests/PatientRequests";
@@ -366,7 +366,8 @@ const AppointmentCard = ({ apt, onAccept, onReject, onVideoCall, onVoiceCall, on
   const isUpdating = isAccepting || isRejecting;
   const isPending = apt.status === "pending";
   const isConfirmed = apt.status === "confirmed";
-  const isCanceled = apt.status === "canceled";
+  const isCanceled = apt.status === "canceled" || apt.status === "cancelled";
+  const isCompleted = apt.status === "completed";
 
   // Entrance animation — staggered fade-up so cards appear sequentially.
   const entry = useRef(new Animated.Value(0)).current;
@@ -405,10 +406,11 @@ const AppointmentCard = ({ apt, onAccept, onReject, onVideoCall, onVoiceCall, on
   const isToday = apt.date ? isSameDay(apt.date, new Date()) : false;
 
   // Status palette — Figma uses a blue CONFIRMED pill, amber PENDING, red CANCELED.
-  const statusColor = isPending ? "#b45309" : isConfirmed ? "#2563EB" : "#b91c1c";
-  const statusBg = isPending ? "#fef7e6" : isConfirmed ? "#EFF4FF" : "#fef2f2";
-  const statusLabel = isPending ? t('common:pending') : isConfirmed ? t('common:confirmed') : t('common:canceled');
-  const statusDot = isPending ? "#f59e0b" : isConfirmed ? "#2563EB" : "#ef4444";
+  // A completed appointment used to fall through to the red "Cancelled" pill.
+  const statusColor = isPending ? "#b45309" : isConfirmed ? "#2563EB" : isCompleted ? "#15803d" : "#b91c1c";
+  const statusBg = isPending ? "#fef7e6" : isConfirmed ? "#EFF4FF" : isCompleted ? "#ecfdf3" : "#fef2f2";
+  const statusLabel = isPending ? t('common:pending') : isConfirmed ? t('common:confirmed') : isCompleted ? t('Completed') : t('common:canceled');
+  const statusDot = isPending ? "#f59e0b" : isConfirmed ? "#2563EB" : isCompleted ? "#22c55e" : "#ef4444";
 
   // Patient photo (string URL or Cloudinary-style object) → solid-letter avatar fallback.
   const rawPatientPhoto =
@@ -942,7 +944,10 @@ export default function CounselorDashboard() {
   const [updatingAppt, setUpdatingAppt] = useState(null); // { id, status } | null
   // Session "View Details" modal — holds the appointment being previewed.
   const [sessionDetail, setSessionDetail] = useState(null);
-  const [aptFilter, setAptFilter] = useState("all"); // "all" | "today" | "upcoming"
+  const [aptFilter, setAptFilter] = useState("all"); // "all" | "today" | "upcoming" | "past"
+  // Status filter from the funnel button: "all" | "pending" | "confirmed" | "completed" | "cancelled".
+  const [aptStatusFilter, setAptStatusFilter] = useState("all");
+  const [showStatusFilter, setShowStatusFilter] = useState(false);
   const [aptSearch, setAptSearch] = useState("");
 
   // â”€â”€ Sessions state (today's confirmed appointments — mirrors web SessionsTab) â”€
@@ -2005,12 +2010,14 @@ export default function CounselorDashboard() {
         );
       }
       // The next account must not inherit this socket (its calls would be refused).
+      await stopPushForSignedOutDevice();
       try { socketService.disconnect(); } catch { /* ignore */ }
       await clearAllExceptDevicePreferences();
       setShowLogoutConfirm(false);
       resetToLoginScreen(navigation);
     } catch (error) {
       console.error("Logout Error:", error);
+      await stopPushForSignedOutDevice();
       try { socketService.disconnect(); } catch { /* ignore */ }
       await clearAllExceptDevicePreferences();
       setShowLogoutConfirm(false);
@@ -2282,15 +2289,21 @@ export default function CounselorDashboard() {
       return !Number.isNaN(appointmentDate.getTime()) && appointmentDate < now;
     };
 
-    // Filter by tab: All Request / Today / Upcoming, then by search text.
-    const byTab =
-      aptFilter === "today"
-        ? appointments.filter((a) => isSameDay(a.date, now))
-        : aptFilter === "upcoming"
-        ? appointments.filter((a) => isUpcoming(a))
-        : aptFilter === "past"
-        ? appointments.filter((a) => isPast(a))
-        : appointments;
+    // Filter by tab: All Request / Today / Upcoming / Past, or by status
+    // (Pending / Confirmed / Completed / Cancelled), then by search text.
+    const statusOf = (a) => {
+      const s = String(a?.status || "").toLowerCase();
+      if (s === "canceled" || s === "cancelled" || s === "rejected") return "cancelled";
+      return s;
+    };
+    const matchesTab = (a, key) => {
+      if (key === "today") return isSameDay(a.date, now);
+      if (key === "upcoming") return isUpcoming(a);
+      if (key === "past") return isPast(a);
+      return true;
+    };
+    const matchesStatus = (a, status) => status === "all" || statusOf(a) === status;
+    const byTab = appointments.filter((a) => matchesTab(a, aptFilter) && matchesStatus(a, aptStatusFilter));
 
     const q = aptSearch.trim().toLowerCase();
     const filteredApts = q
@@ -2300,13 +2313,10 @@ export default function CounselorDashboard() {
       : byTab;
 
     const countFor = (key) =>
-      key === "today"
-        ? appointments.filter((a) => isSameDay(a.date, now)).length
-        : key === "upcoming"
-        ? appointments.filter((a) => isUpcoming(a)).length
-        : key === "past"
-        ? appointments.filter((a) => isPast(a)).length
-        : appointments.length;
+      appointments.filter((a) => matchesTab(a, key) && matchesStatus(a, aptStatusFilter)).length;
+    // Status counts follow the selected tab (Today / Upcoming / …).
+    const statusCountFor = (status) =>
+      appointments.filter((a) => matchesTab(a, aptFilter) && matchesStatus(a, status)).length;
 
     const filterTabs = [
       { key: 'all', label: t('counselor:allRequest', 'All Request'), icon: 'apps-outline' },
@@ -2314,6 +2324,14 @@ export default function CounselorDashboard() {
       { key: 'upcoming', label: t('counselor:upcoming', 'Upcoming'), icon: 'calendar-outline' },
       { key: 'past', label: t('counselor:past', 'Past'), icon: 'time-outline' },
     ];
+    const statusOptions = [
+      { key: 'pending', label: t('common:pending', 'Pending'), icon: 'hourglass-outline', color: '#b45309' },
+      { key: 'completed', label: t('Completed'), icon: 'checkmark-done-outline', color: '#15803d' },
+      { key: 'cancelled', label: t('Cancelled'), icon: 'close-circle-outline', color: '#b91c1c' },
+    ];
+    // No 'All statuses' row: nothing picked is the default; Clear goes back to it.
+    const activeStatus = statusOptions.find((o) => o.key === aptStatusFilter) || { key: 'all', label: '' };
+    const statusActive = aptStatusFilter !== 'all';
 
     // Stats
     const pendingCount = appointments.filter((a) => a.status === "pending").length;
@@ -2415,6 +2433,19 @@ export default function CounselorDashboard() {
           contentContainerStyle={aptStyles.filterRow}
           style={aptStyles.filterScroller}
         >
+          {/* Status filter: funnel button → sheet with every status. */}
+          <TouchableOpacity
+            style={[aptStyles.statusFilterBtn, statusActive && aptStyles.statusFilterBtnActive]}
+            onPress={() => setShowStatusFilter(true)}
+            activeOpacity={0.85}
+            accessibilityLabel={t('Filter by status')}
+          >
+            {statusActive ? <GradientFill /> : null}
+            <Ionicons name={statusActive ? 'funnel' : 'funnel-outline'} size={16} color={statusActive ? '#ffffff' : '#2563EB'} />
+            {statusActive && (
+              <Text style={aptStyles.statusFilterBtnText} numberOfLines={1}>{activeStatus.label}</Text>
+            )}
+          </TouchableOpacity>
           {filterTabs.map((ft) => {
             const isActive = aptFilter === ft.key;
             const count = countFor(ft.key);
@@ -2441,6 +2472,54 @@ export default function CounselorDashboard() {
             );
           })}
         </ScrollView>
+
+        <Modal
+          visible={showStatusFilter}
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setShowStatusFilter(false)}
+        >
+          <TouchableOpacity
+            style={aptStyles.statusSheetOverlay}
+            activeOpacity={1}
+            onPress={() => setShowStatusFilter(false)}
+          >
+            <TouchableOpacity activeOpacity={1} style={[aptStyles.statusSheet, { paddingBottom: 18 + insets.bottom }]}>
+              <View style={aptStyles.statusSheetHandle} />
+              <View style={aptStyles.statusSheetHeader}>
+                <Text style={aptStyles.statusSheetTitle}>{t('Filter by status')}</Text>
+                {statusActive && (
+                  <TouchableOpacity onPress={() => { setAptStatusFilter('all'); setShowStatusFilter(false); }} activeOpacity={0.7}>
+                    <Text style={aptStyles.statusSheetClear}>{t('Clear')}</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              {statusOptions.map((opt) => {
+                const selected = aptStatusFilter === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[aptStyles.statusOption, selected && aptStyles.statusOptionSelected]}
+                    onPress={() => { setAptStatusFilter(opt.key); setShowStatusFilter(false); }}
+                    activeOpacity={0.85}
+                  >
+                    <View style={[aptStyles.statusOptionIcon, { backgroundColor: `${opt.color}14` }]}>
+                      <Ionicons name={opt.icon} size={18} color={opt.color} />
+                    </View>
+                    <Text style={[aptStyles.statusOptionText, selected && aptStyles.statusOptionTextSelected]}>{opt.label}</Text>
+                    <Text style={aptStyles.statusOptionCount}>{statusCountFor(opt.key)}</Text>
+                    <Ionicons
+                      name={selected ? 'radio-button-on' : 'radio-button-off'}
+                      size={20}
+                      color={selected ? '#2563EB' : '#cbd5e1'}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Modal>
         </View>
         {/* end of inset section — list below is edge-to-edge */}
 
@@ -2461,14 +2540,16 @@ export default function CounselorDashboard() {
             </LinearGradient>
             <Text style={aptStyles.emptyTitle}>{t('No appointments found')}</Text>
             <Text style={aptStyles.emptyText}>
-              {aptFilter === "pending"
+              {aptStatusFilter === "pending"
                 ? t("No pending appointment requests right now. New requests will appear here.")
-                : aptFilter === "confirmed"
+                : aptStatusFilter === "confirmed"
                 ? t("No confirmed appointments yet. Accepted requests will show up here.")
+                : aptStatusFilter === "completed"
+                ? t("No completed appointments yet.")
+                : aptStatusFilter === "cancelled"
+                ? t("No cancelled appointments.")
                 : aptFilter === "past"
                 ? t("No past appointments found.")
-                : aptFilter === "canceled"
-                ? t("No canceled appointments.")
                 : t("No appointments to show yet.")}
             </Text>
             <TouchableOpacity
@@ -2565,15 +2646,18 @@ export default function CounselorDashboard() {
           </View>
         </View>
 
+        {/* App calendar with Month / Year dropdowns; past and upcoming sessions. */}
         {showSessionDatePicker && (
-          <DateTimePicker
+          <DateOfBirthPicker
             value={sessionSelectedDate}
-            mode="date"
-            display={Platform.OS === "ios" ? "spinner" : "default"}
+            title={t('Select date')}
+            accentColor="#2563EB"
+            minimumDate={new Date(new Date().getFullYear() - 5, 0, 1)}
+            maximumDate={new Date(new Date().getFullYear() + 2, 11, 31)}
             onChange={(event, selected) => {
-              setShowSessionDatePicker(Platform.OS === "ios");
               if (event.type !== "dismissed" && selected) setSessionSelectedDate(selected);
             }}
+            onClose={() => setShowSessionDatePicker(false)}
           />
         )}
 
@@ -3869,6 +3953,51 @@ const aptStyles = StyleSheet.create({
   filterChipActive: {
     borderColor: '#003A9B',
   },
+  statusFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minWidth: 42,
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: '#EFF4FF',
+    borderWidth: 1,
+    borderColor: '#BFD3FF',
+    overflow: 'hidden',
+    alignSelf: 'center',
+  },
+  statusFilterBtnActive: { borderColor: '#003A9B' },
+  statusFilterBtnText: { fontSize: 13, fontWeight: '700', color: '#ffffff', maxWidth: 110 },
+  statusSheetOverlay: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
+  statusSheet: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+  },
+  statusSheetHandle: { alignSelf: 'center', width: 42, height: 5, borderRadius: 3, backgroundColor: '#e2e8f0', marginBottom: 12 },
+  statusSheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  statusSheetTitle: { fontSize: 17, fontWeight: '800', color: '#0f172a' },
+  statusSheetClear: { fontSize: 13.5, fontWeight: '700', color: '#2563EB' },
+  statusOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#eef2f6',
+  },
+  statusOptionSelected: { backgroundColor: '#EFF4FF', borderColor: '#BFD3FF' },
+  statusOptionIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  statusOptionText: { flex: 1, fontSize: 14.5, fontWeight: '600', color: '#334155' },
+  statusOptionTextSelected: { color: '#003A9B', fontWeight: '800' },
+  statusOptionCount: { fontSize: 13, fontWeight: '800', color: '#64748b', minWidth: 22, textAlign: 'right' },
   filterChipText: {
     fontSize: 13,
     fontWeight: '700',

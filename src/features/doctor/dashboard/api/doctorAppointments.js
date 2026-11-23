@@ -622,8 +622,12 @@ export const formatDelay = (minutes) => {
 export const isCompletedToday = (a) => {
   const today = formatLocalDateKey();
   const completedAt = pickFirst(a?.completed_at, a?.completedAt, a?.consultation_ended_at, a?.end_time);
-  if (completedAt && formatLocalDateKey(completedAt) === today) return true;
-  const value = getAppointmentDateValue(a);
+  // The completion time decides it when the server sent one. Otherwise use the
+  // booked day — never estimated_start_at, which the server moves forward
+  // every day (a walk-in completed on 3 Nov showed as "Completed Today").
+  const completedKey = completedAt ? formatLocalDateKey(completedAt) : '';
+  if (completedKey) return completedKey === today;
+  const value = getAppointmentDayValue(a);
   return Boolean(value) && formatLocalDateKey(value) === today;
 };
 

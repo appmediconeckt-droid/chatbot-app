@@ -1,7 +1,3 @@
-// A patient's age / gender / contact / weight from their profile
-// (GET /api/auth/getUser/:id), for prescriptions whose record doesn't carry
-// them — psychiatrist chat prescriptions only store the patient's name.
-// One request per patient; a failed lookup resolves {} and is retried later.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axiosInstance from '../axiosConfig';
 import { calculateAgeFromDateOfBirth } from './dateOfBirth';

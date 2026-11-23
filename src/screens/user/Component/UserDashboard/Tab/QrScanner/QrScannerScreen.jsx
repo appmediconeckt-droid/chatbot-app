@@ -5,9 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import PATIENT from '../../../../../../theme/palette';
 
-// VisionCamera's native module ("CameraView") is in the build. Under the New
-// Architecture (bridgeless) it can be exposed through the TurboModule registry
-// instead of NativeModules, so look in both before saying it's missing.
+
 const hasVisionCameraNativeModule = () => {
   try {
     return NativeModules.CameraView != null || TurboModuleRegistry.get('CameraView') != null;
@@ -46,8 +44,7 @@ export default function QrScannerScreen({ visible, onClose, onScanned }) {
 }
 
 function CameraUnavailable({ onClose }) {
-  // Explicit insets: this screen opens inside a Modal, where SafeAreaView can
-  // report 0 on Android and leave content under the status/navigation bars.
+
   const insets = useSafeAreaInsets();
   return (
     <View style={s.screen}>

@@ -8,7 +8,7 @@ import React, { useRef, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
-import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../../components/common/DateOfBirthPicker';
 import LinearGradient from 'react-native-linear-gradient';
 import AppIcon from '../icons/AppIcon';
 import { createDoctorStyles } from '../theme';
@@ -65,24 +65,9 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
     return true;
   });
 
-  // Android: open the native dialog imperatively. The mounted <DateTimePicker>
-  // re-fired onChange with its original value after a pick, so a chosen date
-  // (e.g. the 31st) jumped back to the saved one. Only a confirmed pick ('set')
-  // changes the date; cancel keeps what was there.
-  const openDatePicker = () => {
-    if (Platform.OS !== 'android') {
-      setShowDatePicker(true);
-      return;
-    }
-    DateTimePickerAndroid.open({
-      value: pickerDate(followUpDate),
-      mode: 'date',
-      minimumDate: editing ? undefined : new Date(),
-      onChange: (event, selected) => {
-        if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected));
-      },
-    });
-  };
+  // App calendar (Month / Year dropdowns) on every platform. Only a confirmed
+  // pick (OK) changes the date; cancel keeps what was there.
+  const openDatePicker = () => setShowDatePicker(true);
 
   const save = async () => {
     if (!patientId || !followUpDate) {
@@ -164,23 +149,19 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
           <AppIcon name="calendar" size={17} color="#667085" />
           <Text translate={followUpDate ? false : undefined} style={[s.selectText, !followUpDate && s.placeholder]}>{followUpDate ? displayDate(followUpDate) : 'Select date'}</Text>
         </Pressable>
-        {/* iOS only — Android uses DateTimePickerAndroid.open (see openDatePicker). */}
-        {Platform.OS === 'ios' && showDatePicker && (
-          <DateTimePicker
+        {showDatePicker && (
+          <DateOfBirthPicker
             value={pickerDate(followUpDate)}
-            mode="date"
-            display="inline"
-            minimumDate={editing ? undefined : new Date()}
-            onChange={(_event, selected) => {
-              if (selected) setFollowUpDate(formatLocalDateKey(selected));
+            title="Follow-up date"
+            // New follow-ups start today; an edit may keep an earlier date.
+            minimumDate={editing ? new Date(new Date().getFullYear() - 2, 0, 1) : new Date()}
+            maximumDate={new Date(new Date().getFullYear() + 2, 11, 31)}
+            onChange={(event, selected) => {
+              if (event?.type === 'set' && selected) setFollowUpDate(formatLocalDateKey(selected));
             }}
+            onClose={() => setShowDatePicker(false)}
           />
         )}
-        <Label text="ASSIGN DOCTOR" />
-        <View style={s.inputBox}>
-          <AppIcon name="users" size={17} color="#667085" />
-          <Text translate={false} style={s.selectText}>{doctor?.name || 'Doctor'}</Text>
-        </View>
         <Label text="FOLLOW-UP TYPE" />
         <View style={s.priority}>
           {TYPES.map((item) => (

@@ -19,6 +19,8 @@ import { formatPhoneNumber } from '../../../utils/countryCodes';
 import QueueSlotHeader from '../../../components/common/QueueSlotHeader';
 import { groupQueueBySession, orderBySession, useDoctorAvailability } from '../../../utils/queueSlots';
 import { translatePhrase } from '../../../hooks/useSmartT';
+import ZoomableImageViewer from '../../../components/common/ZoomableImageViewer';
+import toImageUri from '../../../utils/imageUri';
 
 // Every booking the dashboard feed knows about, each once.
 const allRows = (data) => dedupeRows([...(data?.currentPatients || []), ...(data?.waiting || []), ...(data?.appointments || [])]);
@@ -337,6 +339,9 @@ const callNumber = (phone) => {
 };
 
 export function DoctorSection({ data, clinics, error }) {
+  // Tapping the doctor's photo opens it full screen (pinch to zoom).
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const { gutter } = useResponsiveLayout(); // same side margin as Home
   if (!data) return <LoadingCard error={error} />;
   const doctor = data.doctor || {};
   const name = doctor.fullName || doctor.name || 'Doctor';
@@ -349,18 +354,28 @@ export function DoctorSection({ data, clinics, error }) {
     ['Consultation', listText(doctor.consultationMode), 'videocam-outline', '#3975C7', '#E8F1FF'],
     ['Languages', listText(doctor.languages), 'language-outline', '#0E9384', '#E3F6F2'],
     ['Location', listText(doctor.location), 'location-outline', '#C2410C', '#FFF1E8'],
-    ['Education', listText(doctor.education), 'library-outline', '#3E4784', '#EEF0FA'],
   ];
   return (
-    <View style={s.doctorSection}>
+    <View style={[s.doctorSection, { marginHorizontal: gutter }]}>
       <ResponsiveGrid minItemWidth={380} maxColumns={2} gap={20}>
       <View style={[s.profileCard, { marginBottom: 0 }]}>
         <LinearGradient colors={['#12756D', '#1C9686']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.profileCover}>
           <Text style={s.profileCoverText}>ASSIGNED DOCTOR</Text>
         </LinearGradient>
-        <View style={s.profileAvatarRing}>
+        <Pressable
+          onPress={() => setPhotoOpen(true)}
+          disabled={!toImageUri(profilePhotoOf(doctor))}
+          style={({ pressed }) => [s.profileAvatarRing, pressed && { opacity: 0.85 }]}
+          accessibilityRole="imagebutton"
+          accessibilityLabel="Open doctor photo"
+        >
           <Avatar photo={profilePhotoOf(doctor)} name={name} size={92} />
-        </View>
+        </Pressable>
+        <ZoomableImageViewer
+          visible={photoOpen}
+          uri={toImageUri(profilePhotoOf(doctor))}
+          onClose={() => setPhotoOpen(false)}
+        />
         <Text translate={false} style={s.profileName}>{/^dr\.?\s/i.test(name) ? name : `Dr. ${name}`}</Text>
         <Text style={s.profileRole}>{specialization || 'Specialization not provided'}</Text>
         <View style={s.profileChips}>
@@ -395,13 +410,20 @@ export function DoctorSection({ data, clinics, error }) {
       <View>
       <Text style={s.drHeading}>Professional details</Text>
       <View style={s.drTiles}>
-        {tiles.map(([label, value, icon, fg, bg]) => (
-          <View key={label} style={s.drTile}>
-            <View style={[s.drTileIcon, { backgroundColor: bg }]}><Ionicons name={icon} size={17} color={fg} /></View>
-            <Text style={s.drTileLabel}>{label}</Text>
-            <Text translate={false} style={[s.drTileValue, !value && s.drTileEmpty]} numberOfLines={3}>{value || 'Not provided'}</Text>
-          </View>
-        ))}
+        {tiles.map(([label, value, icon, fg, bg], index) => {
+          // An odd tile out (Location, with the longest text) spans the full
+          // row instead of sitting alone in half of it.
+          const wide = tiles.length % 2 === 1 && index === tiles.length - 1;
+          return (
+            <View key={label} style={[s.drTile, wide && s.drTileWide]}>
+              <View style={[s.drTileIcon, { backgroundColor: bg }, wide && s.drTileIconWide]}><Ionicons name={icon} size={17} color={fg} /></View>
+              <View style={wide ? s.flex : undefined}>
+                <Text style={s.drTileLabel}>{label}</Text>
+                <Text translate={false} style={[s.drTileValue, !value && s.drTileEmpty]} numberOfLines={3}>{value || 'Not provided'}</Text>
+              </View>
+            </View>
+          );
+        })}
       </View>
 
       {!!(doctor.aboutMe || doctor.bio) && (
@@ -449,9 +471,10 @@ export function DoctorSection({ data, clinics, error }) {
   );
 }
 
-export function ProfileSection({ profile, onProfileUpdated }) {
+export function ProfileSection({ profile, onProfileUpdated, onNavigate }) {
   const [editing, setEditing] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
+  const { gutter } = useResponsiveLayout(); // same side margin as Home
   const details = [
     ['Assigned doctor', profile.assignedDoctorName, 'medkit-outline'],
     ['Assigned clinic', profile.clinic_name, 'business-outline'],
@@ -460,7 +483,7 @@ export function ProfileSection({ profile, onProfileUpdated }) {
     ['Shift timings', staffShiftTiming(profile), 'time-outline'],
   ];
   return (
-    <View style={s.profileSection}>
+    <View style={[s.profileSection, { marginHorizontal: gutter }]}>
       <ResponsiveGrid minItemWidth={380} maxColumns={2} gap={20}>
       <View style={[s.profileCard, { marginBottom: 0 }]}>
         <LinearGradient colors={['#12756D', '#1C9686']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.profileCover}>
@@ -528,15 +551,25 @@ export function ProfileSection({ profile, onProfileUpdated }) {
           </View>
           <Ionicons name="lock-closed-outline" size={16} color={REC.muted} />
         </View>
-        {details.map(([label, value, icon], index) => (
-          <View key={label} style={[s.assignmentRow, index === details.length - 1 && s.assignmentRowLast]}>
-            <View style={s.assignmentIcon}><Ionicons name={icon} size={18} color={REC.primary} /></View>
-            <View style={s.flex}>
-              <Text style={s.assignmentLabel}>{label}</Text>
-              <Text translate={false} style={[s.assignmentValue, !value && s.assignmentUnassigned]} selectable>{value || 'Not assigned'}</Text>
-            </View>
-          </View>
-        ))}
+        {details.map(([label, value, icon], index) => {
+          // Assigned doctor opens the doctor's full profile (Doctor tab).
+          const opensDoctor = label === 'Assigned doctor' && !!value && !!onNavigate;
+          const Row = opensDoctor ? Pressable : View;
+          return (
+            <Row
+              key={label}
+              {...(opensDoctor ? { onPress: () => onNavigate('doctor'), accessibilityRole: 'button', accessibilityLabel: 'Open doctor profile' } : {})}
+              style={[s.assignmentRow, index === details.length - 1 && s.assignmentRowLast]}
+            >
+              <View style={s.assignmentIcon}><Ionicons name={icon} size={18} color={REC.primary} /></View>
+              <View style={s.flex}>
+                <Text style={s.assignmentLabel}>{label}</Text>
+                <Text translate={false} style={[s.assignmentValue, !value && s.assignmentUnassigned, opensDoctor && s.assignmentLink]} selectable={!opensDoctor}>{value || 'Not assigned'}</Text>
+              </View>
+              {opensDoctor && <Ionicons name="chevron-forward" size={18} color={REC.primary} />}
+            </Row>
+          );
+        })}
       </View>
 
       </ResponsiveGrid>
@@ -651,6 +684,8 @@ const s = StyleSheet.create({
     shadowColor: '#0F172A', shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1,
   },
   drTileIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  drTileWide: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  drTileIconWide: { marginBottom: 0 },
   drTileLabel: { fontSize: 11, fontWeight: '700', color: REC.muted, textTransform: 'uppercase', letterSpacing: 0.4 },
   drTileValue: { fontSize: 13.5, lineHeight: 19, fontWeight: '700', color: REC.ink, marginTop: 3 },
   drTileEmpty: { fontWeight: '500', color: '#98A2B3' },
@@ -718,4 +753,5 @@ const s = StyleSheet.create({
   assignmentLabel: { fontSize: 11.5, lineHeight: 17, color: REC.muted },
   assignmentValue: { fontSize: 14, lineHeight: 21, fontWeight: '600', color: REC.ink, marginTop: 3 },
   assignmentUnassigned: { color: REC.muted, fontWeight: '400' },
+  assignmentLink: { color: REC.primary },
 });

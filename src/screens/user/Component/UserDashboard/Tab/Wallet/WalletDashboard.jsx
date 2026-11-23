@@ -478,16 +478,18 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
   const renderStats = () => (
     <View style={styles.statsGrid}>
       <View style={styles.statCard}>
-        <Text style={styles.statLabel}>{t('wallet:credits')}</Text>
-        <Text style={[styles.statValue, { color: PATIENT.primary }]}>{formatCurrency(stats.creditTotal)}</Text>
+        {/* One line each, shrinking to fit: with a large system font on a
+            360dp phone, "COMPLETED" and "Rs 7,000.00" split mid-word. */}
+        <Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t('wallet:credits')}</Text>
+        <Text style={[styles.statValue, { color: PATIENT.primary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatCurrency(stats.creditTotal)}</Text>
       </View>
       <View style={styles.statCard}>
-        <Text style={styles.statLabel}>{t('wallet:spent')}</Text>
-        <Text style={[styles.statValue, { color: '#B91C1C' }]}>{formatCurrency(stats.debitTotal)}</Text>
+        <Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t('wallet:spent')}</Text>
+        <Text style={[styles.statValue, { color: '#B91C1C' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatCurrency(stats.debitTotal)}</Text>
       </View>
       <View style={styles.statCard}>
-        <Text style={styles.statLabel}>{t('wallet:completed')}</Text>
-        <Text style={[styles.statValue, { color: PATIENT.text }]}>{stats.completed}</Text>
+        <Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{t('wallet:completed')}</Text>
+        <Text style={[styles.statValue, { color: PATIENT.text }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{stats.completed}</Text>
       </View>
     </View>
   );
@@ -805,7 +807,11 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
             >
               <Text
                 style={[styles.tabBtnText, activeTab === 'transactions' && styles.tabBtnTextActive]}
-                numberOfLines={1}
+                // "Transaction History" is too long for a third of a small
+                // (360dp) phone: wrap to two lines instead of "Transaction…".
+                // (No adjustsFontSizeToFit: on Android it breaks two-line text
+                // and hid "History" even on a wide tablet.)
+                numberOfLines={2}
                 maxFontSizeMultiplier={1}
               >
                 {t('wallet:transactionHistory')}

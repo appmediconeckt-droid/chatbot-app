@@ -200,10 +200,12 @@ function PatientVitalsForm({ patient, onInputFocus, onSaved, onBusyChange }) {
   );
 }
 
-export function Empty({ title = 'No patients here yet', description = 'Appointments will appear here when they are booked.', icon = 'people-outline' }) {
+export function Empty({ title = 'No patients here yet', description = 'Appointments will appear here when they are booked.', icon = 'people-outline', style }) {
   return (
-    <View style={s.empty}>
-      <Ionicons name={icon} size={30} color="#8B9AA9" />
+    <View style={[s.empty, style]}>
+      <View style={s.emptyIcon}>
+        <Ionicons name={icon} size={26} color={REC.primary} />
+      </View>
       <Text style={s.emptyTitle}>{title}</Text>
       <Text style={s.emptyText}>{description}</Text>
     </View>
@@ -211,8 +213,11 @@ export function Empty({ title = 'No patients here yet', description = 'Appointme
 }
 
 export function LoadingCard({ error, text = 'Loading appointments for your doctor...' }) {
+  // Rendered straight in the portal's scroll (no padded wrapper), so it needs
+  // the page side margin itself or its border touches the screen edges.
+  const { gutter } = useResponsiveLayout();
   return (
-    <Card style={s.loadingCard}>
+    <Card style={[s.loadingCard, { marginHorizontal: gutter }]}>
       {!error && <ActivityIndicator color={REC.primary} />}
       <Text style={s.loadingText}>{error ? 'Data is unavailable. Use Refresh to try again.' : text}</Text>
     </Card>
@@ -255,23 +260,29 @@ export function StatTile({ title, value, icon, tone = 'blue', columns, fluid = f
   const three = columns === 3;
   const tileWidth = three ? '32%' : width >= 720 ? '23.5%' : '48.5%';
   if (three) {
-    // Narrow three-up tile: icon, figure and label stacked and centred.
+    // Narrow three-up tile: icon on the left; the label on the right with
+    // the figure under it. Below 400dp (small phones, folded foldables) a
+    // tile is ~100dp, leaving the label ~50dp beside the icon — "Completed"
+    // and "Treatment" broke mid-word — so the icon goes above the label there.
+    const stacked = width < 400;
     return (
-      <View style={[s.stat, s.statThree, { borderColor: t.border, width: tileWidth }]}>
+      <View style={[s.stat, s.statThree, stacked && s.statThreeStacked, { borderColor: t.border, width: tileWidth }]}>
         <View style={[s.statThreeAccent, { backgroundColor: t.fg }]} />
         <View style={[s.statThreeIcon, { backgroundColor: t.bg }]}>
-          <Ionicons name={icon} size={19} color={t.fg} />
+          <Ionicons name={icon} size={15} color={t.fg} />
         </View>
-        <Text
-          translate={false}
-          style={[s.statThreeValue, { color: t.fg }]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.7}
-        >
-          {value ?? 0}
-        </Text>
-        <Text style={s.statThreeTitle} numberOfLines={2}>{title}</Text>
+        <View style={s.statThreeBody}>
+          <Text style={s.statThreeTitle} numberOfLines={2}>{title}</Text>
+          <Text
+            translate={false}
+            style={[s.statThreeValue, { color: t.fg }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
+            {value ?? 0}
+          </Text>
+        </View>
       </View>
     );
   }
@@ -337,7 +348,9 @@ export function RecButton({ label, icon, onPress, primary, compact, disabled, fu
       ]}
     >
       {!!icon && <Ionicons name={icon} size={compact ? 14 : 16} color={fg} />}
-      {!!label && <Text style={[s.buttonText, compact && s.buttonTextCompact, { color: fg }]}>{label}</Text>}
+      {/* One line, shrinking a little if needed: the button height is fixed, so a
+          wrapped label (e.g. "Update password" on a 344dp folded foldable) spilled out. */}
+      {!!label && <Text style={[s.buttonText, compact && s.buttonTextCompact, { color: fg, flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>}
     </Pressable>
   );
 }
@@ -697,9 +710,11 @@ const s = StyleSheet.create({
   detailItemFull: { width: '100%', paddingRight: 0 },
   detailTitle: { fontSize: 11, color: REC.muted, marginBottom: 3 },
   detailValue: { fontSize: 13.5, fontWeight: '600', color: REC.ink },
-  empty: { paddingVertical: 26, paddingHorizontal: 12, alignItems: 'center' },
-  emptyTitle: { fontSize: 15, fontWeight: '700', color: REC.ink, marginTop: 8 },
-  emptyText: { fontSize: 12.5, color: '#8B9AA9', marginTop: 4, textAlign: 'center' },
+  // Centred block: icon in a soft circle, title and text centred under it.
+  empty: { alignSelf: 'stretch', paddingVertical: 34, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
+  emptyIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#EAF5F1', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  emptyTitle: { fontSize: 15.5, fontWeight: '800', color: REC.ink, textAlign: 'center' },
+  emptyText: { fontSize: 12.5, lineHeight: 18, color: '#8B9AA9', marginTop: 5, textAlign: 'center', maxWidth: 300 },
   loadingCard: { alignItems: 'center', gap: 10, paddingVertical: 28 },
   loadingText: { fontSize: 13, color: REC.muted, textAlign: 'center' },
   alert: { color: '#A0504B', borderWidth: 1, borderColor: '#F4D7D1', backgroundColor: '#FFF3EE', borderRadius: 9, padding: 13, marginBottom: 14, fontSize: 13 },
@@ -711,15 +726,18 @@ const s = StyleSheet.create({
   stat: { minWidth: 0, minHeight: 94, borderWidth: 1, borderRadius: 14, padding: 12, shadowColor: '#0F172A', shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   statFluid: { width: '100%', flex: 1 },
   // Three-up tile: white card, a thin coloured bar on top, centred content.
+  // Compact: icon on the left, label and figure stacked on the right.
   statThree: {
-    backgroundColor: '#FFFFFF', alignItems: 'center', overflow: 'hidden',
-    paddingHorizontal: 8, paddingTop: 16, paddingBottom: 12, minHeight: 0,
-    shadowOpacity: 0.06, elevation: 2,
+    backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 7, overflow: 'hidden',
+    paddingHorizontal: 8, paddingTop: 10, paddingBottom: 8, minHeight: 0,
+    borderRadius: 12, shadowOpacity: 0.05, elevation: 1,
   },
-  statThreeAccent: { position: 'absolute', top: 0, left: 0, right: 0, height: 3 },
-  statThreeIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  statThreeValue: { fontSize: 22, lineHeight: 26, fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] },
-  statThreeTitle: { fontSize: 11.5, lineHeight: 15, fontWeight: '600', color: '#5B6B7B', marginTop: 2, textAlign: 'center' },
+  statThreeStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 6 },
+  statThreeAccent: { position: 'absolute', top: 0, left: 0, right: 0, height: 2.5 },
+  statThreeIcon: { width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  statThreeBody: { flex: 1, minWidth: 0 },
+  statThreeTitle: { fontSize: 10.5, lineHeight: 13, fontWeight: '600', color: '#5B6B7B' },
+  statThreeValue: { fontSize: 18, lineHeight: 22, fontWeight: '800', fontVariant: ['tabular-nums'], marginTop: 1 },
   statTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   statIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   statTitle: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: '#475569', marginTop: 8 },

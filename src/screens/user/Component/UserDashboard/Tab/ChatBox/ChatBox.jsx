@@ -14,6 +14,7 @@ import {
   StyleSheet,
   Linking,
   useWindowDimensions,
+  AppState,
 } from "react-native";
 import TextInput from '../../../../../../components/TranslatedTextInput';
 import KeyboardSpacer from '../../../../../../components/common/KeyboardSpacer';
@@ -30,6 +31,17 @@ import Ionicons from "react-native-vector-icons/Ionicons";
 import PATIENT from "../../../../../../theme/palette";
 import ZoomableImageViewer from "../../../../../../components/common/ZoomableImageViewer";
 import MicButton from "../../../../../../components/MicButton";
+import ConsultantProfileSheet from "./ConsultantProfileSheet";
+import ReportConsultantSheet from "./ReportConsultantSheet";
+import {
+  blockNoticeKind,
+  emailConsultantReport,
+  fetchChatBlockStatus,
+  getBlockEntry,
+  isBlockActive,
+  isHiddenByBlock,
+  setConsultantBlocked,
+} from "../../../../../../utils/chatSafety";
 import { useSpeechToText } from "../../../../../../hooks/useSpeechToText";
 
 // Patient green theme (from Figma).
@@ -75,6 +87,50 @@ const normalizeCounselorForChat = (raw = {}) => {
     profilePhoto: photo,
     phoneNumber: raw.phoneNumber || raw.phone || null,
   };
+};
+
+const parseBlockedStatusValue = (value) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number' && (value === 0 || value === 1)) return Boolean(value);
+  if (typeof value !== 'string') return null;
+
+  const normalized = value.trim().toLowerCase();
+  if (['blocked', 'block', 'true', '1'].includes(normalized)) return true;
+  if (['unblocked', 'unblock', 'false', '0'].includes(normalized)) return false;
+  return null;
+};
+
+// Only explicit block fields are read during ordinary chat refreshes. Chat's
+// generic `status` is a separate lifecycle value and must never re-block call
+// buttons after the block API has successfully unblocked the conversation.
+const resolveBlockedStatus = (...sources) => {
+  const queue = sources.filter(Boolean);
+  const visited = new Set();
+
+  while (queue.length) {
+    const source = queue.shift();
+    if (!source || typeof source !== 'object' || visited.has(source)) continue;
+    visited.add(source);
+
+    const values = [
+      source.isBlocked,
+      source.blocked,
+      source.isBlockedByCurrentUser,
+      source.blockedByCurrentUser,
+      source.isBlockedByUser,
+      source.blockedByUser,
+      source.blockStatus,
+      source.blockedStatus,
+    ];
+    for (const value of values) {
+      const parsed = parseBlockedStatusValue(value);
+      if (parsed !== null) return parsed;
+    }
+
+    queue.push(source.data, source.chat, source.result);
+  }
+
+  return null;
 };
 
 const getStreamRoomId = (...sources) => {
@@ -399,6 +455,20 @@ const ChatBox = () => {
   const [timelineReady, setTimelineReady] = useState(false);
   const [pendingAttachment, setPendingAttachment] = useState(null);
   const [counselorAvatarFailed, setCounselorAvatarFailed] = useState(false);
+  // This consultant's block entry on this phone (utils/chatSafety): while
+  // blocked — and for anything sent during an earlier block — their messages
+  // are hidden here, since the server still delivers them.
+  const [blockEntry, setBlockEntry] = useState(null);
+  const [serverBlockedStatus, setServerBlockedStatus] = useState(null);
+  const [isBlockUpdating, setIsBlockUpdating] = useState(false);
+  const isBlocked = serverBlockedStatus ?? isBlockActive(blockEntry);
+  const isBlockedRef = useRef(isBlocked);
+  isBlockedRef.current = isBlocked;
+  // Fresh server block status (GET /api/chat/chat/{chatId}/block, shared with
+  // the website). Set further down, once the chat ids are known; resolves
+  // true / false, or null when the server couldn't be asked.
+  const refreshServerBlockRef = useRef(async () => null);
+  const blockedCallAlertRef = useRef(() => {});
   const [chatStatus, setChatStatus] = useState(null);
   const [deletingMessageId, setDeletingMessageId] = useState(null);
   // Track deleted message IDs persistently so they stay deleted across navigation/refresh
@@ -651,9 +721,11 @@ const ChatBox = () => {
     };
     return [...(messages || [])]
       .filter((item) => !item?.isCall)
+      // The consultant's messages sent while they were blocked never show.
+      .filter((item) => item?.sender === 'user' || !isHiddenByBlock(blockEntry, item?.fullTime || item?.createdAt || item?.timestamp))
       .sort((a, b) => getSortableTime(a) - getSortableTime(b))
       .reverse();
-  }, [messages]);
+  }, [messages, blockEntry]);
 
   // Scroll handling — identical model to the counselor screen (SMSInput).
   // While the user scrolls, remember whether they are near the newest message
@@ -781,6 +853,10 @@ const ChatBox = () => {
     }
   };
 
+  // Set by the conversation-safety code below: checks the messages the server
+  // returned still carry this patient's block notice (a cleared chat loses it).
+  const afterServerMessagesRef = useRef(null);
+
   // Fetch messages from API
   const fetchMessagesFromAPI = useCallback(async (silent = false) => {
     try {
@@ -797,6 +873,8 @@ const ChatBox = () => {
         response.data?.chat ||
         response.data?.data?.chat ||
         null;
+      const blockedStatus = resolveBlockedStatus(response.data, responseChat);
+      if (blockedStatus !== null) setServerBlockedStatus(blockedStatus);
       if (responseChat) {
         setCurrentChat((prev) => ({
           ...(prev || {}),
@@ -888,6 +966,7 @@ const ChatBox = () => {
           return [...filtered, ...keptPending];
         });
 
+        afterServerMessagesRef.current?.(transformedMessages);
         return transformedMessages;
       }
     } catch (error) {
@@ -1173,6 +1252,11 @@ const ChatBox = () => {
     }
   }, [getAuthToken, getChatIdForAPI, currentChat, messages]);
 
+  // Set by the conversation-safety code below: after the chat is cleared,
+  // re-posts the block notice if this consultant is blocked (clearing deleted
+  // it, and a consultant who hadn't seen it yet would no longer know).
+  const afterChatClearedRef = useRef(null);
+
   const deleteWholeChat = useCallback(async () => {
     const apiChatId = getChatIdForClearAPI();
     const localChatId = getChatIdForAPI();
@@ -1207,6 +1291,7 @@ const ChatBox = () => {
           setCallHistory([]);
           setNewMessage('');
           setChatStatus('active');
+          afterChatClearedRef.current?.();
 
           try {
             const savedChats = JSON.parse(
@@ -1414,8 +1499,18 @@ const ChatBox = () => {
     }
   }, [currentCounselor, getAuthToken, resolveCurrentUserId, resolveCounselorId]);
 
-  const handleVideoCall = useCallback(() => initiateVideoCall(), [initiateVideoCall]);
-  const handleVoiceCall = useCallback(() => initiateVoiceCall(), [initiateVoiceCall]);
+  // Ask the server right before calling — an unblock on the website must work
+  // at once, and a stale "blocked" on this phone must not stop the call.
+  const handleVideoCall = useCallback(async () => {
+    const fresh = await refreshServerBlockRef.current();
+    if (fresh ?? isBlockedRef.current) { blockedCallAlertRef.current(); return; }
+    initiateVideoCall();
+  }, [initiateVideoCall]);
+  const handleVoiceCall = useCallback(async () => {
+    const fresh = await refreshServerBlockRef.current();
+    if (fresh ?? isBlockedRef.current) { blockedCallAlertRef.current(); return; }
+    initiateVoiceCall();
+  }, [initiateVoiceCall]);
   
   const handleCloseModal = useCallback(() => {
     setIsVideoModalOpen(false);
@@ -1567,10 +1662,14 @@ const ChatBox = () => {
         const onConnect = () => {
           setIsSocketConnected(true);
           socket.emit("join-chat", { chatId: apiChatId });
+          // Reconnected: the block may have changed (e.g. on the website).
+          refreshServerBlockRef.current();
         };
 
         unsubscribers.push(await socketService.on('connect', onConnect));
         if (socket.connected) onConnect();
+        // A block / unblock (app or website) updates the chat on the server.
+        unsubscribers.push(await socketService.on('chats:updated', () => refreshServerBlockRef.current()));
         unsubscribers.push(await socketService.on('disconnect', () => setIsSocketConnected(false)));
 
         unsubscribers.push(await socketService.on('presence-update', ({ userId, isOnline, lastSeen }) => {
@@ -1758,9 +1857,201 @@ const ChatBox = () => {
   const counselorName = currentCounselor?.displayName || currentCounselor?.name || "Consultant";
   const counselorOnline = resolveOnlineStatus(currentCounselor);
   const counselorProfilePhoto = getProfilePhotoUrl(currentCounselor);
-  // Header shows a short handle (max 8 chars) so long names don't crowd the bar.
-  const counselorShortName =
-    counselorName.length > 8 ? `${counselorName.slice(0, 8)}…` : counselorName;
+  // Phones: the header shows a short handle (max 8 chars) so long names don't
+  // crowd the bar. Tablets / wide windows have room for the full name; the
+  // Text's numberOfLines={1} still ends it with "…" if it ever runs out.
+  const counselorShortName = windowWidth >= 600 || counselorName.length <= 8
+    ? counselorName
+    : `${counselorName.slice(0, 8)}…`;
+
+  // ── Conversation safety ────────────────────────────────────────────────
+  // Profile sheet (tap the consultant's name / photo), report to support by
+  // email, and server-backed block/unblock. A blocked consultant can't be
+  // messaged or called from this chat until unblocked.
+  const [showProfile, setShowProfile] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const safetyConsultantId = currentCounselor?.id?.toString() || currentCounselor?._id?.toString() || counselorId || '';
+
+  // A reused ChatBox screen must not carry the previous conversation's server
+  // status while the new chat is loading.
+  useEffect(() => {
+    setServerBlockedStatus(null);
+  }, [safetyConsultantId, chatId]);
+
+  // The server's status wins over this phone's saved copy, which is brought in
+  // line with it (that copy also hides messages / pushes and marks the chat
+  // list), so an unblock on the website lifts the block here too.
+  refreshServerBlockRef.current = async () => {
+    const apiChatId = getChatIdForAPI();
+    if (!apiChatId) return null;
+    try {
+      const { blockedByUser } = await fetchChatBlockStatus(apiChatId);
+      if (blockedByUser === null) return null;
+      setServerBlockedStatus(blockedByUser);
+      if (!blockedByUser) setCallError(null);
+      if (safetyConsultantId) {
+        const saved = await getBlockEntry(safetyConsultantId);
+        if (isBlockActive(saved) !== blockedByUser && (saved || blockedByUser)) {
+          const next = await setConsultantBlocked(safetyConsultantId, blockedByUser, {
+            name: counselorName,
+            chatIds: [apiChatId, chatId, chatMongoId, currentChat?.chatId, currentChat?._id, currentChat?.id],
+          });
+          setBlockEntry(next);
+        }
+      }
+      return blockedByUser;
+    } catch (error) {
+      console.warn('[Chat] block status check failed:', error?.response?.status || error?.message);
+      return null;
+    }
+  };
+
+  // On chat open, and whenever the app returns to the foreground.
+  useEffect(() => {
+    refreshServerBlockRef.current();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshServerBlockRef.current();
+    });
+    return () => sub.remove();
+  }, [safetyConsultantId, chatId, currentChat?.chatId]);
+
+  useEffect(() => {
+    let active = true;
+    getBlockEntry(safetyConsultantId).then(async (entry) => {
+      // A block saved before chat ids were kept: add this chat's ids so the
+      // chat list and pushes recognise it too (the block itself is unchanged).
+      if (isBlockActive(entry) && !(entry.chatIds || []).length) {
+        entry = await setConsultantBlocked(safetyConsultantId, true, {
+          chatIds: [getChatIdForAPI(), chatId, chatMongoId, currentChat?.chatId, currentChat?._id, currentChat?.id],
+        });
+      }
+      if (active) setBlockEntry(entry);
+    });
+    return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [safetyConsultantId, currentChat?.chatId]);
+
+  // No "typing…" from a blocked consultant either.
+  useEffect(() => {
+    if (isBlocked) setRemoteIsTyping(false);
+  }, [isBlocked, remoteIsTyping]);
+
+  // Block state now lives on the server; clearing messages must not recreate a
+  // block/unblock status as an ordinary chat message.
+  afterChatClearedRef.current = null;
+
+  afterServerMessagesRef.current = null;
+
+  const applyBlock = useCallback(async (blocked) => {
+    const apiChatId = getChatIdForAPI();
+    if (!safetyConsultantId || !apiChatId || isBlockUpdating) return false;
+
+    setIsBlockUpdating(true);
+    try {
+      const token = await getAuthToken();
+      const response = await axios.patch(
+        `${API_BASE_URL}/api/chat/chat/${encodeURIComponent(apiChatId)}/block`,
+        { blocked },
+        { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } },
+      );
+      // The mutation endpoint may return a top-level action status such as
+      // `status: "unblocked"`; unlike message refreshes, that status belongs to
+      // this block operation and is safe to consume.
+      const nextBlockedStatus =
+        resolveBlockedStatus(response.data) ??
+        parseBlockedStatusValue(response.data?.status) ??
+        parseBlockedStatusValue(response.data?.data?.status) ??
+        blocked;
+      const entry = await setConsultantBlocked(safetyConsultantId, nextBlockedStatus, {
+        name: counselorName,
+        // Every id this chat goes by, so the chat list and pushes match it too.
+        chatIds: [apiChatId, chatId, chatMongoId, currentChat?.chatId, currentChat?._id, currentChat?.id],
+      });
+
+      setServerBlockedStatus(nextBlockedStatus);
+      setBlockEntry(entry);
+      if (nextBlockedStatus) {
+        messageInputRef.current?.blur();
+        setNewMessage('');
+        setPendingAttachment(null);
+      } else {
+        // Remove any stale "call unavailable/blocked" error immediately so
+        // both voice and video actions are usable after a successful unblock.
+        setCallError(null);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Failed to update chat block status:', error?.response?.data || error);
+      Alert.alert(
+        blocked ? 'Could not block consultant' : 'Could not unblock consultant',
+        error?.response?.data?.message ||
+          error?.response?.data?.error ||
+          'Please check your connection and try again.',
+      );
+      return false;
+    } finally {
+      setIsBlockUpdating(false);
+    }
+  }, [safetyConsultantId, counselorName, chatId, chatMongoId, currentChat, getAuthToken, getChatIdForAPI, isBlockUpdating]);
+
+  const toggleBlock = useCallback(() => {
+    if (isBlockUpdating) return;
+    setShowOptions(false);
+    setShowProfile(false);
+    if (isBlocked) {
+      setConfirmState({
+        visible: true,
+        title: `Unblock ${counselorName}?`,
+        message: 'You will be able to message and call them again.',
+        destructive: false,
+        confirmText: 'Unblock',
+        onCancel: () => setConfirmState(s => ({ ...s, visible: false })),
+        onConfirm: async () => {
+          setConfirmState(s => ({ ...s, visible: false }));
+          await applyBlock(false);
+        },
+      });
+      return;
+    }
+    setConfirmState({
+      visible: true,
+      title: `Block ${counselorName}?`,
+      message: 'You won\'t be able to message or call them from this chat until you unblock. Your chat history stays. To tell our team what happened, use Report.',
+      destructive: true,
+      confirmText: 'Block',
+      onCancel: () => setConfirmState(s => ({ ...s, visible: false })),
+      onConfirm: async () => {
+        setConfirmState(s => ({ ...s, visible: false }));
+        await applyBlock(true);
+      },
+    });
+  }, [isBlocked, isBlockUpdating, counselorName, applyBlock]);
+
+  const openReport = useCallback(() => {
+    setShowOptions(false);
+    setShowProfile(false);
+    setShowReport(true);
+  }, []);
+
+  const submitReport = useCallback(async ({ reasonId, details, alsoBlock }) => {
+    await emailConsultantReport({
+      reasonId,
+      details,
+      consultant: { ...currentCounselor, id: safetyConsultantId, name: counselorName },
+      chatId: getChatIdForAPI() || '',
+      userId: resolveCurrentUserId() || '',
+      alsoBlocked: alsoBlock || isBlocked,
+    });
+    if (alsoBlock) await applyBlock(true);
+    setShowReport(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentCounselor, safetyConsultantId, counselorName, resolveCurrentUserId, isBlocked, applyBlock]);
+
+  const blockedCallAlert = useCallback(() => {
+    Alert.alert('Consultant blocked', `Unblock ${counselorName} to call them.`);
+  }, [counselorName]);
+  blockedCallAlertRef.current = blockedCallAlert;
 
   const renderCallItem = useCallback((item) => {
     const { isOutgoing, isAlert, statusLabel, durationText } = describeCall(item);
@@ -1824,6 +2115,26 @@ const ChatBox = () => {
 
   const renderMessage = useCallback(({ item }) => {
     if (item.isCall) return renderCallItem(item);
+
+    // The block / unblock notice this app posted for the consultant: a small
+    // centred note here, not a chat bubble.
+    const noticeKind = blockNoticeKind(item.text);
+    if (noticeKind && item.sender === 'user') {
+      return (
+        <View style={styles.blockNoticeRow}>
+          <View style={[styles.blockNoticeChip, noticeKind === 'unblocked' && styles.unblockNoticeChip]}>
+            <Ionicons
+              name={noticeKind === 'blocked' ? 'ban-outline' : 'lock-open-outline'}
+              size={13}
+              color={noticeKind === 'blocked' ? '#B91C1C' : PATIENT.primary}
+            />
+            <Text style={[styles.blockNoticeText, noticeKind === 'unblocked' && styles.unblockNoticeText]}>
+              {noticeKind === 'blocked' ? t('You blocked this consultant') : t('You unblocked this consultant')}
+            </Text>
+          </View>
+        </View>
+      );
+    }
 
     if (item.isDaySeparator) {
       return (
@@ -2021,15 +2332,16 @@ const ChatBox = () => {
               <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
                 <Ionicons name="arrow-back" size={22} color="#081625" />
               </TouchableOpacity>
-              <View style={styles.userDetails}>
-                {/* Tap the photo to see it full screen (initials have nothing to open). */}
-                <TouchableOpacity
-                  style={styles.profilePic}
-                  activeOpacity={0.8}
-                  disabled={!counselorProfilePhoto || counselorAvatarFailed}
-                  onPress={() => setZoomImageUrl(counselorProfilePhoto)}
-                  accessibilityLabel="View profile photo"
-                >
+              {/* Tap the consultant's photo or name for their profile (the
+                  photo opens full screen from there). */}
+              <TouchableOpacity
+                style={styles.userDetails}
+                activeOpacity={0.75}
+                onPress={() => setShowProfile(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${counselorName}'s profile`}
+              >
+                <View style={styles.profilePic}>
                   {counselorProfilePhoto && !counselorAvatarFailed ? (
                     <Image
                       source={{ uri: counselorProfilePhoto }}
@@ -2047,7 +2359,7 @@ const ChatBox = () => {
                     </LinearGradient>
                   )}
                   <View style={[styles.activeDot, counselorOnline ? styles.onlineDot : styles.offlineDot]} />
-                </TouchableOpacity>
+                </View>
                 <View style={styles.profileInfo}>
                   <Text style={styles.profileName} numberOfLines={1} ellipsizeMode="tail">
                     {counselorShortName}
@@ -2068,14 +2380,15 @@ const ChatBox = () => {
                     )}
                   </View>
                 </View>
-              </View>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.headerRight}>
-              <TouchableOpacity style={[styles.actionBtn, isInitiatingCall && styles.disabledBtn]} onPress={handleVideoCall} disabled={isInitiatingCall}>
+              {/* Blocked: the call buttons stay but are greyed and explain why. */}
+              <TouchableOpacity style={[styles.actionBtn, (isInitiatingCall || isBlocked) && styles.disabledBtn]} onPress={handleVideoCall} disabled={isInitiatingCall}>
                 <Ionicons name="videocam" size={21} color={PATIENT.primary} />
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.actionBtn, isInitiatingCall && styles.disabledBtn]} onPress={handleVoiceCall} disabled={isInitiatingCall}>
+              <TouchableOpacity style={[styles.actionBtn, (isInitiatingCall || isBlocked) && styles.disabledBtn]} onPress={handleVoiceCall} disabled={isInitiatingCall}>
                 <Ionicons name="call" size={19} color={PATIENT.primary} />
               </TouchableOpacity>
               <TouchableOpacity style={styles.actionBtn} onPress={() => setShowOptions(!showOptions)}>
@@ -2088,13 +2401,29 @@ const ChatBox = () => {
           <Modal transparent visible={showOptions} animationType="fade" onRequestClose={() => setShowOptions(false)}>
             <TouchableOpacity style={styles.optionsOverlay} activeOpacity={1} onPress={() => setShowOptions(false)}>
               <View style={styles.optionsMenu}>
+                <Text style={styles.optionSection}>{t('Conversation')}</Text>
+                <TouchableOpacity style={styles.optionItem} onPress={() => { setShowOptions(false); setShowProfile(true); }}>
+                  <Ionicons name="person-circle-outline" size={18} color="#526071" />
+                  <Text style={styles.optionText}>{t('View Profile')}</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.optionItem} onPress={() => { fetchMessagesFromAPI(); setShowOptions(false); }}>
                   <Ionicons name="refresh" size={18} color="#526071" />
                   <Text style={styles.optionText}>{t('Refresh Messages')}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.optionItem, styles.optionItemLast]} onPress={() => { setShowOptions(false); deleteWholeChat(); }}>
-                  <Ionicons name="trash-outline" size={18} color="#dc2626" />
-                  <Text style={[styles.optionText, styles.optionTextDanger]}>{t('Delete Chat')}</Text>
+                <TouchableOpacity style={styles.optionItem} onPress={() => { setShowOptions(false); deleteWholeChat(); }}>
+                  <Ionicons name="trash-outline" size={18} color="#526071" />
+                  <Text style={styles.optionText}>{t('Delete Chat')}</Text>
+                </TouchableOpacity>
+                <Text style={[styles.optionSection, styles.optionSectionGap]}>{t('Safety')}</Text>
+                <TouchableOpacity style={styles.optionItem} onPress={openReport}>
+                  <Ionicons name="flag-outline" size={18} color="#B45309" />
+                  <Text style={[styles.optionText, styles.optionTextWarn]}>{t('Report Consultant')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.optionItem, styles.optionItemLast]} onPress={toggleBlock}>
+                  <Ionicons name={isBlocked ? 'lock-open-outline' : 'ban-outline'} size={18} color={isBlocked ? PATIENT.primary : '#dc2626'} />
+                  <Text style={[styles.optionText, isBlocked ? styles.optionTextSafe : styles.optionTextDanger]}>
+                    {isBlocked ? t('Unblock Consultant') : t('Block Consultant')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             </TouchableOpacity>
@@ -2204,6 +2533,17 @@ const ChatBox = () => {
               paddingBottom: 8,
             },
           ]}>
+            {isBlocked ? (
+              <View style={styles.blockedBar}>
+                <Ionicons name="ban-outline" size={20} color="#DC2626" />
+                <Text style={styles.blockedBarText}>
+                  {t('You blocked')} <Text translate={false} style={styles.blockedBarBold}>{counselorName}</Text>. {t('Unblock to send messages or call.')}
+                </Text>
+                <TouchableOpacity style={styles.unblockBtn} onPress={toggleBlock} activeOpacity={0.85}>
+                  <Text style={styles.unblockBtnText}>{t('Unblock')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
             <View style={styles.inputAreaInner}>
             {pendingAttachment && (
               <View style={styles.attachmentPreview}>
@@ -2268,6 +2608,7 @@ const ChatBox = () => {
               </TouchableOpacity>
             </View>
             </View>
+            )}
           </View>
           <KeyboardSpacer insetsBottom={insets.bottom} />
         </View>
@@ -2293,6 +2634,29 @@ const ChatBox = () => {
         visible={!!zoomImageUrl}
         uri={zoomImageUrl}
         onClose={() => setZoomImageUrl(null)}
+      />
+
+      {/* Consultant profile (header tap) and the report form. One Modal at a
+          time: the profile closes before the photo viewer or report opens. */}
+      <ConsultantProfileSheet
+        visible={showProfile}
+        consultant={currentCounselor}
+        online={counselorOnline}
+        blocked={isBlocked}
+        onClose={() => setShowProfile(false)}
+        onViewPhoto={(uri) => {
+          setShowProfile(false);
+          if (uri) setZoomImageUrl(uri);
+        }}
+        onReport={openReport}
+        onToggleBlock={toggleBlock}
+      />
+      <ReportConsultantSheet
+        visible={showReport}
+        consultantName={counselorName}
+        alreadyBlocked={isBlocked}
+        onClose={() => setShowReport(false)}
+        onSubmit={submitReport}
       />
     </SafeAreaView>
   );
@@ -2479,13 +2843,29 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
     gap: 12,
     borderBottomWidth: 1,
     borderBottomColor: "#f2f4f6",
   },
   optionItemLast: {
     borderBottomWidth: 0,
+  },
+  // "Conversation" / "Safety" group labels in the ⋮ menu.
+  optionSection: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
+    color: "#94A3B8",
+  },
+  optionSectionGap: {
+    marginTop: 2,
+    borderTopWidth: 6,
+    borderTopColor: "#F8FAFC",
   },
   optionText: {
     fontSize: 14,
@@ -2495,6 +2875,73 @@ const styles = StyleSheet.create({
   optionTextDanger: {
     color: "#dc2626",
     fontWeight: "700",
+  },
+  optionTextWarn: {
+    color: "#B45309",
+    fontWeight: "700",
+  },
+  optionTextSafe: {
+    color: PATIENT.primary,
+    fontWeight: "700",
+  },
+  // Block / unblock notice in the thread (centred, not a bubble).
+  blockNoticeRow: {
+    alignItems: "center",
+    marginVertical: 8,
+  },
+  blockNoticeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#FEF2F2",
+  },
+  unblockNoticeChip: {
+    backgroundColor: "#E6F6EC",
+  },
+  blockNoticeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#B91C1C",
+  },
+  unblockNoticeText: {
+    color: PATIENT.primary,
+  },
+  // Shown in place of the composer while the consultant is blocked.
+  blockedBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+  },
+  blockedBarText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: "#7F1D1D",
+  },
+  blockedBarBold: {
+    fontWeight: "800",
+  },
+  unblockBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: PATIENT.primary,
+  },
+  unblockBtnText: {
+    fontSize: 13,
+    fontWeight: "800",
+    color: "#ffffff",
   },
   // Chat Status Banner
   chatStatusBanner: {

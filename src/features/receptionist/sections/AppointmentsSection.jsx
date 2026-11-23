@@ -4,17 +4,18 @@
 // re-read every 15s (and on the portal's pull-to-refresh); a receptionist may
 // cancel a booking nobody has started.
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TextInput from '../../../components/TranslatedTextInput';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateOfBirthPicker from '../../../components/common/DateOfBirthPicker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../../components/TranslatedText';
 import { ResponsiveGrid, useResponsiveLayout } from '../../../components/common/ResponsiveLayout';
 import {
-  AlertBox, AppointmentRow, Card, CardHeading, Empty, OptionSheet, PatientDetailsSheet, REC, RecButton, SelectField,
+  AlertBox, AppointmentRow, Card, CardHeading, Empty, PatientDetailsSheet, REC, RecButton, SelectField,
 } from '../receptionistUi';
 import { cancelStaffAppointment, apiError, fetchStaffAppointments } from '../receptionistApi';
-import { APPOINTMENT_STATUSES, appointmentStatuses, dateLabel, indiaToday, patientKey, statusLabel } from '../receptionistUtils';
+import { APPOINTMENT_STATUSES, DATE_FIELD_PLACEHOLDER, appointmentStatuses, dateLabel, ddmmyy, indiaToday, patientKey, statusLabel } from '../receptionistUtils';
 import ListPagination, { LIST_PAGE_SIZE } from '../components/ListPagination';
 import { translatePhrase } from '../../../hooks/useSmartT';
 
@@ -23,8 +24,78 @@ const toKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).pad
 
 // Quick choices in the Status list: today's date with any / completed status.
 const TODAY_OPTIONS = { today: 'Today', today_completed: "Today's completed" };
-const STATUS_OPTIONS = ['all', ...Object.keys(TODAY_OPTIONS), ...APPOINTMENT_STATUSES.filter((value) => value !== 'all')];
-const optionLabel = (value) => (value === 'all' ? 'All statuses' : TODAY_OPTIONS[value] || statusLabel(value));
+// No "All statuses" row: that is the default (nothing picked); the field's ✕
+// or the sheet's Clear goes back to it. Only the statuses the desk works with.
+const STATUS_ONLY = ['pending', 'in_progress', 'completed', 'canceled']
+  .filter((value) => APPOINTMENT_STATUSES.includes(value));
+const optionLabel = (value) => (value === 'all' ? 'Select Status' : TODAY_OPTIONS[value] || statusLabel(value));
+// Colour + icon per status for the status sheet.
+const STATUS_META = {
+  today: { icon: 'today-outline', color: '#2563EB' },
+  today_completed: { icon: 'checkmark-done-outline', color: '#15803D' },
+  completed: { icon: 'checkmark-circle-outline', color: '#15803D' },
+  pending: { icon: 'time-outline', color: '#B45309' },
+  confirmed: { icon: 'checkmark-outline', color: '#2563EB' },
+  booked: { icon: 'bookmark-outline', color: '#4F46E5' },
+  waiting: { icon: 'hourglass-outline', color: '#D97706' },
+  called: { icon: 'megaphone-outline', color: '#0284C7' },
+  in_progress: { icon: 'medkit-outline', color: '#0F766E' },
+  canceled: { icon: 'close-circle-outline', color: '#DC2626' },
+  rejected: { icon: 'ban-outline', color: '#B91C1C' },
+  skipped: { icon: 'play-skip-forward-outline', color: '#64748B' },
+  no_show: { icon: 'person-remove-outline', color: '#9333EA' },
+};
+
+// Status picker: quick filters, then every appointment status, each with its
+// colour and icon; Clear returns to "any status".
+function StatusSheet({ visible, value, onSelect, onClose }) {
+  const insets = useSafeAreaInsets();
+  const renderOption = (key) => {
+    const meta = STATUS_META[key] || { icon: 'ellipse-outline', color: REC.muted };
+    const active = value === key;
+    return (
+      <Pressable
+        key={key}
+        style={[s.statusOption, active && s.statusOptionActive]}
+        onPress={() => { onSelect(key); onClose(); }}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+      >
+        <View style={[s.statusIcon, { backgroundColor: `${meta.color}14` }]}>
+          <Ionicons name={meta.icon} size={16} color={meta.color} />
+        </View>
+        <Text translate={false} style={[s.statusOptionText, active && s.statusOptionTextActive]} numberOfLines={1}>
+          {optionLabel(key)}
+        </Text>
+        <Ionicons
+          name={active ? 'checkmark-circle' : 'ellipse-outline'}
+          size={20}
+          color={active ? REC.primary : '#CBD5E1'}
+        />
+      </Pressable>
+    );
+  };
+  return (
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <Pressable style={s.statusOverlay} onPress={onClose}>
+        <Pressable style={[s.statusSheet, { paddingBottom: 18 + insets.bottom }]} onPress={() => {}}>
+          <View style={s.statusHandle} />
+          <View style={s.statusHead}>
+            <Text style={s.statusTitle}>Filter by status</Text>
+            {value !== 'all' && (
+              <Pressable onPress={() => { onSelect('all'); onClose(); }} hitSlop={8} accessibilityRole="button">
+                <Text style={s.statusClear}>Clear</Text>
+              </Pressable>
+            )}
+          </View>
+          <ScrollView style={s.statusList} showsVerticalScrollIndicator={false}>
+            <View style={s.statusGrid}>{STATUS_ONLY.map(renderOption)}</View>
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
 // The filters as the API takes them ("Today" → today's from / to dates).
 const toQuery = (filters) => {
   if (!TODAY_OPTIONS[filters.status]) return filters;
@@ -33,7 +104,12 @@ const toQuery = (filters) => {
 };
 
 export default function AppointmentsSection({ clinicId, canCancel, refreshKey }) {
-  const { isWide } = useResponsiveLayout();
+  // gutter: same side margin as Home (24 on tablets, 14 on phones).
+  const { isWide, gutter } = useResponsiveLayout();
+  // Height of the free area under the search bar (screen minus top bar, page
+  // title + search, and bottom tabs), so the empty message sits in its middle.
+  const { height: windowHeight } = useWindowDimensions();
+  const emptyHeight = Math.max(260, windowHeight - 360);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [today, setToday] = useState(indiaToday);
   // Expire yesterday at India midnight, including while offline. On resume,
@@ -191,7 +267,9 @@ ${row.patientName}`, [
   };
 
   return (
-    <Card>
+    // A plain page, not a bordered box: the empty state used to sit inside a
+    // card that ended right under it.
+    <Card style={[s.page, { paddingHorizontal: gutter }]}>
       <CardHeading
         title="All appointments"
         right={filtersActive ? (
@@ -209,7 +287,7 @@ ${row.patientName}`, [
             value={search}
             onChangeText={setSearch}
             style={s.searchInput}
-            placeholder="Search patient, phone or token..."
+            placeholder="Search patient name or phone"
             placeholderTextColor="#94A3B8"
           />
           {!!search && (
@@ -275,7 +353,7 @@ ${row.patientName}`, [
             <SelectField
               label="Start date"
               icon="calendar-outline"
-              valueLabel={filters.from ? dateLabel(filters.from) : 'Any date'}
+              valueLabel={filters.from ? ddmmyy(filters.from) : DATE_FIELD_PLACEHOLDER}
               active={Boolean(filters.from)}
               onPress={() => setPicker('from')}
               onClear={() => update('from', '')}
@@ -285,7 +363,7 @@ ${row.patientName}`, [
             <SelectField
               label="End date"
               icon="calendar-outline"
-              valueLabel={filters.to ? dateLabel(filters.to) : 'Any date'}
+              valueLabel={filters.to ? ddmmyy(filters.to) : DATE_FIELD_PLACEHOLDER}
               active={Boolean(filters.to)}
               onPress={() => setPicker('to')}
               onClear={() => update('to', '')}
@@ -312,10 +390,13 @@ ${row.patientName}`, [
         <View style={s.loading}><ActivityIndicator color={REC.primary} /><Text style={s.muted}>Loading appointments...</Text></View>
       ) : data && (
         <>
-          <View style={s.summary}>
-            <Text translate={false} style={s.count}>{allRows.length} appointments</Text>
-            <Text translate={false} style={s.count}>{completed} completed</Text>
-          </View>
+          {/* Counts only when there is something to count (the empty state says it). */}
+          {allRows.length > 0 && (
+            <View style={s.summary}>
+              <Text translate={false} style={s.count}>{allRows.length} appointments</Text>
+              <Text translate={false} style={s.count}>{completed} completed</Text>
+            </View>
+          )}
           {appointmentRows.length ? <ResponsiveGrid minItemWidth={350} maxColumns={2}>{appointmentRows.map((row) => (
             <AppointmentRow
               key={patientKey(row)}
@@ -325,24 +406,28 @@ ${row.patientName}`, [
               onCancel={canCancel ? cancelAppointment : undefined}
               cancelBusy={cancelBusy}
             />
-          ))}</ResponsiveGrid> : <Empty title="No matching appointments" description="Only today and upcoming appointments are shown. Adjust your status, date or search filters." />}
+          ))}</ResponsiveGrid> : (filtersActive
+            ? <Empty style={[s.emptyLow, { minHeight: emptyHeight }]} icon="search-outline" title="No appointments match your filters" description="Try another status, date or search, or clear the filters to see all appointments." />
+            : <Empty style={[s.emptyLow, { minHeight: emptyHeight }]} icon="calendar-outline" title="No appointments yet" description="Today's and upcoming appointments will appear here as soon as they are booked." />)}
           <ListPagination page={currentPage} total={allRows.length} onPageChange={changePage} disabled={loading} />
         </>
       )}
 
+      {/* App calendar with Month / Year dropdowns (the stock dialog has none). */}
       {(picker === 'from' || picker === 'to') && (
-        <DateTimePicker
+        <DateOfBirthPicker
           value={filters[picker] ? new Date(`${filters[picker]}T00:00:00`) : new Date()}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'inline' : 'default'}
+          title={picker === 'from' ? 'From date' : 'To date'}
+          accentColor="#12756D"
+          minimumDate={new Date(new Date().getFullYear() - 5, 0, 1)}
+          maximumDate={new Date(new Date().getFullYear() + 2, 11, 31)}
           onChange={onPickDate}
+          onClose={() => setPicker(null)}
         />
       )}
-      <OptionSheet
+      <StatusSheet
         visible={picker === 'status'}
-        title="Status"
         value={filters.status}
-        options={STATUS_OPTIONS.map((value) => ({ value, label: optionLabel(value) }))}
         onSelect={(value) => update('status', value)}
         onClose={() => setPicker(null)}
       />
@@ -381,6 +466,24 @@ const s = StyleSheet.create({
   filterPanelHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   filterPanelTitle: { fontSize: 14, fontWeight: '800', color: REC.ink },
   panelActions: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  page: { borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent', paddingTop: 4, marginBottom: 0 },
+  // The empty state sits lower, near the middle of the free space.
+  // Centred in the free space between the search bar and the bottom tabs.
+  emptyLow: { paddingTop: 0, paddingBottom: 0, justifyContent: 'center' },
+  statusOverlay: { flex: 1, backgroundColor: 'rgba(32,50,72,0.5)', justifyContent: 'flex-end' },
+  statusSheet: { width: '100%', maxWidth: 720, alignSelf: 'center', backgroundColor: '#FFFFFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 10, maxHeight: '82%' },
+  statusHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#D0D5DD', alignSelf: 'center', marginBottom: 12 },
+  statusHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  statusTitle: { fontSize: 17, fontWeight: '800', color: REC.ink },
+  statusClear: { fontSize: 14, fontWeight: '700', color: REC.primary },
+  statusList: { flexGrow: 0 },
+  statusGroup: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: REC.muted, marginTop: 14, marginBottom: 8 },
+  statusGrid: { gap: 8, marginTop: 12 },
+  statusOption: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: '#EDF0F4', backgroundColor: '#FFFFFF' },
+  statusOptionActive: { borderColor: REC.primary, backgroundColor: '#ECF7F5' },
+  statusIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  statusOptionText: { flex: 1, fontSize: 14.5, fontWeight: '600', color: REC.ink },
+  statusOptionTextActive: { color: REC.primary, fontWeight: '800' },
   filters: { marginBottom: 2 },
   clear: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
   clearText: { fontSize: 12.5, fontWeight: '700', color: '#B42318' },

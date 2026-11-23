@@ -1,11 +1,4 @@
-// Doctor's appointment list (web AppointmentList layout): All / Online /
-// Walk-in tabs with counts, date filter, summary cards (total, online, walk-in,
-// average consultation time) and one card per appointment with a clear
-// Online / Walk-in type badge and the patient's photo + basic info.
-//
-// Data: loadDoctorAppointmentFeed — GET /api/appointments (+ completed) and
-// GET /api/walkin-appointments for this doctor, merged. Delete goes to the
-// matching table (getAppointmentApiPath).
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';

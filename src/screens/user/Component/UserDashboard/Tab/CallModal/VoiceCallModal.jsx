@@ -21,7 +21,8 @@ import useRingtone from '../../../../../../hooks/useRingtone';
 import { useScreenshotPreventModal } from '../../../../../../utils/useScreenshotPrevent';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import toImageUri from '../../../../../../utils/imageUri';
-import { joinStreamCall } from './streamCallUtils';
+import { isAcceptedCallStatus, joinStreamCall } from './streamCallUtils';
+import useCallAcceptedSignal from './useCallAcceptedSignal';
 
 import {
   StreamVideo,
@@ -29,7 +30,11 @@ import {
   StreamCall,
   useCallStateHooks,
   CallingState,
+  hasAudio,
 } from '@stream-io/video-react-native-sdk';
+
+// How long the other side may drop out of the room before it counts as hung up.
+const REMOTE_REJOIN_GRACE_MS = 6000;
 
 // Blends two hex colours; used to spread a gradient across the waveform bars,
 // which are separate Views and so can't share one LinearGradient.
@@ -70,7 +75,7 @@ const resolveCallDisplayName = (callData, isCounselor) => {
 // ─── Audio call UI (inside StreamCall context) ────────────────────────────────
 // onLocalHangup: user pressed end button (sends call.end() to kill for both sides)
 // onRemoteEnded: remote side already ended, just cleanup locally
-const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePic, isCounselor, isOutgoing }) => {
+const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePic, isCounselor, isOutgoing, remoteAccepted = false }) => {
   // `t` is the call theme in this file, so the translator is bound as `tr`.
   const { t: tr } = useLanguageRender();
   const {
@@ -118,6 +123,8 @@ const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePi
   // Both sides are considered "in call" only when locally joined AND the remote
   // side is present in the room
   const isInCall = isJoined && hasRemote;
+  // The other side turned their microphone off (no published audio track).
+  const remoteMuted = isInCall && !hasAudio(remoteParticipants[0]);
 
   useEffect(() => {
     if (hasRemote) everHadRemoteRef.current = true;
@@ -249,11 +256,16 @@ const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePi
   // Stream "call.ended" events tear down the local state. If that doesn't fire
   // (admin-only end()), this catches it: once the remote was here and is now
   // gone, the other side hung up — leave too.
+  // A short drop (web tab reconnecting, network blip) gets REMOTE_REJOIN_GRACE_MS
+  // to come back before it counts as a hang-up.
   useEffect(() => {
-    if (everHadRemoteRef.current && !hasRemote && !endedRef.current && isJoined) {
+    if (!everHadRemoteRef.current || hasRemote || endedRef.current || !isJoined) return undefined;
+    const timer = setTimeout(() => {
+      if (endedRef.current) return;
       endedRef.current = true;
       onRemoteEnded();
-    }
+    }, REMOTE_REJOIN_GRACE_MS);
+    return () => clearTimeout(timer);
   }, [hasRemote, isJoined, onRemoteEnded]);
 
   useEffect(() => {
@@ -263,12 +275,14 @@ const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePi
     }
   }, [isEnded, onRemoteEnded]);
 
-  // Outgoing side only: ringback until the callee actually shows up (hasRemote).
-  // Stops as soon as remote participant joins.
+  // Outgoing side only: ringback until the callee FIRST shows up (hasRemote) —
+  // never again once connected. It used to restart when the other side dropped
+  // for a moment and kept ringing after the call screen closed.
   useEffect(() => {
     if (!isOutgoing) return;
 
-    const isWaiting = !hasRemote && !isEnded;
+    // Accepted on the server = stop ringing now, even before the media joins.
+    const isWaiting = !hasRemote && !isEnded && !everHadRemoteRef.current && !endedRef.current && !remoteAccepted;
 
     if (isWaiting && !ringingRef.current) {
       ringingRef.current = true;
@@ -277,7 +291,15 @@ const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePi
       ringingRef.current = false;
       stopRinging();
     }
-  }, [hasRemote, isEnded, isOutgoing, startRinging, stopRinging]);
+  }, [hasRemote, isEnded, isOutgoing, remoteAccepted, startRinging, stopRinging]);
+
+  // Leaving the call screen always silences the ringback.
+  useEffect(() => () => {
+    if (ringingRef.current) {
+      ringingRef.current = false;
+      stopRinging();
+    }
+  }, [stopRinging]);
 
   const toggleMute = async () => {
     try {
@@ -337,6 +359,16 @@ const AudioCallUI = ({ onLocalHangup, onRemoteEnded, callerName, callerProfilePi
         </View>
 
         <Text style={[styles.callerName, { color: t.brand }]} numberOfLines={1}>{displayName}</Text>
+
+        {/* WhatsApp-style mute status: the other side muted, or you did. */}
+        {isConnected && (remoteMuted || isMute) && (
+          <View style={styles.mutedPill}>
+            <Ionicons name="mic-off" size={13} color="#B91C1C" />
+            <Text style={styles.mutedPillText}>
+              {remoteMuted ? tr('Muted') : tr('You are muted')}
+            </Text>
+          </View>
+        )}
 
         <View style={styles.timerRow}>
           {isConnecting ? (
@@ -503,6 +535,15 @@ const VoiceCallModal = ({ isOpen, onClose, callData, currentUser, onEndCall }) =
   const [call, setCall] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // The other side accepted (server status) — stops the caller's ringback.
+  const [remoteAccepted, setRemoteAccepted] = useState(false);
+  useEffect(() => { setRemoteAccepted(false); }, [callData?.callId]);
+  // Instant: the server's socket event when the other side accepts.
+  useCallAcceptedSignal({
+    active: Boolean(isOpen) && callData?.isIncoming !== true,
+    callId: callData?.callId,
+    onAccepted: () => setRemoteAccepted(true),
+  });
 
   const callRef = useRef(null);
   const clientRef = useRef(null);
@@ -703,14 +744,21 @@ const VoiceCallModal = ({ isOpen, onClose, callData, currentUser, onEndCall }) =
         setCall(streamCall);
         setLoading(false);
 
-        // Poll backend every 2s — if the other side ended the call, close this modal.
-        // Faster polling keeps the gap between hangup and the other side closing short.
+        // Poll the backend — every 1s while ringing (so the ringback stops as
+        // soon as the other side accepts), every 2s once accepted — and close
+        // this modal if the other side ended the call.
+        let tick = 0;
+        let acceptedSeen = false;
         const pollInterval = setInterval(async () => {
           if (cancelledRef.current) { clearInterval(pollInterval); return; }
+          tick += 1;
+          if (acceptedSeen && tick % 2) return;
           try {
             const tok = (await AsyncStorage.getItem('accessToken')) || (await AsyncStorage.getItem('token'));
             const res = await axios.get(`${API_BASE_URL}/api/video/calls/${callData.callId}/details`, {
               headers: { Authorization: `Bearer ${tok}` },
+              // Same as the web / doctor poll: who is asking.
+              params: { userId: callData.currentUserId, userType: callData.currentUserType },
             });
             const status = (
               res.data?.call?.status ||
@@ -718,6 +766,10 @@ const VoiceCallModal = ({ isOpen, onClose, callData, currentUser, onEndCall }) =
               res.data?.data?.status ||
               ''
             ).toLowerCase();
+            if (!acceptedSeen && isAcceptedCallStatus(status)) {
+              acceptedSeen = true;
+              if (!cancelledRef.current) setRemoteAccepted(true);
+            }
             if (
               status === 'ended' ||
               status === 'rejected' ||
@@ -730,7 +782,7 @@ const VoiceCallModal = ({ isOpen, onClose, callData, currentUser, onEndCall }) =
               if (!cancelledRef.current) handleCloseRef.current?.(false);
             }
           } catch (_) {}
-        }, 2000);
+        }, 1000);
 
         cancelledRef._pollInterval = pollInterval;
 
@@ -825,6 +877,7 @@ const VoiceCallModal = ({ isOpen, onClose, callData, currentUser, onEndCall }) =
                   callerProfilePic={callerProfilePic}
                   isOutgoing={callData?.isIncoming !== true}
                   isCounselor={isCounselorView}
+                  remoteAccepted={remoteAccepted}
                 />
               </StreamCall>
             </StreamVideo>
@@ -963,6 +1016,17 @@ const styles = StyleSheet.create({
     maxWidth: '82%',
     textAlign: 'center',
   },
+  mutedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#FEE2E2',
+  },
+  mutedPillText: { color: '#B91C1C', fontSize: 13, fontWeight: '700' },
   timerRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Dimensions, Keyboard, Platform, View } from 'react-native';
 import { getKeyboardCoverage, MIN_REAL_KEYBOARD_DP } from '../../utils/keyboardCoverage';
 import { getKeyboardEventHeight, getKeyboardLift } from '../../utils/keyboardLift';
+import { addNativeKeyboardListener, getNativeKeyboardTop, isSettledKeyboard } from '../../utils/nativeKeyboard';
 
 // Space under a chat composer for the Android keyboard. The app runs
 // edge-to-edge, so Android does not shrink the window and the keyboard would
@@ -78,7 +79,8 @@ export default function KeyboardSpacer({ insetsBottom = 0 }) {
     };
     const show = Keyboard.addListener('keyboardDidShow', (event) => {
       clearTimers();
-      const keyboardTop = keyboardTopOnScreen(event);
+      // The native module's settled value beats RN's one-off (often mid-slide) report.
+      const keyboardTop = getNativeKeyboardTop() ?? keyboardTopOnScreen(event);
       keyboardTopRef.current = keyboardTop;
       const restTop = restTopRef.current;
       if (restTop != null) {
@@ -94,10 +96,18 @@ export default function KeyboardSpacer({ insetsBottom = 0 }) {
       keyboardTopRef.current = null;
       apply(0);
     });
+    // Settled keyboard position from Android (after the slide-in, and when its
+    // height changes while open): re-align the composer to it.
+    const removeNative = addNativeKeyboardListener((frame) => {
+      if (keyboardTopRef.current == null || !isSettledKeyboard(frame)) return;
+      keyboardTopRef.current = frame.top;
+      settle();
+    });
     return () => {
       clearTimers();
       show.remove();
       hide.remove();
+      removeNative();
     };
   }, [insetsBottom]);
 

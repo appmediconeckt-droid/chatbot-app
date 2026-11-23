@@ -1,7 +1,3 @@
-// Same live-timing helpers as the web (Tab/Counselor/tokenTiming.js).
-// The backend rounds timing differences to whole minutes. Round clock cards
-// the same way so 14:15 + 4 min late displays 14:19, even for a 14:18:40 ETA.
-// This changes presentation only; actual and estimated timestamps stay intact.
 export const getTokenDisplayTime = (value) => {
   if (value == null || value === '') return null;
   const timestamp = new Date(value).getTime();

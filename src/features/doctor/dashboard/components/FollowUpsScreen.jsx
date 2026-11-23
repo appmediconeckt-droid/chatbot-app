@@ -1,7 +1,4 @@
-// Ported from MediconecktApp's FollowUpsScreen. Same data + actions as the web
-// Follow-Up/FollowUp.jsx: patients from GET /api/appointments?doctor_id, rows
-// from GET /api/followups?doctor_id, status changes / edits via PUT, delete
-// via DELETE { doctor_id }, plus the web's status / type / search filters.
+
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,7 +21,7 @@ import {
   loadFollowUpsForDoctor,
   normalizeDateInput,
   updateFollowUp,
-} from '../api/doctorFollowUps';
+} from '../api/doctorFollowUps';
 import displayLocale from '../../../../utils/displayLocale';
 
 // One palette for the whole screen: teal brand + semantic status colors.
@@ -78,8 +75,6 @@ const toCard = (fu) => {
 };
 
 export default function FollowUpsScreen({ onBack }) {
-  // Bottom sheets live in Modals, which draw under the system navigation
-  // bar (edge-to-edge) — pad them by its height so their last row stays visible.
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const [doctor, setDoctor] = useState(null);
@@ -92,12 +87,13 @@ export default function FollowUpsScreen({ onBack }) {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [buttonRefreshing, setButtonRefreshing] = useState(false);
   const [apiError, setApiError] = useState('');
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [busy, setBusy] = useState(false);
-  // The follow-up whose ⋮ actions sheet is open.
+  // The follow-up whose ⋮ actions sheet is open. 
   const [actionFor, setActionFor] = useState(null);
 
   useEffect(() => { getCurrentDoctor().then(setDoctor); }, []);
@@ -248,13 +244,30 @@ export default function FollowUpsScreen({ onBack }) {
               <Text style={s.heroLabel}>Total follow-ups</Text>
               <Text style={s.heroValue}>{followUps.length}</Text>
             </View>
-            <View style={s.heroIcon}><AppIcon name="refresh" size={22} color="#FFF" strokeWidth={2} /></View>
+            {/* Refresh: re-reads the follow-ups (it used to be only an icon). */}
+            <Pressable
+              onPress={() => {
+                if (buttonRefreshing) return;
+                // Own spinner on the button only — not the pull-down spinner.
+                setButtonRefreshing(true);
+                loadData().finally(() => setButtonRefreshing(false));
+              }}
+              disabled={buttonRefreshing}
+              style={({ pressed }) => [s.heroIcon, pressed && s.pressed]}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh follow-ups"
+            >
+              {buttonRefreshing
+                ? <ActivityIndicator size="small" color="#FFFFFF" />
+                : <AppIcon name="refresh" size={22} color="#FFF" strokeWidth={2} />}
+            </Pressable>
           </View>
           <View style={s.heroStats}>
-            <HeroStat label="Due today" value={dueToday} onPress={() => setFilterStatus('all')} />
-            <HeroStat label="Pending" value={pendingCount} onPress={() => setFilterStatus('pending')} />
-            <HeroStat label="Overdue" value={overdueCount} onPress={() => setFilterStatus('all')} />
-            <HeroStat label="Completed" value={completedCount} onPress={() => setFilterStatus('completed')} />
+            <HeroStat label="Due today" value={dueToday} />
+            <HeroStat label="Pending" value={pendingCount} />
+            <HeroStat label="Overdue" value={overdueCount} />
+            <HeroStat label="Completed" value={completedCount} />
           </View>
         </LinearGradient>
 
@@ -445,12 +458,13 @@ function FilterDropdown({ label, value, dotColor, active, onPress }) {
   );
 }
 
-function HeroStat({ label, value, onPress }) {
+// Count only — not tappable (the Status filter below does the filtering).
+function HeroStat({ label, value }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.heroStat, pressed && s.pressed]}>
+    <View style={s.heroStat}>
       <Text translate={false} style={s.heroStatValue}>{value}</Text>
       <Text style={s.heroStatLabel} numberOfLines={1}>{label}</Text>
-    </Pressable>
+    </View>
   );
 }
 

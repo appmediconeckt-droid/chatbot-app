@@ -1,16 +1,3 @@
-// Distance / "nearby" helpers shared by the appointment and chat directories.
-// ---------------------------------------------------------------------------
-// "Nearby" used to be a fake search keyword (`counselor.location ? 'nearby' : ''`)
-// that matched any professional with any location string, so it never had
-// anything to do with where the user actually was. These helpers do it properly,
-// from the coordinates both sides already store:
-//
-//   user         -> getCachedLocationSummary().coordinates   (locationHelper)
-//   professional -> locationData.current.coordinates          (/api/auth/counsellors)
-//
-// Both arrive as GeoJSON [longitude, latitude], so every read goes through
-// toCoords() rather than assuming an order.
-// ---------------------------------------------------------------------------
 
 export const NEARBY_RADIUS_KM = 25;
 

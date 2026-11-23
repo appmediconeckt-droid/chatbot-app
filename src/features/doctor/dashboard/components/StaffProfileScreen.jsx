@@ -1,7 +1,4 @@
-// Staff Profile — opened by tapping a staff card in Staff Management.
-// Current Schedule shows the staff member's shift (web shift field); Assign
-// Shift saves a new one with PUT /api/staff/:id. Edit Profile hands off to
-// StaffEditProfileScreen via onEdit.
+
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,8 +16,7 @@ const formatLongDate = (isoDate) => {
 };
 
 export default function StaffProfileScreen({ member, onBack, onEdit, onUpdated }) {
-  // Bottom sheets live in Modals, which draw under the system navigation
-  // bar (edge-to-edge) — pad them by its height so their last row stays visible.
+
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const isActive = member.status === 'Active';
