@@ -14,7 +14,6 @@ export const getDoctorCallerId = async () => {
     const id = pickFirst(user?._id, user?.id, user?.user?._id, user?.user?.id);
     if (id) return String(id);
   } catch {
-    // fall through to the plain id key
   }
   const stored = await AsyncStorage.getItem('userId');
   return stored ? String(stored) : null;
@@ -43,9 +42,7 @@ export async function startDirectCall({ patientId, patientName, mode }) {
       socketId: socket.id,
     }, { timeout: 20000 }));
   } catch (error) {
-    // A retry after a lost answer finds the request already ringing: carry on
-    // with it instead of leaving the patient ringing while the doctor sees an
-    // error (web startCall).
+    
     const pending = error?.response?.data;
     if (pending?.callId && pending.status === 'pending') data = { ...pending, success: true };
     else if (['ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)) throw new Error('The call server did not respond in time. Please retry.');

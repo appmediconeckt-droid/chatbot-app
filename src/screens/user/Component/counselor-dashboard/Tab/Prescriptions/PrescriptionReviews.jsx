@@ -422,6 +422,7 @@ export default function PrescriptionReviews({ onClose } = {}) {
   }, []);
 
   const openApprove = async (item) => {
+    if (item?.verificationStatus === 'rejected') return; // rejection is final
     setSignedFile(null);
     setApproving(item);
     // Re-read the profile signature: it may have been set or changed in the
@@ -709,16 +710,19 @@ export default function PrescriptionReviews({ onClose } = {}) {
                       <Ionicons name="eye-outline" size={16} color="#1D4ED8" />
                       <Text style={[s.rvActionText, { color: '#1D4ED8' }]}>View</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                      disabled={!canReview || workingId === id || isVerified}
-                      style={[s.rvAction, s.rvActionApprove, (!canReview || isVerified) && s.disabled]}
-                      onPress={() => openApprove(item)}
-                    >
-                      <Ionicons name="checkmark-circle-outline" size={16} color="#166534" />
-                      <Text style={[s.rvActionText, { color: '#166534' }]}>
-                        {isVerified ? 'Approved' : 'Approve'}
-                      </Text>
-                    </TouchableOpacity>
+                    {/* Rejection is final: a rejected prescription offers no Approve. */}
+                    {!isRejected && (
+                      <TouchableOpacity
+                        disabled={!canReview || workingId === id || isVerified}
+                        style={[s.rvAction, s.rvActionApprove, (!canReview || isVerified) && s.disabled]}
+                        onPress={() => openApprove(item)}
+                      >
+                        <Ionicons name="checkmark-circle-outline" size={16} color="#166534" />
+                        <Text style={[s.rvActionText, { color: '#166534' }]}>
+                          {isVerified ? 'Approved' : 'Approve'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       disabled={rejectLocked || workingId === id}
                       style={[s.rvAction, s.rvActionReject, rejectLocked && s.disabled]}

@@ -71,8 +71,8 @@ import {
   isCompletedToday,
   isDoctorInProgressAppointment,
   isDoctorPendingAppointment,
-  isScheduledToday,
-  isTodayAppointment,
+  isBookedForQueueDays,
+  isQueueAppointment,
   loadDoctorAppointmentFeed,
   loadDoctorFollowUps,
   normalizeAppointmentStatus,
@@ -645,6 +645,35 @@ export default function DoctorDashboard({ navigation, route }) {
   const [completedAll, setCompletedAll] = useState([]);
   const fetchInFlightRef = useRef(false);
   const skippedAppointmentIdsRef = useRef(new Set());
+  // Patients moved to Next are also kept on the device for the day. Held only
+  // in memory, they were lost whenever the dashboard remounted (app killed in
+  // the background, re-login …) and the next poll put them back in Pending
+  // whenever the server's copy still read pending.
+  const skippedLoadRef = useRef({ doctorId: null, promise: null });
+  const skippedStorageKey = (id) => `doctorSkippedQueue:${id}`;
+  const persistSkippedIds = useCallback((id) => {
+    if (!id) return;
+    AsyncStorage.setItem(skippedStorageKey(id), JSON.stringify({
+      day: formatLocalDateKey(),
+      ids: [...skippedAppointmentIdsRef.current],
+    })).catch(() => {});
+  }, []);
+  const ensureSkippedIdsLoaded = useCallback((id) => {
+    if (!id) return Promise.resolve();
+    if (skippedLoadRef.current.doctorId === id && skippedLoadRef.current.promise) {
+      return skippedLoadRef.current.promise;
+    }
+    const promise = AsyncStorage.getItem(skippedStorageKey(id))
+      .then((raw) => {
+        const saved = raw ? JSON.parse(raw) : null;
+        if (saved?.day === formatLocalDateKey() && Array.isArray(saved.ids)) {
+          saved.ids.forEach((skipId) => skippedAppointmentIdsRef.current.add(skipId));
+        }
+      })
+      .catch(() => {});
+    skippedLoadRef.current = { doctorId: id, promise };
+    return promise;
+  }, []);
   const savedVitalsRef = useRef(new Map());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -656,7 +685,8 @@ export default function DoctorDashboard({ navigation, route }) {
   const [vitalsOpen, setVitalsOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const doctorAvailability = useDoctorAvailability(doctorId);
-  // Today's cancelled / no-show appointments. The server decides these now
+  // Cancelled / no-show appointments booked for today or yesterday (the
+  // server's 24-hour auto-cancel closes yesterday's). The server decides these now
   // (web: "queue membership is determined by server status, never session
   // time") — the app no longer cancels anyone on its own.
   const [cancelledToday, setCancelledToday] = useState([]);
@@ -762,6 +792,7 @@ export default function DoctorDashboard({ navigation, route }) {
     if (!silent) setLoading(true);
     setError(null);
     try {
+      await ensureSkippedIdsLoaded(doctorId);
       const list = await loadDoctorAppointmentFeed(doctorId);
       // Local alert (with sound) for bookings that arrived since the last refresh.
       alertNewBookings({
@@ -778,16 +809,18 @@ export default function DoctorDashboard({ navigation, route }) {
           }),
       }).catch((error) => console.warn('[Alerts] new booking check failed:', error?.message));
       const liveAppointmentList = list
-        // Today's pending appointments stay in the queue even after their
-        // slot time has passed — the doctor can still see a late patient.
+        // Today's and yesterday's open appointments stay in the queue even
+        // after their slot time has passed — the doctor can still see a late
+        // patient, and yesterday's stay until the server's 24-hour auto-cancel.
         .filter((apt) =>
-          isTodayAppointment(apt) &&
+          isQueueAppointment(apt) &&
           ['pending', 'confirmed', 'in-progress', 'skipped'].includes(normalizeAppointmentStatus(apt)))
         .map((apt) => formatAppointment(apt))
         .map((appt) => {
           if (!skippedAppointmentIdsRef.current.has(appt.id)) return appt;
           if (['completed', 'cancelled', 'in-progress'].includes(appt.status)) {
             skippedAppointmentIdsRef.current.delete(appt.id);
+            persistSkippedIds(doctorId);
             return appt;
           }
           return { ...appt, status: 'skipped', queueStatus: 'skipped' };
@@ -803,7 +836,7 @@ export default function DoctorDashboard({ navigation, route }) {
       restoreRunningConsultation(liveAppointmentList);
       setCancelledToday(
         list
-          .filter((apt) => isScheduledToday(apt) && normalizeAppointmentStatus(apt) === 'cancelled')
+          .filter((apt) => isBookedForQueueDays(apt) && normalizeAppointmentStatus(apt) === 'cancelled')
           .map((apt) => ({
             ...formatAppointment(apt),
             status: 'cancelled',
@@ -846,7 +879,7 @@ export default function DoctorDashboard({ navigation, route }) {
       writeScreenCache('doctor-queue', {
         appointments: liveAppointmentList,
         cancelledToday: list
-          .filter((apt) => isScheduledToday(apt) && normalizeAppointmentStatus(apt) === 'cancelled')
+          .filter((apt) => isBookedForQueueDays(apt) && normalizeAppointmentStatus(apt) === 'cancelled')
           .map((apt) => ({ ...formatAppointment(apt), status: 'cancelled', isNoShow: getAppointmentCancellationState(apt).noShow })),
         completedAll: allCompleted,
         completed: completedToday,
@@ -859,7 +892,7 @@ export default function DoctorDashboard({ navigation, route }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [doctorId, restoreRunningConsultation]);
+  }, [doctorId, restoreRunningConsultation, ensureSkippedIdsLoaded, persistSkippedIds]);
 
   // Today's saved queue shows at once (WhatsApp-style) and the feed request
   // refreshes it quietly; a copy from another day is never shown. The copy
@@ -944,6 +977,7 @@ export default function DoctorDashboard({ navigation, route }) {
     }
     const skippedId = target.id;
     skippedAppointmentIdsRef.current.add(skippedId);
+    persistSkippedIds(doctorId);
     const next = pendingAppointments.find((appt) => appt.id !== skippedId) || null;
     const skippedPatient = saved
       ? { ...formatAppointment({ ...saved, __appointmentSource: target.appointmentSource }), status: 'skipped' }
@@ -997,6 +1031,7 @@ export default function DoctorDashboard({ navigation, route }) {
     });
     setAppointments((prev) => prev.map((a) => (a.id === appt.id ? { ...a, status: 'in-progress' } : a)));
     skippedAppointmentIdsRef.current.delete(appt.id);
+    persistSkippedIds(doctorId);
     setActiveTab('In Progress');
     return true;
   };
@@ -1532,16 +1567,20 @@ export default function DoctorDashboard({ navigation, route }) {
   // the sidebar "QR Code" item / bottom QR button open the clinic walk-in QR
   // (profileQr); Settings → Profile QR and the profile's "Open Card" pill open
   // the doctor's own profile QR (profileCardQr).
-  const onProfilePress = () => openScreen('profile');
+  const onProfilePress = useCallback(() => {
+    openScreen('profile');
+  }, [openScreen]);
 
   const openQrCard = () => {
     openScreen('profileCardQr');
   };
 
-  const handleSidebarProfilePress = () => {
-    onProfilePress();
-    setTimeout(() => setSidebarVisible(false), 120);
-  };
+  const handleSidebarProfilePress = useCallback(() => {
+    // A native Modal can remain above the new screen for one render. Close it
+    // first, then navigate after it has been removed from the view hierarchy.
+    setSidebarVisible(false);
+    setTimeout(() => onProfilePress(), 120);
+  }, [onProfilePress]);
 
   const renderSidebar = () => (
     <DoctorSidebar

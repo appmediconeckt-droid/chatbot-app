@@ -281,14 +281,48 @@ export const loadDoctorAppointmentFeed = async (doctorId) => {
   ]);
   // Drop rows left behind by deleted patient accounts so they never reach the
   // queue, the overview counts or the appointments list as "Unknown".
-  return mergeAppointmentLists(
+  // The device's Next / Start state is laid over the MERGED rows: applied to
+  // the walk-in list alone, the doctor-queue copy of the same walk-in (merged
+  // after it, with its own queue_status) overwrote it.
+  const merged = mergeAppointmentLists(
     normalizeApiList(online.data),
     normalizeApiList(completed.data),
     normalizeApiList(cancelled.data),
-    normalizeApiList(walkins.data).map((item) => withWalkinQueueState({ ...item, __appointmentSource: 'walkin' })),
+    normalizeApiList(walkins.data).map((item) => ({ ...item, __appointmentSource: 'walkin' })),
     normalizeApiList(doctorQueue.data),
-  ).filter((a) => !isPatientAccountDeleted(a) && isAppointmentVisibleToDoctor(a))
+  ).map((a) => (getAppointmentSource(a) === 'walkin' ? withWalkinQueueState(a) : a))
+    .filter((a) => !isPatientAccountDeleted(a) && isAppointmentVisibleToDoctor(a))
     .map((a) => withStaffContact(withAccountName(a, accountNames), staffContacts));
+  traceRecentStatuses(merged);
+  return merged;
+};
+
+// TEMP (2026-11-24): once per app run, log the last 3 days' rows (date,
+// source, raw status, what the app shows) to check overnight auto-cancels.
+let recentStatusesTraced = false;
+const traceRecentStatuses = (rows) => {
+  if (recentStatusesTraced) return;
+  recentStatusesTraced = true;
+  const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const recent = rows
+    .map((a) => {
+      const dateRaw = pickFirst(a.appointment_date, a.appointmentDate, a.date, a.scheduled_date, a.createdAt, a.created_at);
+      const when = Date.parse(dateRaw);
+      return { a, when, dateRaw };
+    })
+    .filter(({ when }) => Number.isFinite(when) && when >= cutoff)
+    .sort((x, y) => x.when - y.when);
+  console.log('[QueueSave]', 'recent', `${recent.length} rows in last 3 days`);
+  recent.forEach(({ a, dateRaw }) => {
+    console.log('[QueueSave]', 'recent',
+      String(dateRaw).slice(0, 16),
+      getAppointmentSource(a),
+      String(pickFirst(a._id, a.id) || '').slice(-6),
+      'status=', pickFirst(a.appointment_status, a.status),
+      'queue=', pickFirst(a.queue_status, a.queueStatus) ?? '-',
+      'cancelReason=', pickFirst(a.cancellation_reason, a.cancellationReason, a.cancelled_reason) ?? '-',
+      '=> shows as', normalizeAppointmentStatus(a));
+  });
 };
 
 // The doctor's patient rating. The server keeps each one on its appointment
@@ -474,10 +508,6 @@ const getAppointmentDateValue = (a) => pickFirst(
   a?.visitDate, a?.check_in_at, a?.checkInAt, a?.created_at, a?.createdAt,
 );
 
-// The day the appointment belongs to: its booked date. The server moves an
-// unfinished queue entry's estimated_start_at forward every day, so a QR
-// walk-in left pending on 13 Oct came back as "today" (17:01) and showed as
-// Up Next. The estimate is only a fallback when nothing else dates it.
 const getAppointmentDayValue = (a) => pickFirst(
   a?.original_appointment_at, a?.originalAppointmentAt,
   a?.appointment_date, a?.appointmentDate, a?.date, a?.booking_date, a?.bookingDate,
@@ -585,20 +615,44 @@ export const isEmergencyAppointment = (a) => {
     || parseEmergencySymptoms(raw?.symptoms).isEmergency;
 };
 
-// Booked for today by its own date — unlike isTodayAppointment, an open
-// emergency from another day doesn't count (used for the Cancelled list).
-export const isScheduledToday = (a) => {
-  const value = getAppointmentDayValue(a?.__raw || a);
-  return Boolean(value) && formatLocalDateKey(value) === formatLocalDateKey();
+const yesterdayKey = () => {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return formatLocalDateKey(d);
 };
 
-export const isTodayAppointment = (a) => {
+// The doctor's queue covers today and yesterday. The backend cancels an
+// unfinished appointment 24 hours after it, so at midnight yesterday's open
+// rows used to vanish from the queue (not Pending, not Next, not Cancelled)
+// while the server still had them booked / skipped. They now stay until the
+// server closes them, and its cancellation shows in Cancelled. Older days are
+// left out so leftovers never pile up if the auto-cancel doesn't run.
+const isRecentQueueDayKey = (key) => key === formatLocalDateKey() || key === yesterdayKey();
+
+// Booked for today or yesterday by its own date — unlike isQueueAppointment,
+// an open emergency from an older day doesn't count (used for Cancelled).
+export const isBookedForQueueDays = (a) => {
+  const value = getAppointmentDayValue(a?.__raw || a);
+  return Boolean(value) && isRecentQueueDayKey(formatLocalDateKey(value));
+};
+
+export const isQueueAppointment = (a) => {
   // An open emergency belongs in today's queue whatever day it was sent.
   if (isEmergencyAppointment(a)) return true;
   const value = getAppointmentDayValue(a);
   if (!value) return true;
   const key = formatLocalDateKey(value);
-  return !key || key === formatLocalDateKey();
+  return !key || isRecentQueueDayKey(key);
+};
+
+// "24 Nov" when the appointment was booked for an earlier day, so a leftover
+// from yesterday reads as one on its queue card; '' for today's.
+export const getEarlierDayLabel = (appt) => {
+  const value = appt?.bookedDate || getAppointmentDayValue(appt?.__raw || appt);
+  const key = formatLocalDateKey(value);
+  if (!key || key >= formatLocalDateKey()) return '';
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${Number(key.slice(8, 10))} ${MONTHS[Number(key.slice(5, 7)) - 1]}`;
 };
 
 // A completed consultation counts for today when its appointment date — or
@@ -1059,17 +1113,32 @@ const buildWalkinPatchPayloads = (appt, body = {}) => {
 // consultation_started_at to the row. Any status the server does save
 // (start / skip / complete / cancel) clears it.
 const WALKIN_QUEUE_KEY = 'doctorWalkinQueueState';
+// TEMP (2026-11-24): trace Next / Start saves in logcat to check the backend fix.
+const traceQueueSave = (...args) => console.log('[QueueSave]', ...args);
 let walkinQueue = {}; // { [walk-in id]: { day, state: 'skipped' | 'in-progress', startedAt } }
 const walkinKey = (a) => String(pickFirst(a?.apiId, a?.__raw?._id, a?.__raw?.id, a?._id, a?.id) ?? '');
 const saveWalkinQueue = () =>
   AsyncStorage.setItem(WALKIN_QUEUE_KEY, JSON.stringify(walkinQueue)).catch(() => {});
 
+// Read from storage ONCE per app run; after that the in-memory copy is the
+// truth. Re-reading on every poll raced with a Next being saved: the poll got
+// the old stored copy, replaced memory with it, and the Next was lost — the
+// patient went back to Pending "after a while", at no fixed time.
+let walkinQueueLoaded = null;
 export const loadWalkinQueueState = async () => {
-  try {
-    walkinQueue = JSON.parse((await AsyncStorage.getItem(WALKIN_QUEUE_KEY)) || '{}') || {};
-  } catch {
-    walkinQueue = {};
+  if (!walkinQueueLoaded) {
+    walkinQueueLoaded = (async () => {
+      let stored = {};
+      try {
+        stored = JSON.parse((await AsyncStorage.getItem(WALKIN_QUEUE_KEY)) || '{}') || {};
+      } catch {
+        stored = {};
+      }
+      // Entries written while the read was in flight win over stored ones.
+      walkinQueue = { ...stored, ...walkinQueue };
+    })();
   }
+  await walkinQueueLoaded;
   const today = formatLocalDateKey();
   walkinQueue = Object.fromEntries(Object.entries(walkinQueue).filter(([, entry]) => entry?.day === today));
 };
@@ -1104,7 +1173,10 @@ const withWalkinQueueState = (row) => {
   const entry = walkinQueue[walkinKey(row)];
   if (!entry) return row;
   const status = statusKey(pickFirst(row.appointment_status, row.status));
-  if (status && !['booked', 'pending', 'waiting'].includes(status)) {
+  traceQueueSave('feed', walkinKey(row), 'device state=', entry.state, '| server appointment_status=', status, 'queue_status=', row.queue_status);
+  // Still waiting to be seen (the reception desk may mark a walk-in
+  // "confirmed" on arrival) — that must not wipe the doctor's Next.
+  if (status && !['booked', 'pending', 'waiting', 'confirmed', 'scheduled', 'checked_in', 'skipped'].includes(status)) {
     // Completed / cancelled on the server: the local state is done with.
     delete walkinQueue[walkinKey(row)];
     saveWalkinQueue();
@@ -1126,7 +1198,18 @@ const savedWalkinStatus = (response) => {
 
 export const patchAppointment = async (appt, body) => {
   const path = getAppointmentApiPath(appt);
-  if (getAppointmentSource(appt) !== 'walkin') return axiosInstance.patch(path, body);
+  if (getAppointmentSource(appt) !== 'walkin') {
+    try {
+      const response = await axiosInstance.patch(path, body);
+      const saved = response?.data?.appointment || response?.data?.data || response?.data;
+      traceQueueSave('online', path, JSON.stringify(body), '->', response?.status,
+        'saved queue_status=', saved?.queue_status, 'appointment_status=', saved?.appointment_status);
+      return response;
+    } catch (err) {
+      traceQueueSave('online', path, JSON.stringify(body), '-> FAILED', err?.response?.status, JSON.stringify(err?.response?.data || err?.message));
+      throw err;
+    }
+  }
 
   const requested = pickFirst(body?.status, body?.appointment_status, body?.appointmentStatus, body?.walkin_status, body?.walkinStatus);
   const requestedKey = requested ? normalizeWriteStatus(requested) : '';
@@ -1138,18 +1221,29 @@ export const patchAppointment = async (appt, body) => {
       const response = await axiosInstance.patch(path, payload);
       const wanted = pickFirst(payload.status, payload.appointment_status);
       const saved = savedWalkinStatus(response);
+      traceQueueSave('walkin', path, JSON.stringify(payload), '->', response?.status, 'saved status=', saved);
       if (wanted && saved && saved !== normalizeWriteStatus(wanted)) {
         lastError = new Error('The clinic server did not save this status change.');
         continue;
       }
-      if (requested) setWalkinQueueState(appt, null);
+      // A 200 that does not echo the saved row proves nothing (the walk-in API
+      // answers 200 for fields it ignores). For Next / Start keep the device
+      // copy until a later feed shows the server really moved on — clearing it
+      // here sent the patient back to Pending on the next refresh.
+      const queueState = requestedKey === 'skipped'
+        ? 'skipped'
+        : (requestedKey === 'in_progress' || requestedKey === 'in_consultation') ? 'in-progress' : null;
+      if (queueState && !saved) setWalkinQueueState(appt, queueState);
+      else if (requested) setWalkinQueueState(appt, null);
       return response;
     } catch (err) {
       lastError = err;
       const statusCode = err?.response?.status;
+      traceQueueSave('walkin', path, JSON.stringify(payload), '-> FAILED', statusCode, JSON.stringify(err?.response?.data || err?.message));
       if (statusCode !== 400 && statusCode !== 422) throw err;
     }
   }
+  traceQueueSave('walkin', path, 'server refused every payload -> kept ON DEVICE ONLY:', requestedKey);
   // Next / start refused by the server: keep it on this device (see walkinQueue).
   if (requestedKey === 'skipped') {
     setWalkinQueueState(appt, 'skipped');

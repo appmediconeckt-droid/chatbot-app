@@ -1,9 +1,3 @@
-// Clinic-wise walk-in QR + LED display ("screen connect"), same API and flow as
-// the web doctor dashboard's AppointmentQR/AllQRcode.jsx:
-//   GET   /api/qr/doctors/:doctorId/clinics       clinics with walkinQrCode + ledPath
-//   PATCH /api/qr/walkin/:doctorClinicId/room     doctor's room number at a clinic
-//   GET   /api/qr/walkin/:doctorClinicId/queue    the feed the LED page itself polls
-// The LED page lives on the backend root at `ledPath` (/display/clinic/:id).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, AppState, FlatList, Image, Linking, Modal, NativeModules, Platform, Pressable, Share, TextInput, View,
@@ -14,6 +8,8 @@ import RNFS from 'react-native-fs';
 import LinearGradient from 'react-native-linear-gradient';
 import saveQrImage from '../../../../utils/saveQrImage';
 import AppIcon from '../icons/AppIcon';
+import ShareTargetSheet from './ShareTargetSheet';
+import QrCardPreview from './QrCardPreview';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { createDoctorStyles } from '../theme';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
@@ -30,6 +26,12 @@ const publicWalkinUrl = (url) => {
   const value = String(url || '');
   const match = /^https?:\/\/(?:localhost|127\.0\.0\.1|10\.0\.2\.2)(?::\d+)?(\/.*)?$/i.exec(value);
   return match ? `${PUBLIC_WEB_APP_URL.replace(/\/+$/, '')}${match[1] || ''}` : value;
+};
+// Text on the shared QR card (native shareQrCard) and its in-sheet preview.
+const QR_CARD_TEXT = {
+  caption: "Scan to join today's queue",
+  hint: 'Open your phone camera or any QR scanner and point it at the code.',
+  footer: 'Walk-in booking · Powered by Humaeli',
 };
 // The LED page refreshes every 3s; the in-app preview only needs to look live.
 const PREVIEW_POLL_MS = 5000;
@@ -68,6 +70,8 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
   const [room, setRoom] = useState('');
   const [savingRoom, setSavingRoom] = useState(false);
   const [roomNotice, setRoomNotice] = useState(null);
+  // In-app share sheet (apps open full screen; see ShareTargetSheet).
+  const [shareSheet, setShareSheet] = useState({ visible: false, loading: false, targets: [] });
   const [queue, setQueue] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -167,16 +171,25 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
 
   // Shares the QR as an image card (clinic name, QR, "scan" caption), the way
   // payment apps share a QR — WhatsApp gets the picture with the link as its
-  // caption. Older native builds without shareQrCard fall back to the link.
-  const shareQr = async () => {
+  // caption. Opens the in-app share sheet first: the picked app is launched
+  // directly (full screen; the system sheet opens it as a floating window on
+  // ColorOS). Older native builds fall back to the system sheet / the link.
+  const shareMessage = () => {
+    const clinicName = selected?.clinic?.name || 'Clinic';
+    const link = selected?.walkinQrUrl ? publicWalkinUrl(selected.walkinQrUrl) : '';
+    return { clinicName, link, message: `Scan this QR to book your walk-in token at ${clinicName}.${link ? `\nOr open: ${link}` : ''}` };
+  };
+
+  const shareLink = () => {
+    const { clinicName, link, message } = shareMessage();
+    if (!link) return;
+    Share.share({ title: clinicName, message }).catch(() => {});
+  };
+
+  // target: { packageName, className } from the sheet, or null for the system sheet.
+  const shareQrCardTo = async (target) => {
     if (!selected) return;
-    const clinicName = selected.clinic?.name || 'Clinic';
-    const link = selected.walkinQrUrl ? publicWalkinUrl(selected.walkinQrUrl) : '';
-    const message = `Scan this QR to book your walk-in token at ${clinicName}.${link ? `\nOr open: ${link}` : ''}`;
-    const shareLink = () => {
-      if (!link) return;
-      Share.share({ title: clinicName, message }).catch(() => {});
-    };
+    const { clinicName, message } = shareMessage();
     const base64 = String(selected.walkinQrCode || '').split(',')[1];
     const native = NativeModules.PdfFileOpener;
     if (Platform.OS !== 'android' || !base64 || !native?.shareQrCard) {
@@ -193,20 +206,45 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
         clinicName,
         doctorName: selected.doctor?.name || '',
         room: selected.clinic?.room ? String(selected.clinic.room) : '',
-        caption: "Scan to join today's queue",
-        hint: 'Open your phone camera or any QR scanner and point it at the code.',
-        footer: 'Walk-in booking · Powered by Humaeli',
+        caption: QR_CARD_TEXT.caption,
+        hint: QR_CARD_TEXT.hint,
+        footer: QR_CARD_TEXT.footer,
         gradientFrom: CLINICIAN_GRADIENT[0],
         gradientTo: CLINICIAN_GRADIENT[1],
         fileName: `${safeName}-walkin-qr`,
         title: 'Share clinic QR',
         message,
+        targetPackage: target?.packageName || '',
+        targetClass: target?.className || '',
       });
     } catch (err) {
       console.warn('Clinic QR share error:', err?.message);
-      shareLink();
+      if (target) showToast('Could not open that app. Try another one.');
+      else shareLink();
     }
   };
+
+  const shareQr = async () => {
+    if (!selected) return;
+    const native = NativeModules.PdfFileOpener;
+    if (Platform.OS !== 'android' || !native?.getShareTargets || !String(selected.walkinQrCode || '').includes(',')) {
+      shareQrCardTo(null);
+      return;
+    }
+    setShareSheet({ visible: true, loading: true, targets: [] });
+    try {
+      const targets = await native.getShareTargets('image/png');
+      setShareSheet({ visible: true, loading: false, targets: Array.isArray(targets) ? targets : [] });
+    } catch (err) {
+      console.warn('Share targets error:', err?.message);
+      setShareSheet({ visible: false, loading: false, targets: [] });
+      shareQrCardTo(null);
+    }
+  };
+
+  const closeShareSheet = () => setShareSheet((v) => ({ ...v, visible: false }));
+  const pickShareTarget = (target) => { closeShareSheet(); shareQrCardTo(target); };
+  const shareViaSystemSheet = () => { closeShareSheet(); shareQrCardTo(null); };
 
   const openUrl = (url) => {
     if (!url) return;
@@ -250,6 +288,30 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
           <Outline icon="refresh" text="Retry" onPress={loadClinics} />
         </View>
       )}
+      {/* Rendered for any clinic count (it sat inside the multi-clinic block before). */}
+      <ShareTargetSheet
+        visible={shareSheet.visible}
+        title="Share clinic QR"
+        preview={selected ? (
+          <QrCardPreview
+            width={150}
+            qrUri={selected.walkinQrCode}
+            clinicName={selected.clinic?.name || 'Clinic'}
+            doctorName={selected.doctor?.name || ''}
+            room={selected.clinic?.room ? String(selected.clinic.room) : ''}
+            caption={QR_CARD_TEXT.caption}
+            hint={QR_CARD_TEXT.hint}
+            footer={QR_CARD_TEXT.footer}
+            gradient={CLINICIAN_GRADIENT}
+          />
+        ) : null}
+        loading={shareSheet.loading}
+        targets={shareSheet.targets}
+        onPick={pickShareTarget}
+        onMore={shareViaSystemSheet}
+        onClose={closeShareSheet}
+      />
+
       {!loading && !error && !clinics.length && (
         <View style={s.stateBox}>
           <AppIcon name="pin" size={22} color="#98A2B3" />

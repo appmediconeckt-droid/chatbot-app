@@ -3,6 +3,8 @@ import AppVersionFooter from '../../../../../components/common/AppVersionFooter'
 import { formatPhoneNumber } from '../../../../../utils/countryCodes';
 import React, { useEffect, useState } from 'react';
 import useLanguageRender from '../../../../../hooks/useLanguageRender';
+import useHasPassword from '../../../../../hooks/useHasPassword';
+import { loginMethodLabel, readLoginMethod } from '../../../../../utils/loginMethod';
 import { useNavigation } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -49,6 +51,21 @@ const UserAccountSettings = ({ onDeleteAccount }) => {
   const [loading, setLoading] = useState(true);
   const [appLockEnabled, setAppLockEnabled] = useState(false);
   const [passwordMode, setPasswordMode] = useState('change'); // 'add' or 'change'
+  // "Add" only for an account without a password (first-time Google sign-in),
+  // "Change" only once it has one. Unknown (null) → both tabs, as before.
+  const { hasPassword, markPasswordSet } = useHasPassword();
+  const passwordTabs = [
+    { key: 'add', label: 'Add' },
+    { key: 'change', label: 'Change' },
+  ].filter(({ key }) => hasPassword === null || (key === 'add' ? !hasPassword : hasPassword));
+  useEffect(() => {
+    if (hasPassword !== null) setPasswordMode(hasPassword ? 'change' : 'add');
+  }, [hasPassword]);
+  // "Login via": how this session signed in (Google or email & password).
+  const [loginMethod, setLoginMethod] = useState(null);
+  useEffect(() => {
+    readLoginMethod().then(setLoginMethod);
+  }, []);
 
   // Add password via OTP
   const [otpSent, setOtpSent] = useState(false);
@@ -251,6 +268,7 @@ const UserAccountSettings = ({ onDeleteAccount }) => {
       });
       if (res.data?.success) {
         Alert.alert('Success', 'Password added successfully!');
+        markPasswordSet();
         setOtpSent(false);
         setOtpCode('');
         setNewPasswordAdd('');
@@ -368,7 +386,7 @@ const UserAccountSettings = ({ onDeleteAccount }) => {
           {[
             { icon: 'mail-outline', label: 'Email', value: account.email },
             { icon: 'phone-portrait-outline', label: 'Phone', value: account.phone },
-            { icon: 'log-in-outline', label: 'Login via', value: 'Email & Password' },
+            { icon: 'log-in-outline', label: 'Login via', value: loginMethodLabel(loginMethod, hasPassword) },
           ].map((item, idx) => (
             <View
               key={idx}
@@ -390,15 +408,17 @@ const UserAccountSettings = ({ onDeleteAccount }) => {
           <View style={s.passwordHeader}>
             <View>
               <Text style={s.sectionTitle}>{t('Password Security')}</Text>
-              <Text style={s.passwordSub}>{t('Update your current password')}</Text>
+              <Text style={s.passwordSub}>
+                {hasPassword === false
+                  ? t('Add a password to also sign in with your email')
+                  : t('Update your current password')}
+              </Text>
             </View>
           </View>
 
+          {passwordTabs.length > 1 && (
           <View style={s.tabsContainer}>
-            {[
-              { key: 'add', label: 'Add' },
-              { key: 'change', label: 'Change' },
-            ].map(({ key, label }) => {
+            {passwordTabs.map(({ key, label }) => {
               const isActive = passwordMode === key;
               return (
                 <TouchableOpacity
@@ -424,6 +444,7 @@ const UserAccountSettings = ({ onDeleteAccount }) => {
               );
             })}
           </View>
+          )}
 
           {/* Add Password Mode */}
           {passwordMode === 'add' ? (

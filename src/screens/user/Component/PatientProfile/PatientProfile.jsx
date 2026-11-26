@@ -1077,7 +1077,7 @@ const PatientProfile = ({ onProfileUpdate }) => {
       <View style={styles.statsRow}>
         <View style={styles.statItem}>
           <Text style={styles.statLabel}>{t('profile:age')}</Text>
-          <Text style={styles.statValue}>{patientData.personalInfo.age || "--"}y</Text>
+          <Text style={styles.statValue}>{patientData.personalInfo.age ? `${patientData.personalInfo.age}y` : "--"}</Text>
         </View>
         <View style={styles.statDivider} />
         <View style={styles.statItem}>

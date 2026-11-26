@@ -1,17 +1,3 @@
-// Doctor earnings wallet: what patients paid for appointments, the platform's
-// fee, the doctor's share and the bank settlements, read from the server's
-// ledger (never from what the app showed the patient).
-//   GET /api/payments/wallet   (signed-in doctor; the same call as the web
-//   DoctorDashboard/Earnings/DoctorWallet.jsx — no query params)
-//   → { mode: 'test' | 'live', platformFeePercent, settlement: { enabled, bankSaved, bankReady },
-//       summary: { pending, available, processing, settled, platformFees, held },
-//       transactions: [{ id, createdAt, patient, appointmentId, paymentId, clinic, method,
-//                        gross, platformFee, net, status, payoutRequested, payoutUtr, payoutFailure }] }
-// A payment stays `pending` until its appointment is completed, then the
-// doctor's share is `available`, and `settled` once paid out to the bank.
-// A cancelled appointment's payment is `held` for refund review.
-// Older field names (amount / doctorEarning / type settlement|refund …) are
-// still read, so other ledger shapes keep working.
 import axiosInstance from '../../../../axiosConfig';
 import { pickFirst } from './doctorAppointments';
 

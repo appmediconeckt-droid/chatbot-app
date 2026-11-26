@@ -8,6 +8,15 @@ import displayLocale from '../../utils/displayLocale';
 const indiaNow = () => new Date(Date.now() + 330 * 60000);
 
 export const indiaToday = () => indiaNow().toISOString().slice(0, 10);
+export const indiaYesterday = () => new Date(indiaNow().getTime() - 24 * 60 * 60000).toISOString().slice(0, 10);
+
+// The queue covers today and yesterday, like the doctor's: the backend cancels
+// an unfinished booking 24 hours after it, so yesterday's open rows stay in the
+// queue until then instead of vanishing at midnight.
+export const isQueueDay = (value) => {
+  const day = String(value || '').slice(0, 10);
+  return day === indiaToday() || day === indiaYesterday();
+};
 
 export const displayTime = (value) => {
   if (!value) return '--';
@@ -131,7 +140,7 @@ export const canRecordVitals = (patient) => {
   const appointmentStatus = vitalsStatus(patient.appointment_status || patient.status);
   const queueStatus = vitalsStatus(patient.queueStatus || patient.queue_status);
   const timings = [patient.timing, patient.consultation_timing, patient.consultationTiming].map(timingOf);
-  return String(patient.date || patient.appointment_date || '').slice(0, 10) === indiaToday()
+  return isQueueDay(patient.date || patient.appointment_date)
     && Boolean(appointmentStatus || queueStatus)
     && (!appointmentStatus || activeVitalsStatuses.has(appointmentStatus))
     && (!queueStatus || activeVitalsStatuses.has(queueStatus))
@@ -151,7 +160,7 @@ export const canUpdatePatientAvailability = (patient) => {
     ...timingOf(patient.consultation_timing || patient.consultationTiming),
     ...timingOf(patient.timing),
   };
-  return String(patient.date || patient.appointment_date || '').slice(0, 10) === indiaToday()
+  return isQueueDay(patient.date || patient.appointment_date)
     && Boolean(status || queueStatus)
     && ![status, queueStatus].some((value) => closedAvailabilityStatuses.has(value) || startedAvailabilityStatuses.has(value))
     && !timing.startedAt && !timing.started_at && !timing.endedAt && !timing.ended_at
@@ -188,6 +197,8 @@ export const queueDoctorId = (data, profile) => {
 };
 
 // Same rule as the web: only a booking nobody has started can be cancelled.
+// A patient the doctor moved to Next (skipped) hasn't been seen either — e.g.
+// they never came — so the desk can cancel them too.
 export const canCancelAppointment = (appointment) => {
   if (!appointment) return false;
   const status = String(appointment.appointment_status || appointment.status || '').toLowerCase();
@@ -196,7 +207,7 @@ export const canCancelAppointment = (appointment) => {
   if (typeof timing === 'string') {
     try { timing = JSON.parse(timing); } catch { return false; }
   }
-  return ['pending', 'confirmed', 'booked', 'accepted'].includes(status)
+  return ['pending', 'confirmed', 'booked', 'accepted', 'skipped'].includes(status)
     && !['in_progress', 'in-progress', 'completed', 'canceled', 'cancelled'].includes(queue)
     && !appointment.consultation_started_at && !appointment.consultation_ended_at
     && !timing?.startedAt && !timing?.started_at && !timing?.endedAt && !timing?.ended_at;
@@ -250,7 +261,7 @@ export const queueBucket = (row = {}) => {
   const queue = key(row.queueStatus);
   if (['cancelled', 'canceled', 'rejected', 'no_show'].includes(status) || ['cancelled', 'canceled', 'no_show'].includes(queue)) return 'cancelled';
   if (status === 'completed' || status === 'complete' || queue === 'completed') return 'completed';
-  if (['in_progress', 'in_consultation', 'called', 'serving'].includes(queue) || status === 'in_progress'
+  if (['in_progress', 'in_consultation', 'called', 'serving'].includes(queue) || ['in_progress', 'in_consultation'].includes(status)
     || (row.timing?.startedAt && !row.timing?.endedAt)) return 'in-progress';
   if (queue === 'skipped' || status === 'skipped') return 'next';
   return 'pending';

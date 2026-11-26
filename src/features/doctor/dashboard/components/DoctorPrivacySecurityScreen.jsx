@@ -1,5 +1,7 @@
 // Doctor Privacy & Security. Every row does something real:
 //   Change Password  → DoctorChangePasswordScreen (signs out after a change)
+//   Add Password     → DoctorAddPasswordScreen, instead of Change Password
+//                      while the account has none (first-time Google sign-in)
 //   App Lock         → the shared AppLockSettings screen (PIN + biometrics),
 //                      which App.tsx enforces on launch / resume for every role
 //   Privacy Policy   → the Humaeli privacy policy
@@ -18,6 +20,8 @@ import { APP_VERSION_LABEL } from '../../../../constants/appInfo';
 import { DOCTOR_PRIVACY_CONTENT } from '../doctorPrivacyContent';
 import { useDoctorBack } from '../useDoctorBack';
 import DoctorChangePasswordScreen from './DoctorChangePasswordScreen';
+import DoctorAddPasswordScreen from './DoctorAddPasswordScreen';
+import useHasPassword from '../../../../hooks/useHasPassword';
 import CounselorPrivacyPolicy from '../../../counselor/screens/CounselorPrivacyPolicy';
 import { isBiometricAvailable } from '../../../../utils/biometrics';
 
@@ -31,6 +35,7 @@ const deviceLabel = Platform.OS === 'ios' ? 'This iPhone' : Platform.OS === 'and
 export default function DoctorPrivacySecurityScreen({ onBack, navigation, onLogout, onForceLogout }) {
   const { showToast } = useToast();
   const [view, setView] = useState('list');
+  const { hasPassword, markPasswordSet } = useHasPassword();
   const [lockStatus, setLockStatus] = useState({ pin: false, biometric: false, biometricAvailable: false });
 
   const refreshLockStatus = useCallback(async () => {
@@ -67,6 +72,15 @@ export default function DoctorPrivacySecurityScreen({ onBack, navigation, onLogo
           Alert.alert('Password changed', 'Password changed successfully. Please sign in again.');
           onForceLogout?.();
         }}
+      />
+    );
+  }
+
+  if (view === 'addPassword') {
+    return (
+      <DoctorAddPasswordScreen
+        onBack={() => setView('list')}
+        onPasswordAdded={() => { markPasswordSet(); setView('list'); }}
       />
     );
   }
@@ -118,12 +132,24 @@ export default function DoctorPrivacySecurityScreen({ onBack, navigation, onLogo
       <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
 
         <Section label="Login Security">
-          <Row
-            icon="lock"
-            title="Change Password"
-            subtitle="You'll be signed out after changing it"
-            onPress={() => setView('changePassword')}
-          />
+          {/* Add Password only while the account has none (Google sign-in);
+              Change Password once it has one. Unknown → both. */}
+          {hasPassword !== true && (
+            <Row
+              icon="lock"
+              title="Add Password"
+              subtitle="Also sign in with your email and a password"
+              onPress={() => setView('addPassword')}
+            />
+          )}
+          {hasPassword !== false && (
+            <Row
+              icon="lock"
+              title="Change Password"
+              subtitle="You'll be signed out after changing it"
+              onPress={() => setView('changePassword')}
+            />
+          )}
           <Row
             icon="fingerprint"
             title="App Lock"

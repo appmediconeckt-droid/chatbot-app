@@ -48,6 +48,9 @@ export default function AppIcon({ name, size = 20, color = '#171B22', strokeWidt
           <Line x1="3" y1="10" x2="21" y2="10" {...common} />
         </>
       )}
+      {name === 'filter' && (
+        <Path d="M4 5h16l-6.2 7.1v4.7L10.2 19v-6.9Z" {...common} />
+      )}
       {name === 'user' && (
         <>
           <Circle cx="12" cy="8" r="4" {...common} />

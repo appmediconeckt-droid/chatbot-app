@@ -2,7 +2,7 @@
 // clinic displays, open / share its LED link, and watch a live preview of the
 // same token feed the LED shows (re-read every 3s while the app is open).
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, Pressable, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, NativeModules, Platform, Pressable, Share, StyleSheet, View } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 // React Native's own clipboard (its Android module ships with the app). The
@@ -18,6 +18,7 @@ import {
 import { apiError, fetchDisplayQueue, fetchDoctorDisplays } from '../receptionistApi';
 import { assignedClinicId, assignedDoctorId, clinicDisplayUrl, displayTime, selectDisplayClinic, statusLabel } from '../receptionistUtils';
 import { translatePhrase } from '../../../hooks/useSmartT';
+import ShareTargetSheet from '../../doctor/dashboard/components/ShareTargetSheet';
 
 const clinicLabel = (row) => `${row.clinic?.name}${row.clinic?.room ? ` - Room ${row.clinic.room}` : ''}`;
 
@@ -33,6 +34,7 @@ export default function LedDisplaySection({ profile, clinic, onNavigate }) {
   const [notice, setNotice] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [picking, setPicking] = useState(false);
+  const [shareSheet, setShareSheet] = useState({ visible: false, loading: false, targets: [] });
 
   useEffect(() => {
     let cancelled = false;
@@ -98,8 +100,37 @@ export default function LedDisplaySection({ profile, clinic, onNavigate }) {
       setNotice('Copy is unavailable. Select the display link below and copy it manually.');
     }
   };
-  const shareLink = () => Share.share({ title: 'Clinic LED display', message: `Open this on the computer or smart TV connected to the clinic LED:\n${url}` })
-    .catch(() => setNotice('Sharing is unavailable. Copy the display link below manually.'));
+  const shareTitle = 'Clinic LED display';
+  const shareMessage = `Open this on the computer or smart TV connected to the clinic LED:\n${url}`;
+  const shareViaSystemSheet = () => {
+    setShareSheet((v) => ({ ...v, visible: false }));
+    Share.share({ title: shareTitle, message: shareMessage })
+      .catch(() => setNotice('Sharing is unavailable. Copy the display link below manually.'));
+  };
+  // The in-app share sheet (same as the doctor's Share QR): the picked app
+  // opens directly, full screen. Apps picked in the system share sheet open
+  // as a small floating window on ColorOS (OPPO / realme). Builds without
+  // the native text share fall back to the system sheet.
+  const shareLink = async () => {
+    const native = NativeModules.PdfFileOpener;
+    if (Platform.OS !== 'android' || !native?.getShareTargets || !native?.shareText) {
+      shareViaSystemSheet();
+      return;
+    }
+    setShareSheet({ visible: true, loading: true, targets: [] });
+    try {
+      const targets = await native.getShareTargets('text/plain');
+      setShareSheet({ visible: true, loading: false, targets: Array.isArray(targets) ? targets : [] });
+    } catch {
+      shareViaSystemSheet();
+    }
+  };
+  const pickShareTarget = (target) => {
+    setShareSheet((v) => ({ ...v, visible: false }));
+    NativeModules.PdfFileOpener.shareText({
+      title: shareTitle, message: shareMessage, targetPackage: target.packageName, targetClass: target.className,
+    }).catch(() => setNotice('Could not open that app. Try another one.'));
+  };
 
   const doctorName = queue?.doctor?.name || selected?.doctor?.name || profile.assignedDoctorName;
   const wait = queue?.estimatedWaitLabel || (queue?.estimatedWaitMinutes != null ? `${queue.estimatedWaitMinutes} min` : '--');
@@ -274,6 +305,17 @@ export default function LedDisplaySection({ profile, clinic, onNavigate }) {
         </>
       )}
 
+      <ShareTargetSheet
+        visible={shareSheet.visible}
+        title="Share LED link"
+        preview={<Text translate={false} style={s.sharePreview}>{shareMessage}</Text>}
+        loading={shareSheet.loading}
+        targets={shareSheet.targets}
+        onPick={pickShareTarget}
+        onMore={shareViaSystemSheet}
+        onClose={() => setShareSheet((v) => ({ ...v, visible: false }))}
+      />
+
       <OptionSheet
         visible={picking}
         title="Display clinic / hospital"
@@ -362,6 +404,7 @@ const s = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10, marginTop: 10 },
   linkBox: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, padding: 11, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: '#BCD9D2', backgroundColor: '#F6FBF9' },
   link: { flex: 1, fontSize: 12.5, color: REC.ink },
+  sharePreview: { alignSelf: 'stretch', paddingHorizontal: 14, fontSize: 12.5, lineHeight: 18, color: REC.ink },
 
   step: { flexDirection: 'row', gap: 12 },
   stepRail: { alignItems: 'center', width: 26 },

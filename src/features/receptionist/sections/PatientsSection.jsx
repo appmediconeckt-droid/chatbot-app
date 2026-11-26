@@ -28,7 +28,7 @@ import { translatePhrase } from '../../../hooks/useSmartT';
 const EMPTY = { from: '', to: '', clinic_id: '', source: 'all', search: '' };
 // 'all' is the default (nothing picked), so it isn't offered in the list; the
 // field's ✕ goes back to it. Only the visit types are filterable.
-const SOURCES = [['all', 'Select Record Type'], ['online', 'Online visits'], ['walkin', 'Walk-in visits']];
+const SOURCES = [['all', 'All types'],['online', 'Online visits'], ['walkin', 'Walk-in visits']];
 const SOURCE_OPTIONS = SOURCES.filter(([value]) => value !== 'all');
 const FETCH_LIMIT = 50;    // records requested per API page
 const MAX_FETCH_PAGES = 40;
@@ -266,7 +266,9 @@ export default function PatientsSection({ refreshKey }) {
         </View>
       )}
 
-      <Card style={inset}>
+      {/* Phones: no card around the list (as on Home), so the filters and
+          patient cards get the full width — inside it "dd-mm-yy" was cut off. */}
+      <Card style={[inset, !isWide && s.listCardPhone]}>
         <View style={s.searchRow}>
           <View style={[s.search, s.searchInRow]}>
             <Ionicons name="search" size={18} color={REC.muted} />
@@ -342,7 +344,7 @@ export default function PatientsSection({ refreshKey }) {
             <SelectField
               label="Clinic"
               icon="business-outline"
-              valueLabel={filters.clinic_id ? clinicName(clinics, filters.clinic_id) : 'All Clinics'}
+              valueLabel={filters.clinic_id ? clinicName(clinics, filters.clinic_id) : 'All'}
               active={Boolean(filters.clinic_id)}
               onPress={() => setPicker('clinic')}
               onClear={() => update({ clinic_id: '' })}
@@ -382,7 +384,6 @@ export default function PatientsSection({ refreshKey }) {
               <PatientCard
                 key={group.key}
                 group={group}
-                doctor={doctorFor(group.latest)}
                 onPress={() => { setOpenPatient(group); setSelected(null); setDownloadError(''); }}
               />
             ))}</ResponsiveGrid> : <Empty title="No completed visits or prescriptions found" description="Change your filters, or pull down to refresh after your doctor completes a consultation." />}
@@ -465,7 +466,6 @@ export default function PatientsSection({ refreshKey }) {
                       <RxInfo icon="calendar-outline" label="Date" value={dateLabel(selected.checkedDate)} />
                       <RxInfo icon="time-outline" label="Time" value={selected.checkedAt ? displayTime(selected.checkedAt) : selected.appointmentTime || 'Not recorded'} />
                     </View>
-                    <RxInfo icon="medkit-outline" label="Prescribing doctor" value={doctorFor(selected)} wide />
                     <RxInfo
                       icon={selected.source === 'prescription' ? 'document-text-outline' : 'business-outline'}
                       label={selected.source === 'prescription' ? 'Record type' : 'Clinic / Hospital'}
@@ -541,7 +541,6 @@ export default function PatientsSection({ refreshKey }) {
                       key={row.id}
                       latest={index === 0}
                       row={row}
-                      doctor={doctorFor(row)}
                       clinic={row.source === 'prescription' ? '' : clinicName(clinics, row.clinicId)}
                       when={visitWhen(row)}
                       onView={() => openVisit(row)}
@@ -596,9 +595,9 @@ function PatientProfileHeader({ patient, onClose }) {
 }
 
 // A compact card per visit: date, time, token and visit type; the diagnosis
-// only when the doctor recorded one; doctor and clinic; then View / Download
+// only when the doctor recorded one; the clinic; then View / Download
 // prescription. View opens the full prescription.
-function VisitCard({ row, latest, doctor, clinic, when, onView, onDownload, opening, downloading, disabled }) {
+function VisitCard({ row, latest, clinic, when, onView, onDownload, opening, downloading, disabled }) {
   const src = sourceStyle(row.source);
   const prescription = appointmentToDocument(row.prescription);
   const date = dateLabel(row.checkedDate || row.checkedAt);
@@ -640,18 +639,14 @@ function VisitCard({ row, latest, doctor, clinic, when, onView, onDownload, open
         </View>
       )}
 
-      <View style={s.visitPeople}>
-        <View style={s.visitMetaRow}>
-          <Ionicons name="person-circle-outline" size={14} color={REC.muted} />
-          <Text translate={false} style={s.visitMetaText} numberOfLines={1}>{doctor}</Text>
-        </View>
-        {!!clinicShown && (
+      {!!clinicShown && (
+        <View style={s.visitPeople}>
           <View style={s.visitMetaRow}>
             <Ionicons name="business-outline" size={13} color={REC.muted} />
             <Text translate={false} style={s.visitMetaText} numberOfLines={1}>{clinicShown}</Text>
           </View>
-        )}
-      </View>
+        </View>
+      )}
 
       {row.hasPrescription ? (
         <View style={s.visitActions}>
@@ -692,7 +687,7 @@ function VisitCard({ row, latest, doctor, clinic, when, onView, onDownload, open
 
 // A compact card per patient: who, last visit, what was found. Tapping it
 // opens the full visit history.
-function PatientCard({ group, doctor, onPress }) {
+function PatientCard({ group, onPress }) {
   const { patient, visits, latest, counts, prescriptions } = group;
   const diagnosis = latest.diagnosis || latest.prescription?.problem;
   return (
@@ -724,10 +719,6 @@ function PatientCard({ group, doctor, onPress }) {
         <Text translate={false} style={[s.diagnosis, !diagnosis && s.diagnosisEmpty]} numberOfLines={1}>
           {diagnosis || 'Diagnosis not recorded'}
         </Text>
-      </View>
-      <View style={s.metaLine}>
-        <Ionicons name="medkit-outline" size={12} color={REC.muted} />
-        <Text translate={false} style={s.metaText} numberOfLines={1}>{doctor}</Text>
       </View>
 
       <View style={s.patientFooter}>
@@ -786,6 +777,7 @@ function RxInfo({ icon, label, value, wide }) {
 
 const s = StyleSheet.create({
   filterRow: { flexDirection: 'row', gap: 12 },
+  listCardPhone: { padding: 0, borderWidth: 0, backgroundColor: 'transparent' },
   headerCard: { paddingVertical: 14 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   headerIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#E3F6F2', alignItems: 'center', justifyContent: 'center' },
@@ -837,8 +829,6 @@ const s = StyleSheet.create({
   lastVisit: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 10, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 9, backgroundColor: '#F6FAF9' },
   diagnosis: { flex: 1, fontSize: 13, fontWeight: '700', color: REC.ink },
   diagnosisEmpty: { fontWeight: '500', color: '#94A3B8', fontStyle: 'italic' },
-  metaLine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 7, paddingHorizontal: 2 },
-  metaText: { flexShrink: 1, fontSize: 12, color: '#5B6B7B' },
   patientFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9 },
   chips: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },

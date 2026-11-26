@@ -31,6 +31,7 @@ import {
   routeForAuthRole,
 } from '../resolveAuthRole';
 import { mapRoleForBackend } from '../googleAuthRole';
+import { saveLoginMethod } from '../../../utils/loginMethod';
 
 let GoogleSigninModule = null;
 let StatusCodesModule = null;
@@ -227,6 +228,7 @@ const GoogleAuthButton = ({
     if (token) {
       await AsyncStorage.setItem('accessToken', token);
       await AsyncStorage.setItem('token', token);
+      await saveLoginMethod('google');
     }
     if (data.refreshToken) {
       await AsyncStorage.setItem('refreshToken', data.refreshToken);

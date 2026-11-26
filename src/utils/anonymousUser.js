@@ -163,6 +163,24 @@ export const getDefaultAvatarUrl = ({ seed, gender } = {}) => {
   return `https://api.dicebear.com/7.x/avataaars/png?${params.join('&')}`;
 };
 
+// DiceBear avatars carry their background in the URL. Some were saved with a
+// white (or no) background, which disappears on white cards — force the same
+// light-blue circle every preset avatar uses. Real photos are left untouched.
+export const withDefaultAvatarBackground = (url) => {
+  const value = String(url || '');
+  if (!/dicebear\.com\//i.test(value)) return value;
+  // The picker writes it as backgroundColor=… or backgroundColor[]=… (also %5B%5D).
+  const bgParam = /([?&]backgroundColor(?:\[\]|%5B%5D)?=)[^&]*/gi;
+  const withBg = bgParam.test(value)
+    ? value.replace(bgParam, '$1b6e3f4')
+    : `${value}${value.includes('?') ? '&' : '?'}backgroundColor=b6e3f4`;
+  // Some pickers saved scale=85 (+ translate) — the figure then stopped short
+  // of the circle's bottom edge, leaving a blue strip under the shoulders.
+  const [base, query = ''] = withBg.split('?');
+  const kept = query.split('&').filter((part) => part && !/^(scale|translateX|translateY)=/i.test(part));
+  return kept.length ? `${base}?${kept.join('&')}` : base;
+};
+
 export const getAnonymousUserAvatarUrl = (source) => {
   const explicitAvatarUrl = readFirstAvatarUrl(
     source,

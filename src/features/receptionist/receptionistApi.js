@@ -12,7 +12,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axiosInstance, { API_BASE_URL, TUNNEL_HEADERS } from '../../axiosConfig';
 import { isPrepaidAppointmentVisible } from '../../utils/appointmentPaymentVisibility';
-import { appointmentStatuses, dedupeRows, indiaToday, isOrphanedBooking, normalizeReceptionistAppointment } from './receptionistUtils';
+import {
+  appointmentStatuses, dedupeRows, indiaToday, indiaYesterday, isOrphanedBooking, normalizeReceptionistAppointment, queueBucket,
+} from './receptionistUtils';
 
 // Normalised rows minus bookings orphaned by a deleted patient account.
 const liveRows = (rows) => (rows || [])
@@ -52,14 +54,32 @@ export const updateMyProfile = async (profile, { fullName, phoneNumber, phoneCou
   return data?.user || data?.data?.user || data?.data || {};
 };
 
-export const fetchReceptionistDashboard = async ({ date, clinicId }) => {
+const getDashboard = async (date, clinicId) => {
   const { data } = await axiosInstance.get('/api/staff/receptionist/dashboard', {
     params: { date, clinic_id: clinicId || '' },
     timeout: 15000,
   });
+  return data || {};
+};
+
+// Today's dashboard plus yesterday's unfinished and cancelled bookings, the
+// same two days the doctor's queue covers. Yesterday's open rows stay until
+// the backend's 24-hour auto-cancel closes them, and then show as Cancelled;
+// yesterday's completed visits stay out. The summary counts remain today's.
+export const fetchReceptionistDashboard = async ({ date, clinicId }) => {
+  const yesterday = indiaYesterday();
+  const [data, before] = await Promise.all([
+    getDashboard(date, clinicId),
+    // Yesterday is extra: if it fails, today's queue still loads.
+    date === indiaToday() ? getDashboard(yesterday, clinicId).catch(() => null) : null,
+  ]);
+  const leftovers = before
+    ? dedupeRows([...liveRows(before.currentPatients), ...liveRows(before.waiting), ...liveRows(before.appointments)])
+      .filter((row) => String(row.date || '').slice(0, 10) === yesterday && queueBucket(row) !== 'completed')
+    : [];
   return {
     ...data,
-    appointments: liveRows(data.appointments),
+    appointments: [...liveRows(data.appointments), ...leftovers],
     currentPatients: liveRows(data.currentPatients),
     waiting: liveRows(data.waiting),
   };
@@ -68,30 +88,38 @@ export const fetchReceptionistDashboard = async ({ date, clinicId }) => {
 // Collect the complete matching result before removing deleted accounts or
 // duplicates. Subtracting only the current page's removed rows from the server
 // total makes the number of pages change as the user navigates.
+// Every date — past, today and upcoming — unless the From / To filter limits it
+// (it used to start at today, so the tab read "No appointments yet" once the
+// day's bookings were over). Newest date first.
 export const fetchStaffAppointments = async (params = {}) => {
-  const today = indiaToday();
-  const from = params.from && params.from > today ? params.from : today;
-  if (params.to && params.to < from) {
+  const from = params.from || '';
+  if (from && params.to && params.to < from) {
     return { appointments: [], total: 0, completed: 0, clinics: [] };
   }
-  const limit = 10;
-  const query = { ...params, from, page: 1, limit };
+  const limit = 50;
+  const query = { ...params, page: 1, limit };
+  if (!from) delete query.from;
+  if (!params.to) delete query.to;
   const { data } = await axiosInstance.get('/api/staff/appointments', { params: query, timeout: 15000 });
   const rows = [...(data.appointments || [])];
   const total = Math.max(rows.length, Number(data.total) || 0);
-  for (let page = 2; page <= Math.ceil(total / limit); page += 1) {
+  // The server may send fewer than asked per page; step by what it sent.
+  const perPage = Math.max(1, rows.length);
+  for (let page = 2; page <= Math.ceil(total / perPage); page += 1) {
     const response = await axiosInstance.get('/api/staff/appointments', {
-      params: { ...query, page }, timeout: 15000,
+      params: { ...query, page, limit: perPage }, timeout: 15000,
     });
-    rows.push(...(response.data.appointments || []));
+    const more = response.data.appointments || [];
+    if (!more.length) break;
+    rows.push(...more);
   }
-  // Enforce the calendar-day cutoff locally too, in case the API ignores from.
-  // Keep all of today's appointments, even after their individual slot time.
+  // Apply the date range locally too, in case the API ignores from / to.
   const appointments = dedupeRows(liveRows(rows)).filter((row) => {
     const date = String(row.date || '').slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= from
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) && (!from || date >= from)
       && (!params.to || date <= params.to);
-  });
+  }).sort((a, b) => String(b.date || '').slice(0, 10).localeCompare(String(a.date || '').slice(0, 10))
+    || String(b.time || '').localeCompare(String(a.time || '')));
   return {
     ...data,
     appointments,

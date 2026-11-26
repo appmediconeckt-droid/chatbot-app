@@ -100,6 +100,25 @@ import displayLocale from '../../../../../utils/displayLocale';
 
 // Time for a Modal to finish dismissing. RN can only transition one Modal at a
 // time, so opening the next one any sooner gets silently dropped.
+// When the signed-in account was created (ms), or 0 when unknown.
+const readAccountCreatedMs = async () => {
+  try {
+    const user = JSON.parse((await AsyncStorage.getItem('userData')) || '{}') || {};
+    const value = user.createdAt || user.created_at || user.user?.createdAt || user.user?.created_at;
+    return Date.parse(value) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+// A booking made before this account existed belongs to an earlier account
+// with the same email / phone (e.g. one that was deleted). Unknown dates keep the row.
+const bookedBeforeAccount = (apt, accountCreatedMs) => {
+  if (!accountCreatedMs) return false;
+  const bookedMs = Date.parse(apt?.createdAt || apt?.created_at || '');
+  return Boolean(bookedMs) && bookedMs < accountCreatedMs;
+};
+
 const MODAL_DISMISS_MS = 320;
 const TERMINAL_CALL_STATUSES = new Set([
   'ended',
@@ -701,9 +720,8 @@ const ChatPopup = ({
             chatPopupFooterKeyboardStyle,
           ]}
         >
-          {/* Input pill: leading icon + text */}
+          {/* Input pill: text + mic */}
           <View style={styles.chatInputPill}>
-            <Ionicons name="chatbubble-ellipses-outline" size={17} color="#006B2C" style={styles.chatInputLead} />
             <TextInput
               ref={inputRef}
               style={styles.chatInput}
@@ -1533,7 +1551,12 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const [providerStatus, setProviderStatus] = useState('all');
   const [providerStatusOpen, setProviderStatusOpen] = useState(false);
   const providerStatusAnchorRef = useRef(null);
+  // Date filter of the appointment table: one day (providerDate) OR a
+  // From → To range (either end may be open). The calendar that is open:
+  // false | 'single' | 'from' | 'to'. Picking From goes straight on to To.
+  const [providerRange, setProviderRange] = useState({ from: '', to: '' });
   const [providerDatePicker, setProviderDatePicker] = useState(false);
+  const providerPickerChainRef = useRef(false);
   // Appointment table (inside a doctor / consultant): the Excel-style header
   // menu that is open ('date' | 'status'), where it sits, the sort, and the
   // row whose actions are showing.
@@ -1543,9 +1566,11 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const providerDateHeaderRef = useRef(null);
   // Ten appointments a page; back to page 1 when the list being shown changes.
   const [providerPage, setProviderPage] = useState(1);
+  // Rows per page, chosen under the pager (10 / 20 / 50).
+  const [providerPageSize, setProviderPageSize] = useState(10);
   useEffect(() => {
     setProviderPage(1);
-  }, [selectedProviderKey, providerDate, providerStatus, providerSort]);
+  }, [selectedProviderKey, providerDate, providerRange, providerStatus, providerSort, providerPageSize]);
   // Sideways scroll position of the appointment list, for the hint under it.
   const [aptScroll, setAptScroll] = useState({ x: 0, content: 0, view: 0 });
   const [showDetailsModal, setShowDetailsModal] = useState(false);
@@ -1697,7 +1722,13 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
         axiosInstance.get('/api/appointments'),
         loadLocalWalkins(),
       ]);
-      const rawApts = Array.isArray(response.data) ? response.data : [];
+      // The server matches appointments by email / phone, so an account made
+      // again with the email of a deleted one got all the deleted account's
+      // appointments (online ones and walk-ins). Nothing booked before this
+      // account existed can be its own: those rows are left out.
+      const accountCreatedMs = await readAccountCreatedMs();
+      const rawApts = (Array.isArray(response.data) ? response.data : [])
+        .filter((apt) => !bookedBeforeAccount(apt, accountCreatedMs));
       // A deleted consultant/doctor account leaves its appointments behind with
       // no professional record, so they rendered as a nameless placeholder card.
       // Walk-ins booked by QR are not in the server list, so the copies saved
@@ -1890,10 +1921,14 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const selectedProviderAppointments = selectedProviderAppointmentsAll.filter((appointment) => {
     const key = getAppointmentDateKey(appointment);
     if (providerDate && key !== providerDate) return false;
+    // Keys are YYYY-MM-DD, so plain string comparison orders them by date.
+    if (providerRange.from && (!key || key < providerRange.from)) return false;
+    if (providerRange.to && (!key || key > providerRange.to)) return false;
     if (providerStatus !== 'all' && getProviderAppointmentStatus(appointment) !== providerStatus) return false;
     return true;
   });
-  const hasProviderFilters = Boolean(providerDate || providerStatus !== 'all');
+  const hasProviderDateFilter = Boolean(providerDate || providerRange.from || providerRange.to);
+  const hasProviderFilters = Boolean(hasProviderDateFilter || providerStatus !== 'all');
   // Header menus list only what this provider's appointments actually contain.
   const providerDateOptions = [...new Set(selectedProviderAppointmentsAll.map(getAppointmentDateKey).filter(Boolean))]
     .sort()
@@ -1913,7 +1948,8 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     }
     return (aptTimestamp(a) - aptTimestamp(b)) * direction;
   });
-  const PROVIDER_PAGE_SIZE = 10;
+  const PROVIDER_PAGE_SIZE = providerPageSize;
+  const PROVIDER_PAGE_SIZE_OPTIONS = [10, 20, 50];
   const providerTotal = sortedProviderAppointments.length;
   const providerPageCount = Math.max(1, Math.ceil(providerTotal / PROVIDER_PAGE_SIZE));
   const providerPageSafe = Math.min(providerPage, providerPageCount);
@@ -1948,10 +1984,73 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     setProviderMenu(null);
   };
 
+  // Calendar bounds: free browsing well around this provider's appointments —
+  // 5 years back from the first one (or today) to the end of next year after
+  // the last one (or today). Clamping to the first appointment day greyed out
+  // every earlier date and the previous-month arrow.
+  const providerToday = new Date();
+  const providerFirstApt = providerDateOptions.length
+    ? dateKeyToDate(providerDateOptions[providerDateOptions.length - 1])
+    : providerToday;
+  const providerPickerMaxRaw = providerDateOptions.length ? dateKeyToDate(providerDateOptions[0]) : providerToday;
+  const providerPickerMin = new Date(
+    Math.min(providerFirstApt.getFullYear(), providerToday.getFullYear()) - 5, 0, 1,
+  );
+  const providerPickerMax = new Date(
+    Math.max(providerPickerMaxRaw.getFullYear(), providerToday.getFullYear()) + 1, 11, 31,
+  );
+  // From / To boxes show dd-mm-yy (placeholder until a date is picked).
+  const formatRangeDateKey = (key) => {
+    const [year, month, day] = String(key).split('-');
+    return year && month && day ? `${day}-${month}-${year.slice(-2)}` : '';
+  };
+  const clearProviderDateFilter = () => {
+    setProviderDate('');
+    setProviderRange({ from: '', to: '' });
+  };
+  const openProviderDatePicker = (mode) => {
+    providerPickerChainRef.current = mode === 'from';
+    setProviderMenu(null);
+    setProviderDatePicker(mode);
+  };
+  const handleProviderDatePicked = (event, date) => {
+    if (event?.type !== 'set' || !date) {
+      providerPickerChainRef.current = false;
+      return;
+    }
+    const key = pickerDateKey(date);
+    if (providerDatePicker === 'single') {
+      setProviderDate(key);
+      setProviderRange({ from: '', to: '' });
+    } else if (providerDatePicker === 'from') {
+      setProviderDate('');
+      setProviderRange((range) => ({ from: key, to: range.to && range.to >= key ? range.to : '' }));
+    } else if (providerDatePicker === 'to') {
+      setProviderDate('');
+      setProviderRange((range) => ({ from: range.from && range.from <= key ? range.from : '', to: key }));
+    }
+  };
+  const closeProviderDatePicker = () => {
+    if (providerDatePicker === 'from' && providerPickerChainRef.current) {
+      providerPickerChainRef.current = false;
+      setProviderDatePicker('to');
+      return;
+    }
+    setProviderDatePicker(false);
+  };
+  const providerPickerValue = providerDatePicker === 'single'
+    ? (providerDate ? dateKeyToDate(providerDate) : providerPickerMaxRaw)
+    : providerDatePicker === 'from'
+      ? (providerRange.from ? dateKeyToDate(providerRange.from) : providerFirstApt)
+      : (providerRange.to ? dateKeyToDate(providerRange.to) : providerPickerMaxRaw);
+  const providerPickerMinForMode = providerDatePicker === 'to' && providerRange.from
+    ? dateKeyToDate(providerRange.from)
+    : providerPickerMin;
+
   const openProviderMenu = (column) => {
     const anchor = (column === 'status' ? providerStatusAnchorRef : providerDateHeaderRef).current;
-    const optionCount = column === 'status' ? providerStatusOptions.length : providerDateOptions.length + 1;
-    const menuWidth = Math.min(230, screenWidth - 32);
+    const optionCount = column === 'status' ? providerStatusOptions.length : 3;
+    const menuWidth = Math.min(column === 'date' ? 270 : 230, screenWidth - 32);
     const menuHeight = (2 + Math.min(optionCount, 6)) * 44 + 34;
     if (!anchor?.measureInWindow) {
       setProviderMenu(column);
@@ -2173,7 +2272,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
           <>
           {selectedProviderKey && selectedProvider && (
             <View style={styles.providerHistoryHeader}>
-              <TouchableOpacity style={styles.providerBackBtn} onPress={() => { setSelectedProviderKey(null); setProviderDate(''); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); }}>
+              <TouchableOpacity style={styles.providerBackBtn} onPress={() => { setSelectedProviderKey(null); clearProviderDateFilter(); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); }}>
                 <Ionicons name="arrow-back" size={17} color={PATIENT.primary} />
                 <Text style={styles.providerBackText}>{t('Back to doctors & consultants')}</Text>
               </TouchableOpacity>
@@ -2194,7 +2293,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
             const name = sample?.counselor?.fullName || t('Provider unavailable');
             const completed = provider.appointments.filter((appointment) => String(appointment.status).toLowerCase() === 'completed').length;
             return (
-              <TouchableOpacity key={provider.key} style={styles.providerCard} onPress={() => { setAppointmentSearch(''); setProviderDate(''); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); setSelectedProviderKey(provider.key); }} activeOpacity={0.85}>
+              <TouchableOpacity key={provider.key} style={styles.providerCard} onPress={() => { setAppointmentSearch(''); clearProviderDateFilter(); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); setSelectedProviderKey(provider.key); }} activeOpacity={0.85}>
                 {renderTappableAvatar(sample, styles.providerCardAvatar)}
                 <View style={styles.providerCardBody}>
                   <View style={styles.providerNameRow}>
@@ -2221,7 +2320,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                     {`${selectedProviderAppointments.length} / ${selectedProviderAppointmentsAll.length}`} {t('shown')}
                   </Text>
                   <TouchableOpacity
-                    onPress={() => { setProviderDate(''); setProviderStatus('all'); }}
+                    onPress={() => { clearProviderDateFilter(); setProviderStatus('all'); }}
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel={t('Clear filters')}
@@ -2260,7 +2359,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                     >
                       <Text style={styles.aptTableHeadText} numberOfLines={1}>{t('Date')}</Text>
                       <View style={styles.aptTableArrow}>
-                        <Ionicons name={providerDate ? 'funnel' : 'caret-down'} size={10} color={PATIENT.primary} />
+                        <Ionicons name={hasProviderDateFilter ? 'funnel' : 'caret-down'} size={10} color={PATIENT.primary} />
                       </View>
                     </TouchableOpacity>
                     <View style={[styles.aptTableHeadCell, styles.aptColTime]}>
@@ -2316,8 +2415,19 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                       : /video/.test(aptMode) ? t('Video')
                         : /voice|audio/.test(aptMode) ? t('Voice')
                           : /chat/.test(aptMode) ? t('Chat') : t('Online');
-                    const canRate = doctorAppointment && aptStatus === 'completed';
-                    const ratingText = (rated) => `★ ${Number(rated?.stars ?? rated?.rating) || 0}/5`;
+                    // Given rating as a small badge: the number and one star ("5 ★").
+                    const ratingStars = (rated) => {
+                      const raw = typeof rated === 'object' && rated !== null
+                        ? (rated.stars ?? rated.rating ?? rated.value)
+                        : rated;
+                      const value = Math.max(0, Math.min(5, Math.round(Number(raw) || 0)));
+                      return (
+                        <View style={styles.aptTableStars} accessible accessibilityLabel={`${value} / 5`}>
+                          <Text translate={false} style={styles.aptTableRatedText}>{value}</Text>
+                          <Ionicons name="star" size={13} color="#D97706" />
+                        </View>
+                      );
+                    };
                     const openDetails = () => { setSelectedApt(apt); setShowDetailsModal(true); };
                     return (
                       <TouchableOpacity
@@ -2370,32 +2480,19 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                               <Text style={styles.aptTableLinkText}>{t('View')}</Text>
                             </TouchableOpacity>
                           ) : (
-                            <Text style={styles.aptTableMutedText}>{'—'}</Text>
+                            <Text style={styles.aptTableMutedText} numberOfLines={1}>{t('Not recorded')}</Text>
                           )}
                         </View>
+                        {/* Review cells only show a rating that was given; otherwise "—". */}
                         <View style={[styles.aptTableCell, styles.aptColReview]}>
-                          {!canRate ? (
-                            <Text style={styles.aptTableMutedText}>{'—'}</Text>
-                          ) : apt.doctorRating ? (
-                            <Text translate={false} style={styles.aptTableRatedText}>{ratingText(apt.doctorRating)}</Text>
-                          ) : (
-                            <TouchableOpacity style={styles.aptTableLinkBtn} onPress={() => openRating(apt, 'doctor')} accessibilityRole="button">
-                              <Ionicons name="star-outline" size={14} color="#D97706" />
-                              <Text style={[styles.aptTableLinkText, styles.aptTableRateText]}>{t('Rate')}</Text>
-                            </TouchableOpacity>
-                          )}
+                          {apt.doctorRating
+                            ? ratingStars(apt.doctorRating)
+                            : <Text translate={false} style={styles.aptTableMutedText}>{'—'}</Text>}
                         </View>
                         <View style={[styles.aptTableCell, styles.aptColReview]}>
-                          {!canRate || !getAptClinicId(apt) ? (
-                            <Text style={styles.aptTableMutedText}>{'—'}</Text>
-                          ) : apt.clinicRating ? (
-                            <Text translate={false} style={styles.aptTableRatedText}>{ratingText(apt.clinicRating)}</Text>
-                          ) : (
-                            <TouchableOpacity style={styles.aptTableLinkBtn} onPress={() => openRating(apt, 'clinic')} accessibilityRole="button">
-                              <Ionicons name="star-outline" size={14} color="#D97706" />
-                              <Text style={[styles.aptTableLinkText, styles.aptTableRateText]}>{t('Rate')}</Text>
-                            </TouchableOpacity>
-                          )}
+                          {apt.clinicRating
+                            ? ratingStars(apt.clinicRating)
+                            : <Text translate={false} style={styles.aptTableMutedText}>{'—'}</Text>}
                         </View>
                         <View style={[styles.aptTableCell, styles.aptColActions, styles.aptTableLastCell]}>
                           <TouchableOpacity style={styles.aptTableActionBtn} onPress={openDetails} accessibilityRole="button">
@@ -2497,13 +2594,36 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                   )}
                 </View>
               )}
+              {/* Page size: only worth offering once there is more than one small page. */}
+              {providerTotal > PROVIDER_PAGE_SIZE_OPTIONS[0] && (
+                <View style={styles.aptPageSizeRow}>
+                  <Text style={styles.aptPageSizeLabel}>{t('Rows per page')}</Text>
+                  <View style={styles.aptPagerControls}>
+                    {PROVIDER_PAGE_SIZE_OPTIONS.map((size) => {
+                      const active = size === providerPageSize;
+                      return (
+                        <TouchableOpacity
+                          key={size}
+                          style={[styles.aptPagerBtn, active && styles.aptPagerBtnActive]}
+                          onPress={() => setProviderPageSize(size)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          accessibilityLabel={`${size} ${t('Rows per page')}`}
+                        >
+                          <Text translate={false} style={[styles.aptPagerBtnText, active && styles.aptPagerBtnTextActive]}>{size}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
             </View>
             {sortedProviderAppointments.length === 0 && (
               <View style={styles.appointmentEmptyCard}>
                 <MaterialIcons name="event-busy" size={40} color="#A7E3BE" />
                 <Text style={styles.appointmentEmptyTitle}>{t('No appointments match these filters')}</Text>
                 <Text style={styles.appointmentEmptySubtitle}>{t('Choose another date or status, or clear the filters.')}</Text>
-                <TouchableOpacity style={styles.providerDateEmptyClear} onPress={() => { setProviderDate(''); setProviderStatus('all'); }}>
+                <TouchableOpacity style={styles.providerDateEmptyClear} onPress={() => { clearProviderDateFilter(); setProviderStatus('all'); }}>
                   <Text style={styles.providerDateEmptyClearText}>{t('Clear filters')}</Text>
                 </TouchableOpacity>
               </View>
@@ -2522,6 +2642,74 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                 style={[styles.providerStatusDropdown, providerMenuPos]}
                 onPress={(event) => event.stopPropagation()}
               >
+                {providerMenu === 'date' ? (
+                  <>
+                    <TouchableOpacity
+                      style={[styles.providerStatusOption, !hasProviderDateFilter && styles.providerStatusOptionActive]}
+                      onPress={() => { clearProviderDateFilter(); setProviderMenu(null); }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: !hasProviderDateFilter }}
+                    >
+                      <View style={styles.aptMenuSortLabel}>
+                        <Ionicons name="albums-outline" size={15} color={!hasProviderDateFilter ? PATIENT.primary : PATIENT.textSecondary} />
+                        <Text style={[styles.providerStatusOptionText, !hasProviderDateFilter && styles.providerStatusOptionTextActive]}>{t('All dates')}</Text>
+                      </View>
+                      {!hasProviderDateFilter && <Ionicons name="checkmark" size={19} color={PATIENT.primary} />}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.providerStatusOption, !!providerDate && styles.providerStatusOptionActive]}
+                      onPress={() => openProviderDatePicker('single')}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: !!providerDate }}
+                    >
+                      <View style={[styles.aptMenuSortLabel, styles.aptMenuDateLabel]}>
+                        <Ionicons name="calendar-outline" size={15} color={providerDate ? PATIENT.primary : PATIENT.textSecondary} />
+                        <Text style={[styles.providerStatusOptionText, !!providerDate && styles.providerStatusOptionTextActive]}>{t('Select date')}</Text>
+                      </View>
+                      {providerDate ? (
+                        <Text translate={false} style={styles.aptMenuDateValue} numberOfLines={1}>{formatProviderDateKey(providerDate)}</Text>
+                      ) : (
+                        <Ionicons name="chevron-forward" size={16} color={PATIENT.textSecondary} />
+                      )}
+                    </TouchableOpacity>
+                    <View style={styles.aptMenuDivider} />
+                    <Text style={styles.aptMenuSectionLabel}>{t('Date range')}</Text>
+                    <View style={styles.aptRangeRow}>
+                      <TouchableOpacity
+                        style={[styles.aptRangeField, !!providerRange.from && styles.aptRangeFieldActive]}
+                        onPress={() => openProviderDatePicker('from')}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('From date')}
+                      >
+                        <Text style={styles.aptRangeFieldLabel}>{t('From')}</Text>
+                        <Text
+                          translate={false}
+                          style={[styles.aptRangeFieldValue, !providerRange.from && styles.aptRangeFieldPlaceholder]}
+                          numberOfLines={1}
+                        >
+                          {providerRange.from ? formatRangeDateKey(providerRange.from) : 'dd-mm-yy'}
+                        </Text>
+                      </TouchableOpacity>
+                      <Ionicons name="arrow-forward" size={14} color={PATIENT.textSecondary} />
+                      <TouchableOpacity
+                        style={[styles.aptRangeField, !!providerRange.to && styles.aptRangeFieldActive]}
+                        onPress={() => openProviderDatePicker('to')}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('To date')}
+                      >
+                        <Text style={styles.aptRangeFieldLabel}>{t('To')}</Text>
+                        <Text
+                          translate={false}
+                          style={[styles.aptRangeFieldValue, !providerRange.to && styles.aptRangeFieldPlaceholder]}
+                          numberOfLines={1}
+                        >
+                          {providerRange.to ? formatRangeDateKey(providerRange.to) : 'dd-mm-yy'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                ) : (
+                <>
                 {providerMenuSortOptions.map((option) => {
                   const active = providerSort.column === providerMenu && providerSort.dir === option.dir;
                   return (
@@ -2564,9 +2752,24 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                     );
                   })}
                 </ScrollView>
+                </>
+                )}
               </Pressable>
             </Pressable>
           </Modal>
+          {/* Calendar for the date filter (one day, or From then To). */}
+          {providerDatePicker ? (
+            <DateOfBirthPicker
+              key={providerDatePicker}
+              title={providerDatePicker === 'from' ? 'From date' : providerDatePicker === 'to' ? 'To date' : 'Select date'}
+              value={providerPickerValue}
+              minimumDate={providerPickerMinForMode}
+              maximumDate={providerPickerMax}
+              accentColor={PATIENT.primary}
+              onChange={handleProviderDatePicked}
+              onClose={closeProviderDatePicker}
+            />
+          ) : null}
           </>
         )}
       </ScrollView>
@@ -5756,7 +5959,7 @@ const styles = StyleSheet.create({
   aptColType: { width: 108 },
   aptColClinic: { width: 150 },
   aptColStatus: { width: 128 },
-  aptColVitals: { width: 88 },
+  aptColVitals: { width: 108 },
   aptColReview: { width: 122 },
   aptColActions: { width: 306, gap: 6 },
   aptScrollHint: {
@@ -5836,6 +6039,20 @@ const styles = StyleSheet.create({
   aptPagerBtnTextActive: {
     color: '#FFFFFF',
   },
+  aptPageSizeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  aptPageSizeLabel: {
+    flexShrink: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
   aptPagerGap: {
     fontSize: 13,
     fontWeight: '700',
@@ -5846,9 +6063,18 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#94A3B8',
   },
+  aptTableStars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: '#FEF3C7',
+  },
   aptTableRatedText: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: 13.5,
+    fontWeight: '800',
     color: '#B45309',
   },
   aptTableLinkBtn: {
@@ -5864,6 +6090,19 @@ const styles = StyleSheet.create({
   },
   aptTableRateText: {
     color: '#B45309',
+  },
+  // "Rate" is an action, so an outlined button — a bare star next to it read
+  // like a 1-star rating.
+  aptTableRateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    backgroundColor: '#FFFFFF',
   },
   aptTableActionBtn: {
     flexDirection: 'row',
@@ -5900,6 +6139,55 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: PATIENT.border,
     marginVertical: 6,
+  },
+  aptMenuDateLabel: {
+    flexShrink: 1,
+  },
+  aptMenuDateValue: {
+    flexShrink: 1,
+    marginLeft: 8,
+    fontSize: 12,
+    fontWeight: '700',
+    color: PATIENT.primary,
+  },
+  aptRangeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
+  aptRangeField: {
+    flex: 1,
+    minHeight: 46,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: PATIENT.border,
+    backgroundColor: '#F8FAFC',
+  },
+  aptRangeFieldActive: {
+    borderColor: PATIENT.primary,
+    backgroundColor: '#EEF9F2',
+  },
+  aptRangeFieldLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: PATIENT.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  aptRangeFieldValue: {
+    marginTop: 2,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: PATIENT.primary,
+  },
+  aptRangeFieldPlaceholder: {
+    color: '#94A3B8',
   },
   aptMenuSectionLabel: {
     fontSize: 11,
@@ -6992,16 +7280,12 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     backgroundColor: "#F1F5F9",
     borderRadius: 22,
-    paddingLeft: 12,
+    paddingLeft: 16,
     paddingRight: 48,
     // minHeight rather than height, so the pill expands as the input wraps.
     minHeight: 44,
     paddingVertical: 4,
     position: "relative",
-  },
-  chatInputLead: {
-    marginRight: 6,
-    marginBottom: 9,
   },
   chatInput: {
     flex: 1,

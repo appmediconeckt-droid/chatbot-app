@@ -63,7 +63,7 @@ import CounselorWallet from "../Tab/Wallet/CounselorWallet";
 import VideoCallModal from "../../UserDashboard/Tab/CallModal/VideoCallModal";
 import VoiceCallModal from "../../UserDashboard/Tab/CallModal/VoiceCallModal";
 import safeVibrate from "../../../../../utils/safeVibrate";
-import { getAnonymousUserName, getAnonymousUserDisplay } from "../../../../../utils/anonymousUser";
+import { getAnonymousUserName, getAnonymousUserDisplay, withDefaultAvatarBackground } from "../../../../../utils/anonymousUser";
 import GradientFill from "../../../../../components/common/GradientFill";
 import { useToast } from "../../../../../components/common/ToastProvider";
 import LanguageSelector from '../../../../../components/common/LanguageSelector';
@@ -416,7 +416,7 @@ const AppointmentCard = ({ apt, onAccept, onReject, onVideoCall, onVoiceCall, on
   const rawPatientPhoto =
     apt.patient?.Image || apt.patient?.image || apt.patient?.profilePhoto || apt.patient?.avatar;
   const patientPhoto = rawPatientPhoto
-    ? String(typeof rawPatientPhoto === 'string' ? rawPatientPhoto : rawPatientPhoto.secure_url || rawPatientPhoto.url || '')
+    ? withDefaultAvatarBackground(typeof rawPatientPhoto === 'string' ? rawPatientPhoto : rawPatientPhoto.secure_url || rawPatientPhoto.url || '')
     : '';
   const firstLetter = (patientName || '?').trim().charAt(0).toUpperCase();
   // Deterministic avatar colour per patient (matches the Figma's solid circles).
@@ -589,7 +589,7 @@ const SessionCard = ({ apt, onVideoCall, onVoiceCall, onChat, onViewDetails, ind
   // Patient photo → solid initials circle fallback.
   const rawPhoto = apt.patient?.Image || apt.patient?.image || apt.patient?.profilePhoto || apt.patient?.avatar;
   const photoUri = rawPhoto
-    ? String(typeof rawPhoto === 'string' ? rawPhoto : rawPhoto.secure_url || rawPhoto.url || '')
+    ? withDefaultAvatarBackground(typeof rawPhoto === 'string' ? rawPhoto : rawPhoto.secure_url || rawPhoto.url || '')
     : '';
 
   // 30-minute slot → "10:30 AM - 11:00 AM"
@@ -667,7 +667,7 @@ const SessionDetailModal = ({ visible, apt, onClose, onStartSession, onAddNotes 
   const initials = String(name).split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
   const rawPhoto = patient.Image || patient.image || patient.profilePhoto || patient.avatar;
   const photoUri = rawPhoto
-    ? String(typeof rawPhoto === 'string' ? rawPhoto : rawPhoto.secure_url || rawPhoto.url || '')
+    ? withDefaultAvatarBackground(typeof rawPhoto === 'string' ? rawPhoto : rawPhoto.secure_url || rawPhoto.url || '')
     : '';
 
   const gender = patient.gender ? String(patient.gender).charAt(0).toUpperCase() + String(patient.gender).slice(1) : '';
@@ -4073,6 +4073,7 @@ const aptStyles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
+    backgroundColor: '#B6E3F4',
   },
   avatarSolid: {
     width: 48,

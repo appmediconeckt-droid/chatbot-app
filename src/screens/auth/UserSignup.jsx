@@ -598,6 +598,7 @@ import {
 import TextInput from '../../components/TranslatedTextInput';
 import Text from '../../components/TranslatedText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { saveLoginMethod } from '../../utils/loginMethod';
 import axiosInstance from '../../axiosConfig';
 import LinearGradient from 'react-native-linear-gradient';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -828,6 +829,7 @@ const UserSignup = ({ navigation, route }) => {
 
     await AsyncStorage.setItem('token', token);
     await AsyncStorage.setItem('accessToken', token);
+    await saveLoginMethod('password');
     if (data?.refreshToken || data?.data?.refreshToken) {
       await AsyncStorage.setItem('refreshToken', data?.refreshToken || data?.data?.refreshToken);
     }

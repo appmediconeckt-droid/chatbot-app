@@ -44,6 +44,7 @@ import { isGlobalCallUiActive } from '../../../../../../services/callNotificatio
 import { displayMissedCallNotification } from '../../../../../../services/notificationService';
 import useScreenshotPrevent from '../../../../../../utils/useScreenshotPrevent';
 import KeyboardSpacer from '../../../../../../components/common/KeyboardSpacer';
+import { ToastHost } from '../../../../../../components/common/ToastProvider';
 import CounselorGradientButton from '../../../../../../components/common/CounselorGradientButton';
 import VideoCallModal from '../../../UserDashboard/Tab/CallModal/VideoCallModal';
 import VoiceCallModal from '../../../UserDashboard/Tab/CallModal/VoiceCallModal';
@@ -2668,6 +2669,8 @@ const SMSInput = ({ navigation, route }) => {
                 </KeyboardSheetScroll>
               </KeyboardSheet>
             </KeyboardSheetOverlay>
+            {/* Validation messages (Alert.alert → toast) show on this popup, not behind it. */}
+            <ToastHost />
             <SignaturePad
               visible={showSignaturePad}
               signerName={currentCounselor?.fullName || currentCounselor?.name}
@@ -2743,7 +2746,7 @@ const SMSInput = ({ navigation, route }) => {
                 <TouchableOpacity style={styles.attachBtn} onPress={handlePickAttachment} disabled={isSending || pickingAttachment}>
                   {pickingAttachment
                     ? <ActivityIndicator size="small" color="#2563EB" />
-                    : <Ionicons name="add" size={22} color="#2563EB" />}
+                    : <Ionicons name="attach" size={22} color="#64748B" />}
                 </TouchableOpacity>
                 <View style={styles.inputWrapper}>
                   <TextInput
@@ -2767,7 +2770,7 @@ const SMSInput = ({ navigation, route }) => {
                     onPress={handleVoiceTypingPress}
                     disabled={isSending || !voiceTypingAvailable}
                     color="#2563EB"
-                    backgroundColor="#EFF6FF"
+                    backgroundColor="#E1EAFB"
                     size={34}
                     iconSize={18}
                     style={styles.inputMicBtn}
@@ -3018,31 +3021,26 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   attachmentPreview: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 10, gap: 8 },
   attachmentPreviewText: { flex: 1, color: '#111827', fontSize: 12, fontWeight: '500' },
   inputGroupDisabled: { opacity: 0.7 },
-  inputGroup: { width: '100%', flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+  // One pill holding attach + input + mic + send — same composer as the user-side ChatBox.
+  inputGroup: { width: '100%', flexDirection: 'row', alignItems: 'flex-end', gap: 6, backgroundColor: '#EEF1FA', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 5, borderWidth: 1, borderColor: '#E4E8F4' },
   refreshingBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 6, backgroundColor: '#EFF6FF', borderBottomWidth: 1, borderBottomColor: '#DBEAFE' },
   refreshingText: { fontSize: 12.5, fontWeight: '600', color: '#1D4ED8' },
-  attachBtn: { width: 42, height: 42, borderRadius: 21, justifyContent: 'center', alignItems: 'center', backgroundColor: '#E8EFFB' },
+  attachBtn: { width: 38, height: 38, borderRadius: 19, justifyContent: 'center', alignItems: 'center' },
   inputWrapper: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingLeft: 16,
-    paddingRight: 6,
-    minHeight: 44,
+    minHeight: 40,
     position: 'relative',
   },
   textInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15,
     lineHeight: 20,
     color: '#111827',
     paddingTop: 8,
     paddingBottom: 8,
-    paddingLeft: 8,
+    paddingLeft: 6,
     paddingRight: 42,
     maxHeight: 120,
     minHeight: 40,
@@ -3050,10 +3048,10 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   },
   inputMicBtn: {
     position: 'absolute',
-    right: 5,
-    bottom: 4,
+    right: 2,
+    bottom: 3,
   },
-  sendBtn: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center', alignSelf: 'flex-end' },
+  sendBtn: { width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center', alignSelf: 'flex-end' },
   sendBtnActive: { shadowColor: '#1E3A8A', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 5, elevation: 5 },
   sendBtnDisabled: { backgroundColor: '#CBD5E1', opacity: 0.7 },
   incomingCallScreen: {

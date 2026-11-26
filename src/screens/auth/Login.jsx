@@ -19,6 +19,7 @@ import {
 import TextInput from '../../components/TranslatedTextInput';
 import Text from '../../components/TranslatedText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { saveLoginMethod } from '../../utils/loginMethod';
 import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
 import { API_BASE_URL } from '../../axiosConfig';
@@ -381,6 +382,7 @@ const Login = ({ navigation, route }) => {
       if (token) {
         await AsyncStorage.setItem('accessToken', token);
         await AsyncStorage.setItem('token', token);
+        await saveLoginMethod('password');
       }
       if (response.data?.refreshToken) {
         await AsyncStorage.setItem('refreshToken', response.data.refreshToken);
@@ -548,6 +550,7 @@ const Login = ({ navigation, route }) => {
       if (token) {
         await AsyncStorage.setItem('accessToken', token);
         await AsyncStorage.setItem('token', token);
+        await saveLoginMethod('password');
       }
       if (response.data?.refreshToken) {
         await AsyncStorage.setItem('refreshToken', response.data.refreshToken);

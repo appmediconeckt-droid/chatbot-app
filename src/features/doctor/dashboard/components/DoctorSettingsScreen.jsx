@@ -12,6 +12,8 @@ import DoctorClinicSettingsScreen from './DoctorClinicSettingsScreen';
 import DoctorProfileScreen from './DoctorProfileScreen';
 import DoctorPaymentSettingsScreen from './DoctorPaymentSettingsScreen';
 import DoctorChangePasswordScreen from './DoctorChangePasswordScreen';
+import DoctorAddPasswordScreen from './DoctorAddPasswordScreen';
+import useHasPassword from '../../../../hooks/useHasPassword';
 import DoctorHelpSupportScreen from './DoctorHelpSupportScreen';
 import LanguageSelector from '../../../../components/common/LanguageSelector';
 import { LANGUAGES } from '../../../../i18n';
@@ -33,6 +35,9 @@ const APP_ROWS = [
   { key: 'privacySecurity', icon: 'shield', title: 'Privacy & Security', subtitle: 'Password, app lock, privacy and this device' },
   { key: 'changePassword', icon: 'lock', title: 'Change Password', subtitle: 'You will be signed out after changing it' },
 ];
+// Shown instead of Change Password while the account has no password
+// (first-time Google sign-in).
+const ADD_PASSWORD_ROW = { key: 'addPassword', icon: 'lock', title: 'Add Password', subtitle: 'Also sign in with your email and a password' };
 
 const MORE_ROWS = [
   { key: 'help', icon: 'info', title: 'Help & Support', subtitle: 'FAQs, contact support, report a problem' },
@@ -41,6 +46,14 @@ const MORE_ROWS = [
 export default function DoctorSettingsScreen({ onBack, onLogout, onForceLogout, onOpenCard, navigation }) {
   const [view, setView] = useState('list');
   const [deleting, setDeleting] = useState(false);
+  const { hasPassword, markPasswordSet } = useHasPassword();
+  // Add Password only without a password, Change Password only with one; unknown → both.
+  const appRows = APP_ROWS.flatMap((row) => {
+    if (row.key !== 'changePassword') return [row];
+    if (hasPassword === true) return [row];
+    if (hasPassword === false) return [ADD_PASSWORD_ROW];
+    return [ADD_PASSWORD_ROW, row];
+  });
 
   // Language: saved per doctor (same key DoctorDashboard reloads on focus).
   const { language: appLanguage } = useLanguageContext();
@@ -123,6 +136,14 @@ export default function DoctorSettingsScreen({ onBack, onLogout, onForceLogout, 
       />
     );
   }
+  if (view === 'addPassword') {
+    return (
+      <DoctorAddPasswordScreen
+        onBack={back}
+        onPasswordAdded={() => { markPasswordSet(); back(); }}
+      />
+    );
+  }
   const open = (key) => {
     if (key === 'profileQR') return onOpenCard?.();
     return setView(key);
@@ -172,7 +193,7 @@ export default function DoctorSettingsScreen({ onBack, onLogout, onForceLogout, 
       <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
         <Text style={s.section}>Account Settings</Text>
         <View style={s.card}>{renderRows(PRACTICE_ROWS)}</View>
-        <View style={[s.card, s.cardSpaced]}>{renderRows(APP_ROWS)}</View>
+        <View style={[s.card, s.cardSpaced]}>{renderRows(appRows)}</View>
         <View style={[s.card, s.cardSpaced]}>{renderRows(MORE_ROWS)}</View>
         {/* Logout and Delete Account last, away from everyday rows. */}
         <Pressable onPress={handleLogout} style={s.logout}>

@@ -112,8 +112,9 @@ export default function AppointmentsSection({ clinicId, canCancel, refreshKey })
   const emptyHeight = Math.max(260, windowHeight - 360);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [today, setToday] = useState(indiaToday);
-  // Expire yesterday at India midnight, including while offline. On resume,
-  // sync again because mobile operating systems can suspend JS timers.
+  // Reload at India midnight so "Today" moves to the new day, including while
+  // offline. On resume, sync again because mobile operating systems can
+  // suspend JS timers.
   useEffect(() => {
     const midnight = new Date(`${today}T00:00:00+05:30`).getTime() + 86400000;
     const timer = setTimeout(() => setToday(indiaToday()), Math.max(1, midnight - Date.now()));
@@ -249,7 +250,8 @@ ${row.patientName}`, [
     update(which, toKey(date));
   };
 
-  const allRows = (data?.appointments || []).filter((row) => String(row.date || '').slice(0, 10) >= today);
+  // Past, today's and upcoming appointments (the From / To filter narrows it).
+  const allRows = data?.appointments || [];
   const completed = allRows.filter((row) => appointmentStatuses(row).includes('completed')).length;
   const currentPage = Math.min(page, Math.max(1, Math.ceil(allRows.length / LIST_PAGE_SIZE)));
   const appointmentRows = allRows.slice((currentPage - 1) * LIST_PAGE_SIZE, currentPage * LIST_PAGE_SIZE);

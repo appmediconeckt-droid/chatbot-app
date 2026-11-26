@@ -16,6 +16,8 @@ export default function DoctorPrescriptionSignature({ profile, loading, onSaved 
   const disabled = loading || saving || !(profile?._id || profile?.id);
   const savedUrl = doctorSignatureUrl(profile);
   const preview = file?.uri || savedUrl;
+  // A saved signature is replaced, so the draw button reads "Update" then.
+  const drawLabel = savedUrl ? 'Update Signature' : 'Draw Signature';
 
   const selectFile = async asset => {
     setError(''); setNotice(''); setValidPreview(false); setFile(null);
@@ -62,7 +64,7 @@ export default function DoctorPrescriptionSignature({ profile, loading, onSaved 
       <Text style={s.help}>Draw or upload your signature once to use it on your prescriptions.</Text>
       <View style={s.actions}>
         <Button label="Upload Image" disabled={disabled} onPress={upload} />
-        <Button label="Draw Signature" disabled={disabled} onPress={() => { setError(''); setNotice(''); setDrawing(true); }} />
+        <Button label={drawLabel} disabled={disabled} onPress={() => { setError(''); setNotice(''); setDrawing(true); }} />
       </View>
       <View style={s.preview}>
         {preview ? (
@@ -82,7 +84,7 @@ export default function DoctorPrescriptionSignature({ profile, loading, onSaved 
           <Text style={s.saveText}>{saving ? 'Saving signature...' : 'Save Signature'}</Text>
         </Pressable>
       </View>
-      {drawing && <SignaturePad visible title="Draw Signature" signerName={profile?.fullName || profile?.name}
+      {drawing && <SignaturePad visible title={drawLabel} signerName={profile?.fullName || profile?.name}
         onCancel={() => setDrawing(false)} onDone={asset => { setDrawing(false); selectFile(asset); }} />}
     </View>
   );

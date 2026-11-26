@@ -1,18 +1,9 @@
-// Doctor in-app notifications: the list behind the header bell and the
-// Notifications screen (GET /api/notifications), plus live updates from the
-// socket. The server's event name varies, so the same four names the patient
-// dashboard's bell listens to are subscribed here.
 import axiosInstance from '../../../../axiosConfig';
 import socketService from '../../../../services/socketService';
 import { realNameNotificationText } from './doctorAppointments';
 import { DeviceEventEmitter } from 'react-native';
 import { LOCAL_NOTIFICATION_EVENT, mergeWithLocalNotifications } from '../../../../services/localNotifications';
 
-// The doctor screen a notification opens: 'appointment' (that appointment in
-// the Appointments list), 'earnings', 'reviews', 'followUps',
-// 'staffManagement', 'calendar', or null (stay on the list). Read from the
-// type, the web action URL and the title; a payment about an appointment
-// still opens Earnings.
 export const doctorNotificationTarget = ({ type, actionUrl, title, appointmentId } = {}) => {
   const text = `${type || ''} ${actionUrl || ''} ${title || ''}`.toLowerCase();
   if (/follow[\s_-]?up/.test(text)) return 'followUps';

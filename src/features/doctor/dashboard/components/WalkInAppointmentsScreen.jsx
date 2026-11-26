@@ -158,9 +158,14 @@ export default function WalkInAppointmentsScreen({ onBack }) {
       setApiError('');
       const response = await axiosInstance.patch(`/api/walkin-appointments/${id}`, { status: 'cancelled', doctor_id: doctorId });
       const updated = response.data?.data || response.data?.appointment || response.data;
+      // TEMP (2026-11-24): trace walk-in cancel saves in logcat.
+      console.log('[QueueSave]', 'walkin-cancel', `/api/walkin-appointments/${id}`, '->', response?.status,
+        'saved status=', updated?.appointment_status ?? updated?.status);
       setWalkins((prev) => prev.map((w) => (w.id === id ? { ...normalizeWalkin({ ...updated, id }), status: 'cancelled' } : w)));
       showToast('Appointment cancelled');
     } catch (err) {
+      console.log('[QueueSave]', 'walkin-cancel', `/api/walkin-appointments/${id}`, '-> FAILED', err?.response?.status,
+        JSON.stringify(err?.response?.data || err?.message));
       setApiError(err?.response?.data?.message || err?.response?.data?.error || err?.message || 'Failed to cancel appointment');
     }
   };

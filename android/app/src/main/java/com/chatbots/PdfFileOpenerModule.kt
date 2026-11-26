@@ -2,6 +2,8 @@ package com.chatbots
 
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -11,16 +13,21 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.util.Base64
 import androidx.core.content.FileProvider
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -223,14 +230,113 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
         clipData = ClipData.newRawUri("", uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
-      val chooser = Intent.createChooser(send, opt(options, "title").ifBlank { "Share QR" }).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      // targetPackage/targetClass come from the in-app share sheet
+      // (getShareTargets): open that app directly. Apps picked in the system
+      // share sheet open as a half-screen floating window on ColorOS; a direct
+      // launch opens them full screen. Without a target → system share sheet.
+      val targetPackage = opt(options, "targetPackage")
+      val targetClass = opt(options, "targetClass")
+      val launch = if (targetPackage.isNotBlank() && targetClass.isNotBlank()) {
+        send.setClassName(targetPackage, targetClass)
+      } else {
+        Intent.createChooser(send, opt(options, "title").ifBlank { "Share QR" }).apply {
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
       }
-      reactContext.startActivity(chooser)
+      // Launch from the current Activity (like RN's Share.share), not the app
+      // context with NEW_TASK.
+      val activity = reactContext.currentActivity
+      if (activity != null) {
+        activity.startActivity(launch)
+      } else {
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        reactContext.startActivity(launch)
+      }
       promise.resolve(out.absolutePath)
     } catch (error: Exception) {
       promise.reject("QR_SHARE_FAILED", error.message, error)
     }
+  }
+
+  // Shares plain text (a link with a line about it). Same launch rule as
+  // shareQrCard: a target picked in the in-app share sheet opens directly,
+  // full screen (ColorOS opens apps picked in the system sheet as a small
+  // floating window); without a target → the system share sheet.
+  @ReactMethod
+  fun shareText(options: ReadableMap, promise: Promise) {
+    try {
+      val title = opt(options, "title")
+      val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, opt(options, "message"))
+        if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+      }
+      val targetPackage = opt(options, "targetPackage")
+      val targetClass = opt(options, "targetClass")
+      val launch = if (targetPackage.isNotBlank() && targetClass.isNotBlank()) {
+        send.setClassName(targetPackage, targetClass)
+      } else {
+        Intent.createChooser(send, title.ifBlank { "Share" })
+      }
+      val activity = reactContext.currentActivity
+      if (activity != null) {
+        activity.startActivity(launch)
+      } else {
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        reactContext.startActivity(launch)
+      }
+      promise.resolve(true)
+    } catch (error: Exception) {
+      promise.reject("TEXT_SHARE_FAILED", error.message, error)
+    }
+  }
+
+  // Apps that accept a shared image, for the in-app share sheet: label, the
+  // app's name, package/class to launch, and the icon as a PNG data URL.
+  // Common chat apps first, the rest alphabetically.
+  @ReactMethod
+  fun getShareTargets(mimeType: String, promise: Promise) {
+    try {
+      val pm = reactContext.packageManager
+      val intent = Intent(Intent.ACTION_SEND).apply { type = mimeType.ifBlank { "image/png" } }
+      val found: List<ResolveInfo> = if (Build.VERSION.SDK_INT >= 33) {
+        pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+      } else {
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(intent, 0)
+      }
+      val priority = listOf(
+        "com.whatsapp", "com.whatsapp.w4b", "com.instagram.android", "org.telegram.messenger",
+        "com.facebook.orca", "com.facebook.katana", "com.google.android.gm", "com.google.android.apps.messaging",
+      )
+      val rank = { info: ResolveInfo -> priority.indexOf(info.activityInfo.packageName).let { if (it < 0) Int.MAX_VALUE else it } }
+      val sorted = found
+        .filter { it.activityInfo.packageName != reactContext.packageName }
+        .sortedWith(compareBy<ResolveInfo>({ rank(it) }, { it.loadLabel(pm).toString().lowercase() }))
+      val result = Arguments.createArray()
+      for (info in sorted) {
+        val item = Arguments.createMap()
+        item.putString("label", info.loadLabel(pm).toString())
+        item.putString("appLabel", info.activityInfo.applicationInfo.loadLabel(pm).toString())
+        item.putString("packageName", info.activityInfo.packageName)
+        item.putString("className", info.activityInfo.name)
+        item.putString("icon", drawableToDataUrl(info.loadIcon(pm)))
+        result.pushMap(item)
+      }
+      promise.resolve(result)
+    } catch (error: Exception) {
+      promise.reject("SHARE_TARGETS_FAILED", error.message, error)
+    }
+  }
+
+  private fun drawableToDataUrl(drawable: Drawable): String {
+    val size = 96
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    drawable.setBounds(0, 0, size, size)
+    drawable.draw(Canvas(bitmap))
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    bitmap.recycle()
+    return "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
   }
 }

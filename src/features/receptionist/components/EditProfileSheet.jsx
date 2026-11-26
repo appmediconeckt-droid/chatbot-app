@@ -1,42 +1,48 @@
-// My Profile → Edit profile: the receptionist changes their own name, phone and
-// photo. Role, clinic, shift and staff ID stay with the doctor (Staff
-// Management), so they are not editable here. Email is the sign-in id.
+// My Profile → Edit profile: the receptionist changes their own name and
+// phone (the photo is changed by tapping the profile photo itself). Role,
+// clinic, shift and staff ID stay with the doctor (Staff Management), so they
+// are not editable here. Email is the sign-in id.
 import React, { useEffect, useState } from 'react';
 import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import TextInput from '../../../components/TranslatedTextInput';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import { launchImageLibrary } from 'react-native-image-picker';
 import Text from '../../../components/TranslatedText';
-import { AlertBox, Avatar, REC, RecButton } from '../receptionistUi';
+import { AlertBox, REC, RecButton } from '../receptionistUi';
 import { updateMyProfile } from '../receptionistApi';
-import { profilePhotoOf } from '../receptionistUtils';
 import CountryPhoneInput from '../../../components/common/CountryPhoneInput';
-import { isValidMobileNumber, phoneNumberError, splitInternationalPhoneNumber } from '../../../utils/countryCodes';
+import { ToastHost, useToast } from '../../../components/common/ToastProvider';
+import {
+  getPhoneLengthsForCountryCode,
+  isValidMobileNumber,
+  phoneNumberError,
+  splitInternationalPhoneNumber,
+} from '../../../utils/countryCodes';
 
 const phoneOf = (profile = {}) => String(profile.phoneNumber || profile.phone || '');
 
 export default function EditProfileSheet({ visible, profile, onClose, onSaved }) {
   const insets = useSafeAreaInsets();
+  const { showToast } = useToast();
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [phoneCountryCode, setPhoneCountryCode] = useState('+91');
-  const [photo, setPhoto] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [keyboard, setKeyboard] = useState(0);
 
   // Fill the form only when the sheet opens. The portal's 10s dashboard poll
-  // hands down a new `profile` object each time; re-filling on that wiped the
-  // photo just picked (and any typed name / phone) back to the saved ones.
+  // hands down a new `profile` object each time; re-filling on that wiped any
+  // typed name / phone back to the saved ones.
   useEffect(() => {
     if (!visible) return;
     setFullName(profile?.fullName || '');
     const savedPhone = splitInternationalPhoneNumber(phoneOf(profile), profile?.phoneCountryCode);
     setPhone(savedPhone.phoneNumber);
     setPhoneCountryCode(savedPhone.countryCode);
-    setPhoto(null);
     setError('');
+    setPhoneError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
@@ -47,33 +53,42 @@ export default function EditProfileSheet({ visible, profile, onClose, onSaved })
     return () => { show.remove(); hide.remove(); };
   }, []);
 
-  const pickPhoto = async () => {
-    try {
-      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, maxWidth: 800, maxHeight: 800 });
-      if (result?.errorCode) throw new Error(result.errorMessage || 'Could not open your photos.');
-      if (!result?.didCancel && result?.assets?.[0]) setPhoto(result.assets[0]);
-    } catch (err) {
-      setError(err?.message || 'Could not open your photos.');
-    }
-  };
-
   const digits = phone.replace(/\D/g, '');
   const originalPhone = splitInternationalPhoneNumber(phoneOf(profile), profile?.phoneCountryCode);
-  const changed = fullName.trim() !== (profile?.fullName || '').trim() || digits !== originalPhone.phoneNumber || phoneCountryCode !== originalPhone.countryCode || Boolean(photo);
+  const changed = fullName.trim() !== (profile?.fullName || '').trim() || digits !== originalPhone.phoneNumber || phoneCountryCode !== originalPhone.countryCode;
 
   const save = async () => {
     if (fullName.trim().length < 2) { setError('Please enter your full name.'); return; }
-    if (phone && !isValidMobileNumber(phone, phoneCountryCode)) { setError(phoneNumberError(phone, phoneCountryCode)); return; }
+    if (!isValidMobileNumber(phone, phoneCountryCode)) {
+      const allowedLengths = [...getPhoneLengthsForCountryCode(phoneCountryCode)].sort((a, b) => a - b);
+      const digitLength = digits.length;
+      const nextLength = allowedLengths.find((length) => length > digitLength);
+      const incomplete = !allowedLengths.includes(digitLength) && Boolean(nextLength);
+      const message = incomplete
+        ? `Enter ${nextLength} digits for ${phoneCountryCode}.`
+        : phoneNumberError(phone, phoneCountryCode) || `Enter a valid mobile number for ${phoneCountryCode}.`;
+
+      setError('');
+      setPhoneError(incomplete ? `Incomplete mobile number. ${message}` : message);
+      showToast({
+        title: incomplete ? 'Incomplete mobile number' : 'Invalid mobile number',
+        message,
+        type: 'error',
+        role: 'receptionist',
+        translate: false,
+      });
+      return;
+    }
     setSaving(true);
     setError('');
+    setPhoneError('');
     try {
-      const user = await updateMyProfile(profile, { fullName: fullName.trim(), phoneNumber: digits, phoneCountryCode, photo });
+      const user = await updateMyProfile(profile, { fullName: fullName.trim(), phoneNumber: digits, phoneCountryCode });
       onSaved({
         ...user,
         fullName: user.fullName || fullName.trim(),
         phoneNumber: user.phoneNumber || digits || profile?.phoneNumber,
         phoneCountryCode: user.phoneCountryCode || phoneCountryCode,
-        ...(photo && !profilePhotoOf(user) ? { profilePhoto: photo.uri } : {}),
       });
     } catch (err) {
       setError(err?.message || 'Profile could not be updated. Please try again.');
@@ -95,24 +110,14 @@ export default function EditProfileSheet({ visible, profile, onClose, onSaved })
           <View style={s.head}>
             <View style={s.flex}>
               <Text style={s.title}>Edit profile</Text>
-              <Text style={s.sub}>Update how your name, phone and photo appear.</Text>
+              <Text style={s.sub}>Update your name and phone number.</Text>
             </View>
             <Pressable onPress={close} style={s.close} hitSlop={8} accessibilityLabel="Close">
               <Ionicons name="close" size={20} color={REC.ink} />
             </Pressable>
           </View>
 
-          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <View style={s.photoRow}>
-              <Pressable onPress={pickPhoto} disabled={saving} style={s.photoWrap}>
-                <Avatar photo={photo?.uri || profilePhotoOf(profile || {})} name={fullName || profile?.fullName} size={76} />
-                <View style={s.camera}><Ionicons name="camera" size={14} color="#FFFFFF" /></View>
-              </Pressable>
-              <Pressable onPress={pickPhoto} disabled={saving}>
-                <Text style={s.photoLink}>{photo ? 'Choose another photo' : 'Change photo'}</Text>
-              </Pressable>
-            </View>
-
+          <ScrollView contentContainerStyle={s.form} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <Text style={s.label}>Full name</Text>
             <View style={s.input}>
               <Ionicons name="person-outline" size={17} color={REC.muted} />
@@ -129,7 +134,14 @@ export default function EditProfileSheet({ visible, profile, onClose, onSaved })
             </View>
 
             <Text style={s.label}>Phone number</Text>
-            <CountryPhoneInput value={phone} countryCode={phoneCountryCode} onChangePhoneNumber={(value) => { setPhone(value); setError(''); }} onChangeCountryCode={(value) => { setPhoneCountryCode(value); setError(''); }} editable={!saving} />
+            <CountryPhoneInput
+              value={phone}
+              countryCode={phoneCountryCode}
+              error={phoneError}
+              onChangePhoneNumber={(value) => { setPhone(value); setError(''); setPhoneError(''); }}
+              onChangeCountryCode={(value) => { setPhoneCountryCode(value); setError(''); setPhoneError(''); }}
+              editable={!saving}
+            />
 
             <Text style={s.label}>Email</Text>
             <View style={[s.input, s.inputLocked]}>
@@ -153,6 +165,7 @@ export default function EditProfileSheet({ visible, profile, onClose, onSaved })
               style={s.flex}
             />
           </View>
+          {visible && <ToastHost />}
         </Pressable>
       </Pressable>
     </Modal>
@@ -168,10 +181,7 @@ const s = StyleSheet.create({
   title: { fontSize: 19, fontWeight: '800', color: REC.ink },
   sub: { fontSize: 12.5, color: REC.muted, marginTop: 2 },
   close: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#F2F5F7', alignItems: 'center', justifyContent: 'center' },
-  photoRow: { alignItems: 'center', gap: 8, marginVertical: 14 },
-  photoWrap: { borderRadius: 999, padding: 3, borderWidth: 2, borderColor: REC.soft },
-  camera: { position: 'absolute', right: 2, bottom: 2, width: 26, height: 26, borderRadius: 13, backgroundColor: REC.primary, borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  photoLink: { fontSize: 13, fontWeight: '700', color: REC.primary },
+  form: { paddingTop: 4 },
   label: { fontSize: 12, fontWeight: '700', color: REC.muted, marginBottom: 6, marginTop: 12 },
   input: { height: 48, borderWidth: 1, borderColor: '#D8E1E8', borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 13, backgroundColor: '#FFFFFF' },
   inputLocked: { backgroundColor: '#F6F8FB', borderColor: '#E5EBF0' },

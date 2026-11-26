@@ -28,10 +28,6 @@ const Landing = ({ navigation }) => {
   const isTablet = Math.min(width, height) >= 600;
   const heroTextWidth = Math.min(width - 44, Math.min(width, height) >= 600 ? 600 : 360);
   const isTabletLayout = Math.min(width, height) >= 600;
-  // Phones: the SafeAreaView already adds insets.bottom, so this is only the
-  // gap under Get Started. It used to add insets.bottom again, which pushed
-  // the whole text block up until "HUMAELI - YOUR MENTAL WELLNESS" sat on the
-  // man's feet in the hero picture.
   const contentBottomPadding = isTabletLayout
     ? insets.bottom + 40
     : isTinyPhone ? 10 : 14;

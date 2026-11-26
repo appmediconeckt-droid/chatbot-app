@@ -1,7 +1,8 @@
 // Sections fed by the shared /api/staff/receptionist/dashboard poll — the web
 // ReceptionistPages.jsx: Overview, Live Queue, Doctor & Clinics, My Profile.
 import React, { useMemo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../components/TranslatedText';
@@ -14,6 +15,7 @@ import {
   clinicName, dedupeRows, displayTime, groupQueue, patientKey, profilePhotoOf, queueDoctorId, rowSlotInfo, staffShiftTiming,
 } from '../receptionistUtils';
 import EditProfileSheet from '../components/EditProfileSheet';
+import { updateMyProfile } from '../receptionistApi';
 import { useReceptionistVitals } from '../ReceptionistVitalsContext';
 import { formatPhoneNumber } from '../../../utils/countryCodes';
 import QueueSlotHeader from '../../../components/common/QueueSlotHeader';
@@ -30,13 +32,13 @@ const EMPTY_TEXT = {
   unavailable: ['No unavailable patients', 'Patients marked Unavailable appear here until they are marked Available again.'],
   'in-progress': ['No checkup in progress', 'The patient being examined will appear here when the doctor starts a checkup.'],
   completed: ['No completed visits yet', "Today's finished checkups will appear here."],
-  cancelled: ['No cancelled appointments', 'Cancelled and no-show bookings for today will appear here.'],
+  cancelled: ['No cancelled appointments', 'Cancelled and no-show bookings for today and yesterday will appear here.'],
 };
 
 // Today's receptionist queue: emergencies first, then session by session
 // (the doctor's availability ranges, each range shown once above its
 // patients), by token number inside each.
-function QueueCard({ data, profile, availability: sharedAvailability, clinics, onView, title = "Today's Queue", subtitle, right }) {
+function QueueCard({ data, profile, availability: sharedAvailability, clinics, onView, onCancel, cancelBusy, title = "Today's Queue", subtitle, right }) {
   const { withSavedAvailability } = useReceptionistVitals();
   const groups = useMemo(() => groupQueue(allRows(data).map(withSavedAvailability)), [data, withSavedAvailability]);
   const counts = Object.fromEntries(Object.entries(groups).map(([name, rows]) => [name, rows.length]));
@@ -65,7 +67,7 @@ function QueueCard({ data, profile, availability: sharedAvailability, clinics, o
       {rows.length ? sections.map((section) => (
         <View key={section.key}>
           {section.kind ? <QueueSlotHeader range={section} /> : null}
-          <ResponsiveGrid minItemWidth={350} maxColumns={2}>{section.rows.map((row) => <AppointmentRow key={patientKey(row)} row={row} clinics={clinics} onView={onView} />)}</ResponsiveGrid>
+          <ResponsiveGrid minItemWidth={350} maxColumns={2}>{section.rows.map((row) => <AppointmentRow key={patientKey(row)} row={row} clinics={clinics} onView={onView} onCancel={onCancel} cancelBusy={cancelBusy} />)}</ResponsiveGrid>
         </View>
       )) : <View style={s.queueEmpty}><Empty title={emptyTitle} description={emptyText} /></View>}
     </View>
@@ -115,7 +117,7 @@ function CurrentCheckups({ data, clinics, onView }) {
   ))}</ResponsiveGrid>;
 }
 
-export function OverviewSection({ data, profile, clinics, error, onView }) {
+export function OverviewSection({ data, profile, clinics, error, onView, onCancel, cancelBusy }) {
   const groups = useMemo(() => groupQueue(allRows(data)), [data]);
   const { gutter } = useResponsiveLayout();
   if (!data) return <LoadingCard error={error} />;
@@ -147,6 +149,8 @@ export function OverviewSection({ data, profile, clinics, error, onView }) {
         profile={profile}
         clinics={clinics}
         onView={onView}
+        onCancel={onCancel}
+        cancelBusy={cancelBusy}
         subtitle="Emergencies first, then by slot and token"
       />
     </View>
@@ -296,7 +300,7 @@ function NowServingCard({ data, groups, clinics, onView }) {
   );
 }
 
-export function LiveQueueSection({ data, profile, clinics, error, onView, onNavigate }) {
+export function LiveQueueSection({ data, profile, clinics, error, onView, onNavigate, onCancel, cancelBusy }) {
   const availability = useDoctorAvailability(queueDoctorId(data, profile));
   const { withSavedAvailability } = useReceptionistVitals();
   // "Up next" follows the queue's session order, like the list below.
@@ -321,7 +325,7 @@ export function LiveQueueSection({ data, profile, clinics, error, onView, onNavi
         </Card>
       )}
 
-      <QueueCard data={data} profile={profile} availability={availability} clinics={clinics} onView={onView} title="Patient queue" subtitle="Emergencies first, then by slot and token" />
+      <QueueCard data={data} profile={profile} availability={availability} clinics={clinics} onView={onView} onCancel={onCancel} cancelBusy={cancelBusy} title="Patient queue" subtitle="Emergencies first, then by slot and token" />
     </View>
   );
 }
@@ -473,7 +477,38 @@ export function DoctorSection({ data, clinics, error }) {
 
 export function ProfileSection({ profile, onProfileUpdated, onNavigate }) {
   const [editing, setEditing] = useState(false);
-  const [savedNote, setSavedNote] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [savedNote, setSavedNote] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+
+  // The camera badge changes the photo and saves it at once. Tapping the photo
+  // itself only opens the full-screen preview.
+  const changePhoto = async () => {
+    if (photoBusy || !onProfileUpdated) return;
+    setPhotoError('');
+    setSavedNote('');
+    let picked;
+    try {
+      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.8, maxWidth: 800, maxHeight: 800 });
+      if (result?.errorCode) throw new Error(result.errorMessage || 'Could not open your photos.');
+      if (result?.didCancel || !result?.assets?.[0]) return;
+      picked = result.assets[0];
+    } catch (err) {
+      setPhotoError(err?.message || 'Could not open your photos.');
+      return;
+    }
+    setPhotoBusy(true);
+    try {
+      const user = await updateMyProfile(profile, { fullName: profile.fullName, photo: picked });
+      onProfileUpdated({ ...user, fullName: user.fullName || profile.fullName, ...(!profilePhotoOf(user) ? { profilePhoto: picked.uri } : {}) });
+      setSavedNote('Photo updated');
+    } catch (err) {
+      setPhotoError(err?.message || 'Photo could not be updated. Please try again.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
   const { gutter } = useResponsiveLayout(); // same side margin as Home
   const details = [
     ['Assigned doctor', profile.assignedDoctorName, 'medkit-outline'],
@@ -488,22 +523,53 @@ export function ProfileSection({ profile, onProfileUpdated, onNavigate }) {
       <View style={[s.profileCard, { marginBottom: 0 }]}>
         <LinearGradient colors={['#12756D', '#1C9686']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.profileCover}>
           <Text style={s.profileCoverText}>STAFF ACCOUNT</Text>
-        </LinearGradient>
-        {/* Edit lives on the photo: tap it (pencil badge) to edit the profile. */}
-        <Pressable
-          onPress={onProfileUpdated ? () => { setSavedNote(false); setEditing(true); } : undefined}
-          disabled={!onProfileUpdated}
-          style={({ pressed }) => [s.profileAvatarRing, pressed && { opacity: 0.85 }]}
-          accessibilityRole="button"
-          accessibilityLabel="Edit profile"
-        >
-          <Avatar photo={profilePhotoOf(profile)} name={profile.fullName} size={92} />
+          {/* Name / phone: a small Edit in the cover's corner. */}
           {!!onProfileUpdated && (
-            <View style={s.avatarEditBadge}>
-              <Ionicons name="pencil" size={14} color="#FFFFFF" />
-            </View>
+            <Pressable
+              onPress={() => { setSavedNote(''); setPhotoError(''); setEditing(true); }}
+              disabled={photoBusy}
+              hitSlop={8}
+              style={({ pressed }) => [s.editProfileBtn, pressed && s.editProfileBtnPressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Edit profile"
+            >
+              <Ionicons name="pencil" size={13} color="#FFFFFF" />
+              <Text style={s.editProfileText}>Edit</Text>
+            </Pressable>
           )}
-        </Pressable>
+        </LinearGradient>
+        {/* The photo opens full screen; only the camera badge changes it. */}
+        <View style={s.profileAvatarRing}>
+          <Pressable
+            onPress={() => setPhotoOpen(true)}
+            disabled={!toImageUri(profilePhotoOf(profile)) || photoBusy}
+            style={({ pressed }) => pressed && s.profilePhotoPressed}
+            accessibilityRole="imagebutton"
+            accessibilityLabel="Open profile photo"
+          >
+            <Avatar photo={profilePhotoOf(profile)} name={profile.fullName} size={92} />
+          </Pressable>
+          {photoBusy && (
+            <View style={s.avatarBusy}><ActivityIndicator color="#FFFFFF" /></View>
+          )}
+          {!!onProfileUpdated && (
+            <Pressable
+              onPress={changePhoto}
+              disabled={photoBusy}
+              hitSlop={8}
+              style={({ pressed }) => [s.avatarEditBadge, pressed && s.avatarEditBadgePressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Change profile photo"
+            >
+              <Ionicons name="camera" size={14} color="#FFFFFF" />
+            </Pressable>
+          )}
+        </View>
+        <ZoomableImageViewer
+          visible={photoOpen}
+          uri={toImageUri(profilePhotoOf(profile))}
+          onClose={() => setPhotoOpen(false)}
+        />
         <Text translate={false} style={s.profileName}>{profile.fullName}</Text>
         <Text style={s.profileRole}>Receptionist</Text>
         <View style={s.profileChips}>
@@ -518,10 +584,16 @@ export function ProfileSection({ profile, onProfileUpdated, onNavigate }) {
             </View>
           )}
         </View>
-        {savedNote && (
+        {!!savedNote && (
           <View style={s.savedNote}>
             <Ionicons name="checkmark-circle" size={15} color="#067647" />
-            <Text style={s.savedNoteText}>Profile updated</Text>
+            <Text style={s.savedNoteText}>{savedNote}</Text>
+          </View>
+        )}
+        {!!photoError && (
+          <View style={s.savedNote}>
+            <Ionicons name="alert-circle" size={15} color="#B42318" />
+            <Text style={[s.savedNoteText, s.photoErrorText]}>{photoError}</Text>
           </View>
         )}
         <View style={s.contactBox}>
@@ -564,9 +636,9 @@ export function ProfileSection({ profile, onProfileUpdated, onNavigate }) {
               <View style={s.assignmentIcon}><Ionicons name={icon} size={18} color={REC.primary} /></View>
               <View style={s.flex}>
                 <Text style={s.assignmentLabel}>{label}</Text>
-                <Text translate={false} style={[s.assignmentValue, !value && s.assignmentUnassigned, opensDoctor && s.assignmentLink]} selectable={!opensDoctor}>{value || 'Not assigned'}</Text>
+                <Text translate={false} style={[s.assignmentValue, !value && s.assignmentUnassigned]} selectable={!opensDoctor}>{value || 'Not assigned'}</Text>
               </View>
-              {opensDoctor && <Ionicons name="chevron-forward" size={18} color={REC.primary} />}
+              {opensDoctor && <Ionicons name="chevron-forward" size={18} color={REC.muted} />}
             </Row>
           );
         })}
@@ -582,7 +654,7 @@ export function ProfileSection({ profile, onProfileUpdated, onNavigate }) {
           visible={editing}
           profile={profile}
           onClose={() => setEditing(false)}
-          onSaved={(user) => { onProfileUpdated(user); setEditing(false); setSavedNote(true); }}
+          onSaved={(user) => { onProfileUpdated(user); setEditing(false); setSavedNote('Profile updated'); }}
         />
       )}
     </View>
@@ -734,7 +806,14 @@ const s = StyleSheet.create({
   shiftChip: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#E0F2FE', paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999 },
   shiftChipText: { fontSize: 12, fontWeight: '700', color: '#0369A1' },
   avatarEditBadge: { position: 'absolute', right: 4, bottom: 4, width: 30, height: 30, borderRadius: 15, backgroundColor: REC.primary, borderWidth: 2.5, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  savedNote: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
+  avatarEditBadgePressed: { opacity: 0.8 },
+  profilePhotoPressed: { opacity: 0.85 },
+  savedNote: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10, paddingHorizontal: 16 },
+  photoErrorText: { color: '#B42318', flexShrink: 1 },
+  avatarBusy: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 999, backgroundColor: 'rgba(15,23,42,0.45)', alignItems: 'center', justifyContent: 'center' },
+  editProfileBtn: { position: 'absolute', top: 10, right: 12, flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', backgroundColor: 'rgba(255,255,255,0.16)' },
+  editProfileBtnPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
+  editProfileText: { fontSize: 12.5, fontWeight: '700', color: '#FFFFFF' },
   savedNoteText: { fontSize: 12.5, fontWeight: '600', color: '#067647' },
   contactBox: { alignSelf: 'stretch', marginTop: 16, marginHorizontal: 14, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: REC.line },
   contactRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#E3EEEC' },
@@ -753,5 +832,4 @@ const s = StyleSheet.create({
   assignmentLabel: { fontSize: 11.5, lineHeight: 17, color: REC.muted },
   assignmentValue: { fontSize: 14, lineHeight: 21, fontWeight: '600', color: REC.ink, marginTop: 3 },
   assignmentUnassigned: { color: REC.muted, fontWeight: '400' },
-  assignmentLink: { color: REC.primary },
 });

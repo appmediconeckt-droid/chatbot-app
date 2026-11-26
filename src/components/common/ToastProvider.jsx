@@ -24,6 +24,12 @@ import { CLINICIAN, CLINICIAN_GRADIENT, DOCTOR_GRADIENT } from '../../theme/pale
 import { normalizeRole } from '../../features/roles/utils/normalizeRole';
 
 const ToastContext = createContext(null);
+// Where the toast is drawn. A React Native <Modal> is its own window above the
+// app, so a toast drawn at the app root sits behind any open popup. A popup
+// that can raise toasts (e.g. a form whose validation uses Alert.alert) puts a
+// <ToastHost /> inside itself; while it is mounted the toast is drawn there.
+const ToastHostContext = createContext(null);
+let toastHostSeq = 0;
 
 const TOAST_THEME = {
   success: {
@@ -207,6 +213,10 @@ export function ToastProvider({ children }) {
   const [toast, setToast] = useState(null);
   const [toastRole, setToastRole] = useState(null);
   const insets = useSafeAreaInsets();
+  // Mounted <ToastHost>s, newest last; the newest one draws the toast.
+  const [hosts, setHosts] = useState([]);
+  const registerHost = useCallback((id) => setHosts((list) => [...list, id]), []);
+  const unregisterHost = useCallback((id) => setHosts((list) => list.filter((x) => x !== id)), []);
 
   const hideToast = useCallback(() => {
     setToast(null);
@@ -305,11 +315,54 @@ export function ToastProvider({ children }) {
     };
   }, [toastRole]);
 
+  const topOffset = Math.max(10, insets.top + 6);
+  const hostValue = useMemo(
+    () => ({
+      toast, hideToast, topOffset, role: toastRole,
+      topHostId: hosts[hosts.length - 1] || null,
+      registerHost, unregisterHost,
+    }),
+    [toast, hideToast, topOffset, toastRole, hosts, registerHost, unregisterHost],
+  );
+
   return (
     <ToastContext.Provider value={api}>
-      {children}
-      <ToastViewport toast={toast} onHide={hideToast} topOffset={Math.max(10, insets.top + 6)} role={toastRole} />
+      <ToastHostContext.Provider value={hostValue}>
+        {children}
+        {hosts.length === 0 && (
+          <ToastViewport toast={toast} onHide={hideToast} topOffset={topOffset} role={toastRole} />
+        )}
+      </ToastHostContext.Provider>
     </ToastContext.Provider>
+  );
+}
+
+// Put inside a <Modal>'s root view (as its last child) so toasts and
+// Alert.alert messages show on top of that popup instead of behind it.
+export function ToastHost({ topOffset }) {
+  const ctx = useContext(ToastHostContext);
+  const idRef = useRef(null);
+  if (!idRef.current) {
+    toastHostSeq += 1;
+    idRef.current = `toast-host-${toastHostSeq}`;
+  }
+  const register = ctx?.registerHost;
+  const unregister = ctx?.unregisterHost;
+  React.useEffect(() => {
+    if (!register || !unregister) return undefined;
+    const id = idRef.current;
+    register(id);
+    return () => unregister(id);
+  }, [register, unregister]);
+
+  if (!ctx || ctx.topHostId !== idRef.current) return null;
+  return (
+    <ToastViewport
+      toast={ctx.toast}
+      onHide={ctx.hideToast}
+      topOffset={topOffset ?? ctx.topOffset}
+      role={ctx.role}
+    />
   );
 }
 

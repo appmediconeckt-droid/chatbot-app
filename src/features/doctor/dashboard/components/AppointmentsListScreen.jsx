@@ -5,6 +5,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
 import AppIcon from '../icons/AppIcon';
+import DateCalendarModal from './DateCalendarModal';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { colors, createDoctorStyles, doctorGradient, gradientDirection, shadow } from '../theme';
 import axiosInstance from '../../../../axiosConfig';
@@ -58,16 +59,6 @@ const getVisitType = (appt, raw) => {
     : 'online';
 };
 
-// Consultation length: the duration field, else consultation_started_at →
-// consultation_ended_at (what the doctor's Start / Complete buttons record).
-const getConsultMinutes = (appt, raw) => {
-  const start = pickFirst(raw?.consultation_started_at, raw?.consultationStartedAt, appt.startTime);
-  const end = pickFirst(raw?.consultation_ended_at, raw?.consultationEndedAt, appt.endTime);
-  const ms = appt.durationMs || (Date.parse(end) - Date.parse(start));
-  // Ignore missing/implausible values (no Start pressed, > 4 h left open).
-  return Number.isFinite(ms) && ms > 0 && ms < 4 * 3600000 ? ms / 60000 : 0;
-};
-
 const mapAppointment = (raw) => {
   const appt = formatAppointment(raw);
   const patient = raw?.patient && typeof raw.patient === 'object' ? raw.patient : {};
@@ -101,21 +92,19 @@ const mapAppointment = (raw) => {
     type: getVisitType(appt, raw),
     // Voice / phone bookings are video consultations now (getRemoteConsultationMode).
     mode: mode.includes('video') || mode.includes('voice') || mode.includes('phone') ? 'Video' : 'In-clinic',
-    consultMinutes: getConsultMinutes(appt, raw),
   };
-};
-
-const shiftDateKey = (key, days) => {
-  const d = key ? new Date(`${key}T00:00:00`) : new Date();
-  d.setDate(d.getDate() + days);
-  return formatLocalDateKey(d);
 };
 
 const formatDateLabel = (key) =>
   new Date(`${key}T00:00:00`).toLocaleDateString(displayLocale('en-US'), { month: 'short', day: '2-digit', year: 'numeric' });
 
-// Share of the day's appointments, e.g. "91% of appointments".
-const percent = (part, total) => (total ? `${Math.round((part / total) * 100)}% of appointments` : 'No appointments');
+// Keep the stored date as YYYY-MM-DD for reliable filtering, but show the
+// selected filter in the compact day-first format requested by the UI.
+const formatFilterDateLabel = (key) => {
+  const [year, month, day] = String(key || '').split('-');
+  if (!year || !month || !day) return '';
+  return `${day}-${month}-${year.slice(-2)}`;
+};
 
 // Same day: by token; otherwise keep the API order.
 const byToken = (x, y) => {
@@ -139,8 +128,10 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
   const [statusFilter, setStatusFilter] = useState('All');
-  // Today by default (like the web list); all dates when opened from a notification.
-  const [selectedDate, setSelectedDate] = useState(focusId ? '' : today);
+  // Show the complete history by default; the calendar can narrow it to one
+  // date or to an inclusive From-To range.
+  const [dateFilter, setDateFilter] = useState({ mode: 'all', from: '', to: '' });
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -226,17 +217,19 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
     ]);
   }, [fetchAppointments, showToast]);
 
-  // Tab counts and summary cards follow the selected date only.
-  const forDate = appointments.filter((item) => !selectedDate || !item.rawDate || item.rawDate === selectedDate);
+  // Tabs, cards and the list all follow the same date filter.
+  const forDate = appointments.filter((item) => {
+    if (dateFilter.mode === 'all') return true;
+    if (!item.rawDate) return false;
+    if (dateFilter.mode === 'single') return item.rawDate === dateFilter.from;
+    return item.rawDate >= dateFilter.from && item.rawDate <= dateFilter.to;
+  });
   const counts = {
     all: forDate.length,
     online: forDate.filter((a) => a.type === 'online').length,
     walkin: forDate.filter((a) => a.type === 'walkin').length,
+    completed: forDate.filter((a) => a.status === 'Completed').length,
   };
-  const timed = forDate.filter((a) => a.consultMinutes > 0);
-  const avgConsult = timed.length
-    ? Math.max(1, Math.round(timed.reduce((sum, a) => sum + a.consultMinutes, 0) / timed.length))
-    : null;
 
   const visible = forDate.filter((item) => {
     const q = query.trim().toLowerCase().replace(/^#/, '');
@@ -245,8 +238,20 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
     if (statusFilter !== 'All' && item.status !== statusFilter) return false;
     return true;
   });
+  const hasActiveFilters = dateFilter.mode !== 'all' || tab !== 'all' || statusFilter !== 'All' || Boolean(query.trim());
+  const clearFilters = () => {
+    setDateFilter({ mode: 'all', from: '', to: '' });
+    setTab('all');
+    setStatusFilter('All');
+    setQuery('');
+  };
 
-  const dateTitle = !selectedDate ? 'All dates' : selectedDate === today ? `Today (${formatDateLabel(today)})` : formatDateLabel(selectedDate);
+  const datePillLabel = dateFilter.mode === 'all'
+    ? 'All dates'
+    : dateFilter.mode === 'single'
+      ? formatFilterDateLabel(dateFilter.from)
+      : `${formatFilterDateLabel(dateFilter.from)} - ${formatFilterDateLabel(dateFilter.to)}`;
+  const dateFilterTitle = dateFilter.mode === 'single' ? 'Particular date' : 'Date range';
 
   return (
     <View style={s.screen}>
@@ -262,19 +267,14 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#0D9488']} tintColor="#0D9488" />}
       >
-        {/* Date filter — counts below follow it. Tap the date for all dates / today. */}
-        <View style={s.datePicker}>
-          <Pressable hitSlop={8} style={s.dateArrowBtn} onPress={() => setSelectedDate((d) => shiftDateKey(d, -1))}>
-            <AppIcon name="chevron-left" size={16} color="#475569" strokeWidth={2.2} />
-          </Pressable>
-          <Pressable style={s.dateCenter} onPress={() => setSelectedDate((d) => (d ? '' : today))}>
-            <AppIcon name="calendar" size={14} color="#0D9488" strokeWidth={2.1} />
-            <Text style={s.dateText}>{selectedDate ? formatDateLabel(selectedDate) : 'All dates'}</Text>
-          </Pressable>
-          <Pressable hitSlop={8} style={s.dateArrowBtn} onPress={() => setSelectedDate((d) => shiftDateKey(d, 1))}>
-            <AppIcon name="chevron-right" size={16} color="#475569" strokeWidth={2.2} />
-          </Pressable>
-        </View>
+        {/* Date calendar (opened from the date pill beside the list heading). */}
+        <DateCalendarModal
+          visible={calendarOpen}
+          value={dateFilter}
+          todayKey={today}
+          onSelect={setDateFilter}
+          onClose={() => setCalendarOpen(false)}
+        />
 
         {/* All / Online / Walk-in tabs with counts. */}
         <View style={s.tabs}>
@@ -303,19 +303,59 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
 
         {/* Summary cards. */}
         <View style={s.cards}>
-          <SummaryCard hero icon="users" value={counts.all} label="Total Appointments" sub={dateTitle} />
-          <SummaryCard icon="globe" value={counts.online} label="Online Appointments" sub={percent(counts.online, counts.all)} />
-          <SummaryCard icon="walk" value={counts.walkin} label="Walk-in Appointments" sub={percent(counts.walkin, counts.all)} />
-          <SummaryCard icon="clock" value={avgConsult ? `${avgConsult} min` : '—'} label="Avg. Consultation" sub="Per patient" />
+          <SummaryCard hero icon="users" value={counts.all} label="Total Appointments" />
+          <SummaryCard icon="globe" value={counts.online} label="Online Appointments" />
+          <SummaryCard icon="walk" value={counts.walkin} label="Walk-in Appointments" />
+          <SummaryCard icon="check" value={counts.completed} label="Completed Appointments" />
         </View>
 
-        <Text style={s.listTitle}>
-          {selectedDate === today ? "Today's Appointments" : 'Appointments'} ({visible.length})
-        </Text>
+        {/* List heading with the date filter beside it — tap the date for the calendar. */}
+        <View style={s.listHeader}>
+          <View style={s.listHeadingRow}>
+            <Text style={s.listTitle}>Appointments</Text>
+            <View style={s.resultCount}>
+              <Text translate={false} style={s.resultCountText}>{visible.length}</Text>
+            </View>
+            {hasActiveFilters && (
+              <Pressable
+                style={s.clearFilter}
+                onPress={clearFilters}
+                accessibilityRole="button"
+                accessibilityLabel="Clear appointment filters"
+              >
+                <AppIcon name="x" size={12} color="#0F766E" strokeWidth={2.2} />
+                <Text style={s.clearFilterText}>Clear filters</Text>
+              </Pressable>
+            )}
+          </View>
+          <View style={s.toolbar}>
+            <View style={s.search}>
+              <AppIcon name="search" size={14} color="#94A3B8" />
+              <TextInput value={query} onChangeText={setQuery} placeholder="Search name or token" placeholderTextColor="#94A3B8" style={s.searchInput} />
+            </View>
+            <Pressable
+              style={[s.filterButton, dateFilter.mode !== 'all' && s.filterButtonActive]}
+              onPress={() => setCalendarOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open date filters"
+            >
+              <AppIcon name="filter" size={18} color={dateFilter.mode !== 'all' ? '#FFFFFF' : '#0F766E'} strokeWidth={2} />
+              {dateFilter.mode !== 'all' && <View style={s.filterActiveDot} />}
+            </Pressable>
+          </View>
 
-        <View style={s.search}>
-          <AppIcon name="search" size={15} color="#94A3B8" />
-          <TextInput value={query} onChangeText={setQuery} placeholder="Search by name or token" placeholderTextColor="#94A3B8" style={s.searchInput} />
+          {dateFilter.mode !== 'all' && (
+            <Pressable style={s.dateIndicator} onPress={() => setCalendarOpen(true)}>
+              <View style={s.dateIndicatorIcon}>
+                <AppIcon name="calendar" size={16} color="#0D9488" strokeWidth={2.1} />
+              </View>
+              <View style={s.dateIndicatorCopy}>
+                <Text style={s.dateIndicatorTitle}>{dateFilterTitle}</Text>
+                <Text translate={false} style={s.dateIndicatorValue} numberOfLines={1}>{datePillLabel}</Text>
+              </View>
+              <AppIcon name="chevron-right" size={15} color="#64748B" strokeWidth={2.1} />
+            </Pressable>
+          )}
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.segmentScroll} contentContainerStyle={s.segment}>
@@ -343,7 +383,7 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
           <View style={s.empty}>
             <AppIcon name="calendar" size={26} color="#B7C0CE" strokeWidth={1.6} />
             <Text style={s.emptyText}>
-              {forDate.length === 0 ? 'No appointments for this date.' : 'No appointments match your filters.'}
+              {forDate.length === 0 ? 'No appointments for the selected date filter.' : 'No appointments match your filters.'}
             </Text>
           </View>
         ) : (
@@ -364,15 +404,18 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
 
 // Dashboard overview look: white cards with a teal icon; the total is the
 // gradient hero card.
-function SummaryCard({ hero, icon, value, label, sub }) {
+function SummaryCard({ hero, icon, value, label }) {
   const body = (
     <>
-      <View style={[s.summaryIcon, hero && s.summaryIconHero]}>
-        <AppIcon name={icon} size={18} color={hero ? '#FFFFFF' : colors.blue} strokeWidth={2.1} />
+      <View style={s.summaryMain}>
+        <View style={[s.summaryIcon, hero && s.summaryIconHero]}>
+          <AppIcon name={icon} size={16} color={hero ? '#FFFFFF' : colors.blue} strokeWidth={2.1} />
+        </View>
+        <View style={s.summaryCopy}>
+          <Text style={[s.summaryLabel, hero && s.textOnGradient]} numberOfLines={2}>{label}</Text>
+          <Text translate={false} style={[s.summaryValue, hero && s.textOnGradient]}>{value}</Text>
+        </View>
       </View>
-      <Text translate={false} style={[s.summaryValue, hero && s.textOnGradient]}>{value}</Text>
-      <Text style={[s.summaryLabel, hero && s.textOnGradient]} numberOfLines={1}>{label}</Text>
-      <Text style={[s.summarySub, hero && s.subOnGradient]} numberOfLines={1}>{sub}</Text>
     </>
   );
   return hero ? (
@@ -446,12 +489,7 @@ const s = createDoctorStyles({
   title: { fontSize: 19, fontWeight: '800', color: '#0F172A' },
   content: { padding: 14, paddingBottom: 28 },
 
-  datePicker: { height: 44, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 6 },
-  dateArrowBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  dateCenter: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  dateText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-
-  tabs: { flexDirection: 'row', marginTop: 12, backgroundColor: '#FFF', borderRadius: 14, borderWidth: 1, borderColor: '#CCFBF1', padding: 4, ...shadow },
+  tabs: { flexDirection: 'row', backgroundColor: '#FFF', borderRadius: 14, borderWidth: 1, borderColor: '#CCFBF1', padding: 4, ...shadow },
   tabSlot: { flex: 1 },
   tab: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 10 },
   tabLabel: { fontSize: 13.5, fontWeight: '700', color: '#475569', flexShrink: 1 },
@@ -461,20 +499,35 @@ const s = createDoctorStyles({
   tabCountText: { fontSize: 11.5, fontWeight: '800', color: colors.navy },
   tabCountTextActive: { color: '#FFFFFF' },
 
-  cards: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 12 },
-  summaryCard: { width: '48.5%', borderRadius: 14, padding: 12, marginBottom: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.line, ...shadow },
+  cards: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 10 },
+  summaryCard: { width: '48.5%', height: 78, borderRadius: 13, padding: 11, marginBottom: 8, justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.line, ...shadow },
   summaryHero: { borderWidth: 0 },
-  summaryIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginBottom: 8, backgroundColor: '#E6F7F5' },
+  summaryMain: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  summaryCopy: { flex: 1, minWidth: 0 },
+  summaryIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E6F7F5' },
   summaryIconHero: { backgroundColor: 'rgba(255,255,255,0.22)' },
   textOnGradient: { color: '#FFFFFF' },
-  subOnGradient: { color: 'rgba(255,255,255,0.85)' },
-  summaryValue: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
-  summaryLabel: { fontSize: 12.5, fontWeight: '600', color: '#334155', marginTop: 2 },
-  summarySub: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+  summaryValue: { fontSize: 20, lineHeight: 22, fontWeight: '800', color: '#0F172A', marginTop: 3 },
+  summaryLabel: { fontSize: 11, lineHeight: 14, fontWeight: '700', color: '#475569' },
 
-  listTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A', marginTop: 6, marginBottom: 10 },
-  search: { height: 44, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
-  searchInput: { flex: 1, fontSize: 14, color: '#0F172A', paddingVertical: 0, marginLeft: 8 },
+  listHeader: { gap: 9, marginTop: 8, marginBottom: 10 },
+  listHeadingRow: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  listTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
+  resultCount: { minWidth: 25, height: 25, borderRadius: 13, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E6F7F5' },
+  resultCountText: { fontSize: 11.5, fontWeight: '800', color: '#0F766E' },
+  clearFilter: { marginLeft: 'auto', minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 9, backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4' },
+  clearFilterText: { fontSize: 11.5, fontWeight: '700', color: '#0F766E' },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  search: { flex: 1, height: 40, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 11, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11 },
+  searchInput: { flex: 1, fontSize: 13, color: '#0F172A', paddingVertical: 0, marginLeft: 7 },
+  filterButton: { width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4' },
+  filterButtonActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  filterActiveDot: { position: 'absolute', top: 7, right: 7, width: 6, height: 6, borderRadius: 3, backgroundColor: '#FDE68A', borderWidth: 1, borderColor: '#FFFFFF' },
+  dateIndicator: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 12, backgroundColor: '#F8FFFD', borderWidth: 1, borderColor: '#BFE8E1' },
+  dateIndicatorIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E6F7F5' },
+  dateIndicatorCopy: { flex: 1, minWidth: 0 },
+  dateIndicatorTitle: { fontSize: 10.5, lineHeight: 14, fontWeight: '800', color: '#0F766E', textTransform: 'uppercase', letterSpacing: 0.4 },
+  dateIndicatorValue: { fontSize: 12.5, lineHeight: 17, fontWeight: '700', color: '#0F172A', marginTop: 1 },
 
   segmentScroll: { marginTop: 10, marginBottom: 12, marginHorizontal: -14, flexGrow: 0 },
   segment: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },

@@ -42,9 +42,15 @@ export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificati
       <Pressable accessibilityLabel="Open menu" style={styles.menu} onPress={onMenuPress}>
         <AppIcon name="menu" size={24} strokeWidth={2} color={colors.ink} />
       </Pressable>
-      <View style={styles.titleArea}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="View doctor profile"
+        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+        style={({ pressed }) => [styles.titleArea, pressed && styles.profilePressed]}
+        onPress={() => onProfilePress?.()}
+      >
         <Text translate={false} style={styles.doctor} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
-      </View>
+      </Pressable>
       {/* No Settings gear here: Settings is in the sidebar. */}
       <View style={styles.actions}>
         <Pressable
@@ -59,7 +65,13 @@ export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificati
             </View>
           )}
         </Pressable>
-        <Pressable accessibilityLabel="Doctor profile" style={styles.avatarButton} onPress={onProfilePress}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Doctor profile"
+          hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
+          style={({ pressed }) => [styles.avatarButton, pressed && styles.profilePressed]}
+          onPress={() => onProfilePress?.()}
+        >
           <DoctorAvatar size={30} />
         </Pressable>
       </View>
@@ -72,6 +84,7 @@ const styles = createDoctorStyles({
   menu: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', marginRight: 6 },
   titleArea: { flex: 1, minWidth: 0, justifyContent: 'center', paddingRight: 8 },
   doctor: { ...typography.subtitle, fontSize: 16, lineHeight: 20, color: colors.ink },
+  profilePressed: { opacity: 0.62 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   actionButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   bell: { position: 'relative' },

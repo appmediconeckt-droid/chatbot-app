@@ -10,6 +10,7 @@ import {
   getElapsedAppointmentDelay,
   getCallWindow,
   getConsultationModeInfo,
+  getEarlierDayLabel,
   getRemoteConsultationMode,
   getTokenLabel,
 } from '../api/doctorAppointments';
@@ -110,6 +111,9 @@ export default function AppointmentCard({
   const timeLabel = item.scheduledTime && item.scheduledTime !== 'Emergency'
     ? item.scheduledTime
     : item.isEmergency ? 'Priority' : 'Today';
+  // Yesterday's leftovers stay in the queue until the server closes them;
+  // the booked day under the time tells them apart from today's.
+  const earlierDay = isCompleted ? '' : getEarlierDayLabel(item);
 
   // Header: token tile | name + "gender · issue" | time pill.
   // Footer: how the patient is seen (mode) + any note on the left, actions on
@@ -164,6 +168,9 @@ export default function AppointmentCard({
               item.isEmergency && styles.emergencyTimeText,
             ]} numberOfLines={1}>{timeLabel}</Text>
           </View>
+          {!!earlierDay && (
+            <Text translate={false} style={styles.earlierDay} numberOfLines={1}>Booked {earlierDay}</Text>
+          )}
           {elapsedDelayMinutes > 0 && (
             <Text translate={false} style={styles.delayUnderTime} numberOfLines={1}>
               Delayed {formatDelay(elapsedDelayMinutes)}{item.delayReason ? ` · ${item.delayReason}` : ''}
@@ -331,6 +338,7 @@ const styles = createDoctorStyles({
   timeText: { ...typography.label, fontSize: 12, lineHeight: 16, color: colors.navy },
   unavailableTimeText: { color: '#92400E' },
   emergencyTimeText: { color: '#DC2626' },
+  earlierDay: { ...typography.caption, maxWidth: 132, fontSize: 10.5, lineHeight: 13, fontWeight: '700', color: '#B45309', textAlign: 'right' },
   delayUnderTime: { ...typography.caption, maxWidth: 132, fontSize: 10.5, lineHeight: 13, color: colors.red, textAlign: 'right' },
 
   footerRow: { gap: 10, marginTop: 13 },

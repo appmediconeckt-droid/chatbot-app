@@ -4,6 +4,7 @@ import { useMemo as useResponsiveStylesMemo } from 'react';
 import { useWindowDimensions as useResponsiveWindowDimensions } from 'react-native';
 import React, { useState, useEffect, useRef } from 'react';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
+import useHasPassword from '../../../../../../hooks/useHasPassword';
 import TranslatedMessageBubble from '../../../../../../components/TranslatedMessageBubble';
 import { useNavigation } from '@react-navigation/native';
 import {
@@ -139,6 +140,9 @@ const CounselorSettings = ({ onNavigate, onLogout, notifCount = 0, onBellPress }
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { t } = useLanguageRender();
+  // "Add Password" only for an account without one (first-time Google
+  // sign-in), "Change Password" only once it has one. Unknown → both.
+  const { hasPassword, markPasswordSet } = useHasPassword();
   const [counselor, setCounselor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [settingsSearch, setSettingsSearch] = useState('');
@@ -346,6 +350,7 @@ const CounselorSettings = ({ onNavigate, onLogout, notifCount = 0, onBellPress }
       });
       if (res.data?.success) {
         setPwNotice({ type: 'success', msg: res.data.message || 'Password set successfully.' });
+        markPasswordSet();
         setPwForm(INITIAL_PW_FORM);
         setOtpSent(false);
         setOtpVerified(false);
@@ -494,22 +499,22 @@ const CounselorSettings = ({ onNavigate, onLogout, notifCount = 0, onBellPress }
     {
       title: t('settings:security'),
       items: [
-        {
+        ...(hasPassword !== false ? [{
           id: 'change_password',
           icon: 'lock',
           iconBg: '#EFF6FF',
           iconColor: '#2563EB',
           label: t('settings:changePassword'),
           type: 'nav',
-        },
-        {
+        }] : []),
+        ...(hasPassword !== true ? [{
           id: 'add_password',
           icon: 'key',
           iconBg: '#EFF6FF',
           iconColor: '#2563EB',
           label: t('settings:addPassword', 'Add Password by OTP'),
           type: 'nav',
-        },
+        }] : []),
         {
           id: 'app_lock',
           icon: 'smartphone',

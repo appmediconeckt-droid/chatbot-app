@@ -5,6 +5,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Text from '../TranslatedText';
 import { slotRangeLabel } from '../../utils/queueSlots';
+import { todayIndia } from '../../utils/doctorSlots';
 
 const STATES = {
   current: { tag: 'Running now', fg: '#0F766E', bg: '#E6F6F1', line: '#9FD9C7' },
@@ -14,10 +15,22 @@ const STATES = {
   untimed: { tag: 'In queue', fg: '#475569', bg: '#F1F5F9', line: '#D7DEE6' },
 };
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 const titleOf = (section) => {
   if (section.kind === 'emergency') return 'Emergency';
   if (section.kind === 'untimed') return 'No slot time';
   return slotRangeLabel(section);
+};
+
+// A session from another day (yesterday's leftovers in the doctor's queue)
+// carries its date next to "SLOT", so it isn't read as today's slot.
+const eyebrowOf = (section) => {
+  if (section.kind !== 'session') return 'QUEUE';
+  const iso = String(section.iso || '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso !== todayIndia()
+    ? `SLOT · ${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1].toUpperCase()}`
+    : 'SLOT';
 };
 
 export default function QueueSlotHeader({ range }) {
@@ -27,7 +40,7 @@ export default function QueueSlotHeader({ range }) {
     <View style={[s.wrap, { backgroundColor: look.bg, borderColor: look.line }]}>
       <View style={[s.bar, { backgroundColor: look.fg }]} />
       <View style={s.body}>
-        <Text style={[s.eyebrow, { color: look.fg }]}>{range.kind === 'session' ? 'SLOT' : 'QUEUE'}</Text>
+        <Text style={[s.eyebrow, { color: look.fg }]}>{eyebrowOf(range)}</Text>
         <Text translate={false} style={s.title} numberOfLines={1}>{titleOf(range)}</Text>
       </View>
       <View style={s.side}>

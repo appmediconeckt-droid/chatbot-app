@@ -4,7 +4,7 @@
 // (GET /api/staff/receptionist/dashboard, every 10s for the assigned clinic);
 // each menu entry is one section of the same screen.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, BackHandler, Image, Modal, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, Image, Modal, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { alertNewBookings } from '../../services/newBookingAlerts';
@@ -14,7 +14,7 @@ import Text from '../../components/TranslatedText';
 import { AlertBox, Avatar, PatientDetailsSheet, REC } from './receptionistUi';
 import { useResponsiveLayout } from '../../components/common/ResponsiveLayout';
 import useKeyboardAwareScroll from '../../hooks/useKeyboardAwareScroll';
-import { apiError, fetchMe, fetchReceptionistDashboard } from './receptionistApi';
+import { apiError, cancelStaffAppointment, fetchMe, fetchReceptionistDashboard } from './receptionistApi';
 import { assignedClinicId, indiaToday, patientKey, profilePhotoOf } from './receptionistUtils';
 import { DoctorSection, LiveQueueSection, OverviewSection, ProfileSection } from './sections/DashboardSections';
 import AppointmentsSection from './sections/AppointmentsSection';
@@ -216,6 +216,34 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
     setEditingVitals(options.editVitals === true);
     setSelected(row);
   };
+  // Cancel from the queue (Home / Live Queue) and its details sheet — the same
+  // confirm, request and rule (canCancelAppointment) as the Appointments tab,
+  // which was the only place offering it.
+  const [cancelBusy, setCancelBusy] = useState('');
+  const cancelAppointment = (row) => {
+    if (cancelBusy) return;
+    Alert.alert('Cancel appointment', `${translatePhrase('Cancel this appointment?')}
+${row.patientName}`, [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Cancel appointment',
+        style: 'destructive',
+        onPress: async () => {
+          setCancelBusy(patientKey(row));
+          try {
+            await cancelStaffAppointment(row);
+            setSelected(null);
+          } catch (err) {
+            Alert.alert('Error', apiError(err, 'Appointment could not be cancelled. Please try again.'));
+          } finally {
+            setCancelBusy('');
+            setRefresh((value) => value + 1);
+          }
+        },
+      },
+    ]);
+  };
+
   const doctorName = data?.doctor?.fullName || data?.doctor?.name;
   // The clinic / doctor names saved on the account can be out of date after
   // the doctor moves the receptionist; the live feed's clinic list is current.
@@ -233,7 +261,7 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
 
   const renderSection = () => {
     if (!profile) return null;
-    const common = { profile, data, clinics, clinic, error, onView: viewPatient, onNavigate: navigateTo };
+    const common = { profile, data, clinics, clinic, error, onView: viewPatient, onNavigate: navigateTo, onCancel: cancelAppointment, cancelBusy };
     switch (section) {
       case 'appointments': return <AppointmentsSection clinicId={clinic} canCancel refreshKey={refresh} />;
       case 'live-queue': return <LiveQueueSection {...common} />;
@@ -310,7 +338,7 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
         })}
       </View>
 
-      <PatientDetailsSheet patient={selectedPatient} editVitals={editingVitals} clinics={clinics} doctorName={doctorName} onClose={() => setSelected(null)} />
+      <PatientDetailsSheet patient={selectedPatient} editVitals={editingVitals} clinics={clinics} doctorName={doctorName} onClose={() => setSelected(null)} onCancel={cancelAppointment} cancelBusy={cancelBusy} />
 
       <Modal visible={menuOpen} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setMenuOpen(false)}>
         <View style={s.drawerRoot}>

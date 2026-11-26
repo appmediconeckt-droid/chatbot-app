@@ -13,7 +13,13 @@ import DoctorEditProfileScreen from './DoctorEditProfileScreen';
 import { formatPhoneNumber } from '../../../../utils/countryCodes';
 import DoctorPrescriptionSignature from './DoctorPrescriptionSignature';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import { getDoctorInitials, getDoctorPhotoUrl, loadDoctorRatingSummary, saveDoctorUser } from '../api/doctorAppointments';
+import {
+  getDoctorInitials,
+  getDoctorPhotoUrl,
+  getStoredDoctorUser,
+  loadDoctorRatingSummary,
+  saveDoctorUser,
+} from '../api/doctorAppointments';
 
 // Consultation mode may come back as a list, or as the JSON / comma text a
 // multipart profile update saved it as.
@@ -57,14 +63,24 @@ export default function DoctorProfileScreen({ onBack }) {
   });
 
   const fetchProfile = useCallback(async () => {
+    let storedProfile = null;
     try {
       setLoading(true);
+      // Render the signed-in doctor's saved profile immediately, then replace
+      // it with the latest server copy. The profile view therefore still opens
+      // when the connection is slow or temporarily unavailable.
+      const stored = await getStoredDoctorUser();
+      storedProfile = stored?.user || stored?.data?.user || stored;
+      if (storedProfile) setProfile(storedProfile);
       const { data } = await axiosInstance.get('/api/auth/me');
-      setProfile(data?.user || null);
+      const directProfile = data && (data._id || data.id) ? data : null;
+      const liveProfile = data?.user || data?.data?.user || data?.doctor || data?.data?.doctor || directProfile;
+      const nextProfile = liveProfile ? { ...(storedProfile || {}), ...liveProfile } : storedProfile;
+      setProfile(nextProfile);
       // Keep the header / sidebar avatar in step with a photo changed here.
-      saveDoctorUser(data?.user).catch(() => {});
+      saveDoctorUser(nextProfile).catch(() => {});
     } catch (error) {
-      showToast(error?.response?.data?.message || 'Failed to load profile');
+      if (!storedProfile) showToast(error?.response?.data?.message || 'Failed to load profile');
     } finally {
       setLoading(false);
     }

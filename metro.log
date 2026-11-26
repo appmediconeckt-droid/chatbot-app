@@ -1,0 +1,20 @@
+
+> chatbots@1.0.16 start
+> react-native start --reset-cache
+
+
+Welcome to React Native v0.84
+Starting dev server on http://localhost:8081
+
+[31m[1merror[22m[39m [0mlisten EADDRINUSE: address already in use :::8081.[0m
+[0mError: listen EADDRINUSE: address already in use :::8081
+    at Server.setupListenHandle [as _listen2] (node:net:1907:16)
+    at listenInCluster (node:net:1964:12)
+    at Server.listen (node:net:2066:7)
+    at C:\New folder\chatbot-app\node_modules\metro\src\index.flow.js:455:14
+    at new Promise (<anonymous>)
+    at earlyPortCheck (C:\New folder\chatbot-app\node_modules\metro\src\index.flow.js:451:11)
+    at Object.runServer (C:\New folder\chatbot-app\node_modules\metro\src\index.flow.js:201:9)
+    at Object.runServer [as func] (C:\New folder\chatbot-app\node_modules\@react-native\community-cli-plugin\dist\commands\start\runServer.js:147:24)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async Command.handleAction (C:\New folder\chatbot-app\node_modules\@react-native-community\cli\build\index.js:139:9)[0m
