@@ -56,7 +56,13 @@ import {
 import { isGlobalCallUiActive } from "../../../../../services/callNotificationBridge";
 import { displayMissedCallNotification, stopPushForSignedOutDevice } from "../../../../../services/notificationService";
 import { DeviceEventEmitter } from 'react-native';
-import { LOCAL_NOTIFICATION_EVENT, getLocalNotifications } from "../../../../../services/localNotifications";
+import {
+  LOCAL_NOTIFICATION_EVENT,
+  getLocalNotifications,
+  isLocalNotificationId,
+  markLocalNotificationRead,
+  mergeWithLocalNotifications,
+} from "../../../../../services/localNotifications";
 import { useToast } from "../../../../../components/common/ToastProvider";
 import ChatInterface from "../Tab/chatbot/ChatInterface";
 import CounselorTable from "../Tab/Appointment/BookAppointment";
@@ -77,6 +83,8 @@ import RealVoiceCallModal from "../Tab/CallModal/VoiceCallModal";
 import HelpSupport from "../Tab/HelpSupport/HelpSupport";
 import PrivacyPolicy from "../Tab/PrivacyPolicy/PrivacyPolicy";
 import NotificationScreen from "../Tab/Notifications/NotificationScreen";
+import NotificationPreviewCard from '../../../../../components/common/NotificationPreviewCard';
+import { isOrdinaryChatMessageNotification } from '../../../../../utils/bellNotifications';
 import QrScannerScreen from "../Tab/QrScanner/QrScannerScreen";
 import WalkInBookingScreen from "../Tab/QrScanner/WalkInBookingScreen";
 import { parseWalkInQr } from "../Tab/QrScanner/walkInQr";
@@ -3193,6 +3201,9 @@ export default function UserDashboard() {
   const [showHelpSupport, setShowHelpSupport] = useState(false);
   const [walletInitialTab, setWalletInitialTab] = useState('add-money');
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showNotificationPreview, setShowNotificationPreview] = useState(false);
+  const [notificationPreviewItems, setNotificationPreviewItems] = useState([]);
+  const [notificationPreviewLoading, setNotificationPreviewLoading] = useState(false);
   const [showQrScanner, setShowQrScanner] = useState(false);
   // A scanned doctor QR opens the walk-in booking form directly (instead of
   // just showing the link). { doctorId, source } | null
@@ -3330,12 +3341,19 @@ export default function UserDashboard() {
   // ── Notification bell: unread count (API) + real-time updates ──
   const fetchNotifUnread = useCallback(async () => {
     try {
-      const res = await axiosInstance.get('/api/notifications/unread-count');
-      const c =
-        res.data?.count ??
-        res.data?.unreadCount ??
-        res.data?.unread ??
-        (typeof res.data === 'number' ? res.data : 0);
+      // Count the visible bell entries instead of trusting an older backend's
+      // unread total, which can still include ordinary chat messages.
+      const res = await axiosInstance.get('/api/notifications', {
+        params: { page: 1, limit: 100 },
+      });
+      const serverNotifications = Array.isArray(res.data)
+        ? res.data
+        : res.data?.notifications || res.data?.data || [];
+      const c = serverNotifications.filter(
+        (notification) =>
+          !isOrdinaryChatMessageNotification(notification) &&
+          !(notification.isRead ?? notification.read ?? false),
+      ).length;
       // Plus this device's own unread entries (e.g. "appointment booked").
       const localUnread = (await getLocalNotifications()).filter((n) => !n.isRead).length;
       setNotifUnread((Number(c) || 0) + localUnread);
@@ -3343,6 +3361,33 @@ export default function UserDashboard() {
       // silent — bell just won't show a badge
     }
   }, []);
+
+  const fetchNotificationPreview = useCallback(async () => {
+    setNotificationPreviewLoading(true);
+    try {
+      const res = await axiosInstance.get('/api/notifications', {
+        params: { page: 1, limit: 20 },
+      });
+      const serverNotifications = Array.isArray(res.data)
+        ? res.data
+        : res.data?.notifications || res.data?.data || [];
+      const merged = await mergeWithLocalNotifications(serverNotifications);
+      const visible = merged
+        .filter((notification) => !isOrdinaryChatMessageNotification(notification))
+        .sort((left, right) => new Date(right.createdAt || right.time || 0) - new Date(left.createdAt || left.time || 0));
+      setNotificationPreviewItems(visible);
+    } catch (error) {
+      console.warn('Notification preview failed:', error?.message || error);
+      setNotificationPreviewItems([]);
+    } finally {
+      setNotificationPreviewLoading(false);
+    }
+  }, []);
+
+  const openNotificationPreview = useCallback(() => {
+    setShowNotificationPreview(true);
+    fetchNotificationPreview();
+  }, [fetchNotificationPreview]);
 
   useEffect(() => {
     fetchNotifUnread();
@@ -3353,11 +3398,17 @@ export default function UserDashboard() {
     if (!showNotifications) fetchNotifUnread();
   }, [showNotifications, fetchNotifUnread]);
 
-  // Live push: bump the badge immediately, event name varies by backend.
+  // Device push and the in-app bell are separate. Chat messages still show as
+  // device pushes, but never create or increment a bell notification.
   useEffect(() => {
     let unsubs = [];
     let mounted = true;
-    const onPush = () => { if (mounted) setNotifUnread((c) => c + 1); };
+    const onPush = (payload) => {
+      if (!mounted) return;
+      const notification = payload?.notification || payload || {};
+      if (isOrdinaryChatMessageNotification(notification)) return;
+      setNotifUnread((c) => c + 1);
+    };
     (async () => {
       try {
         for (const evt of ['notification', 'new-notification', 'notification:new', 'notification-new']) {
@@ -3974,6 +4025,7 @@ export default function UserDashboard() {
       if (showDirectBookingModal) { setShowDirectBookingModal(false); return true; }
       if (showPrivacyPolicy) { closeSidebarChild(() => setShowPrivacyPolicy(false)); return true; }
       if (showHelpSupport) { closeSidebarChild(() => setShowHelpSupport(false)); return true; }
+      if (showNotificationPreview) { setShowNotificationPreview(false); return true; }
       if (showNotifications) { setShowNotifications(false); return true; }
       if (showMoreModal) return handleSidebarBack();
 
@@ -4003,6 +4055,7 @@ export default function UserDashboard() {
     showDirectBookingModal,
     showPrivacyPolicy,
     showHelpSupport,
+    showNotificationPreview,
     showNotifications,
     showMoreModal,
   ]);
@@ -4050,6 +4103,26 @@ export default function UserDashboard() {
     // straight to the home tab.
     tabHistoryRef.current.push(active);
     setActive(tabId);
+  };
+
+  const openUserNotification = async (notification = {}) => {
+    setShowNotificationPreview(false);
+    const id = String(notification._id || notification.id || notification.notificationId || '');
+    const isRead = Boolean(notification.isRead ?? notification.read ?? false);
+    if (id && !isRead) {
+      try {
+        if (isLocalNotificationId(id)) await markLocalNotificationRead(id);
+        else await axiosInstance.patch(`/api/notifications/${id}/read`);
+      } catch (_) { /* navigation should still proceed */ }
+    }
+    const data = notification.data || notification.metadata || notification.meta || {};
+    const target = `${notification.type || ''} ${data.type || ''} ${notification.actionUrl || ''} ${notification.title || ''}`.toLowerCase();
+    if (/payment|wallet|refund/.test(target)) switchDashboardTab('Wallet');
+    else if (/appointment|booking|walk[_ -]?in|queue/.test(target)) switchDashboardTab('Appointment');
+    else if (/message|chat|counsel/.test(target)) switchDashboardTab('Chat');
+    else if (/call|voice|video/.test(target)) switchDashboardTab('Video');
+    else setTimeout(() => setShowNotifications(true), MODAL_DISMISS_MS);
+    fetchNotifUnread();
   };
 
   const handleLogout = async () => {
@@ -4529,7 +4602,7 @@ export default function UserDashboard() {
           <Ionicons name="qr-code-outline" size={22} color={PATIENT.primary} />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.bellBtn} activeOpacity={0.7} onPress={() => setShowNotifications(true)}>
+        <TouchableOpacity style={styles.bellBtn} activeOpacity={0.7} onPress={openNotificationPreview}>
           <Ionicons name="notifications-outline" size={22} color={PATIENT.primary} />
           {notifUnread > 0 && (
             <View style={styles.bellBadge}>
@@ -4547,6 +4620,19 @@ export default function UserDashboard() {
         clinicName={walkInBooking?.clinicName}
         source={walkInBooking?.source}
         onClose={() => setWalkInBooking(null)}
+      />
+
+      <NotificationPreviewCard
+        visible={showNotificationPreview}
+        onClose={() => setShowNotificationPreview(false)}
+        items={notificationPreviewItems}
+        loading={notificationPreviewLoading}
+        accentColor={PATIENT.primary}
+        onItemPress={openUserNotification}
+        onViewAll={() => {
+          setShowNotificationPreview(false);
+          setTimeout(() => setShowNotifications(true), MODAL_DISMISS_MS);
+        }}
       />
 
       {/* MAIN CONTENT */}

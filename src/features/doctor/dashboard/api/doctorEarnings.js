@@ -194,7 +194,12 @@ const matchesFilters = (tx, { from, to, status }) => {
 const readLedger = (part) => {
   const rows = [part?.transactions, part?.ledger, part?.entries, part?.history, part?.wallet?.transactions, part?.data]
     .find(Array.isArray) || [];
-  const all = rows.map(normalizeTransaction);
+  const seenIds = new Set();
+  const all = rows.map(normalizeTransaction).filter((tx) => {
+    if (seenIds.has(tx.id)) return false;
+    seenIds.add(tx.id);
+    return true;
+  });
   // The balances may come as `summary`, `wallet`, `balances`, or at the top level.
   const summary = [part?.summary, part?.wallet, part?.balances].find((v) => v && typeof v === 'object' && !Array.isArray(v)) || part || {};
   const totals = normalizeSummary(summary);

@@ -411,10 +411,10 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
     const settled = transactions.filter((tx) => tx?.status === 'completed');
     const completed = settled.length;
     const creditTotal = settled
-      .filter((tx) => tx?.type === 'credit')
+      .filter((tx) => tx?.type === 'credit' || tx?.type === 'refund')
       .reduce((sum, tx) => sum + Number(tx?.amount || 0), 0);
     const debitTotal = settled
-      .filter((tx) => tx?.type !== 'credit')
+      .filter((tx) => tx?.type === 'debit')
       .reduce((sum, tx) => sum + Number(tx?.amount || 0), 0);
     return {
       completed,
@@ -574,7 +574,7 @@ const WalletDashboard = ({ userData = {}, navigation, initialTab = 'add-money' }
 
       {transactions.length ? (
         visibleTransactions.map((tx) => {
-          const isCredit = tx?.type === 'credit';
+          const isCredit = tx?.type === 'credit' || tx?.type === 'refund';
           const displayStatus = String(tx?.status || 'pending').toLowerCase();
           const statusColor = getStatusColor(displayStatus);
           // A pending or failed transaction has not moved any money, so it is

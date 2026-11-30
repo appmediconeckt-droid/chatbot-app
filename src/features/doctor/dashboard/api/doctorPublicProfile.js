@@ -1,9 +1,4 @@
-// The doctor's public profile link, built exactly like the web Profile QR
-// (chatbot/.../SettingProfileQR/profileQrData.js): the live web app serves
-// /doctor-profile-qr and reads the patient-facing details from the URL hash
-// (base64 of UTF-8 JSON). The /doctor/:id page the app linked to before is not
-// deployed on humaeli.com, so that link opened an empty page.
-/* eslint-disable no-bitwise -- UTF-8 and base64 encoding work on bits. */
+
 import axiosInstance from '../../../../axiosConfig';
 import { PUBLIC_WEB_APP_URL } from '../../../../config';
 import { formatPhoneNumber } from '../../../../utils/countryCodes';

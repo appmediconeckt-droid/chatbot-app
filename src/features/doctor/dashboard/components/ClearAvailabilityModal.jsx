@@ -1,6 +1,4 @@
-// Confirmation popup for Calendar & Availability → Clear All. Same look as
-// DeleteClinicModal; stays open while the request runs and shows the
-// server's reason inline if clearing fails.
+
 import React from 'react';
 import { ActivityIndicator, Modal, Pressable, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';

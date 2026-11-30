@@ -1638,7 +1638,7 @@ export default function DoctorDashboard({ navigation, route }) {
     if (activeScreen === 'patients') {
       return (
         <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
-          <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />
+          <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onNotificationOpen={openFromNotification} onSettingsPress={() => openScreen('settings')} />
           <PatientsScreen onPatientPress={(patient) => { setSelectedListPatient(patient); openScreen('patientDetail'); }} />
           <DoctorBottomNavigation
             active="Patients"
@@ -1657,7 +1657,7 @@ export default function DoctorDashboard({ navigation, route }) {
     if (activeScreen === 'calendar') {
       return (
         <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
-          <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />
+          <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onNotificationOpen={openFromNotification} onSettingsPress={() => openScreen('settings')} />
           <CalendarAvailabilityScreen />
           <DoctorBottomNavigation
             active="Calendar"
@@ -1761,7 +1761,7 @@ export default function DoctorDashboard({ navigation, route }) {
       const staffSubscreenOpen = isCreateStaffOpen || isStaffProfileOpen;
       return (
         <SafeAreaView style={styles.safeArea} edges={staffSubscreenOpen ? undefined : NAV_SCREEN_EDGES}>
-          {!staffSubscreenOpen && <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />}
+          {!staffSubscreenOpen && <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onNotificationOpen={openFromNotification} onSettingsPress={() => openScreen('settings')} />}
           <StaffManagementScreen onCreateStaffOpenChange={setIsCreateStaffOpen} onStaffProfileOpenChange={setIsStaffProfileOpen} />
           {!staffSubscreenOpen && (
             <DoctorBottomNavigation
@@ -1927,7 +1927,7 @@ export default function DoctorDashboard({ navigation, route }) {
 
     return (
       <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
-        <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onSettingsPress={() => openScreen('settings')} />
+        <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onNotificationOpen={openFromNotification} onSettingsPress={() => openScreen('settings')} />
         {renderHomeBody()}
 
         <BreakModal visible={breakModalVisible} onClose={() => setBreakModalVisible(false)} onStartBreak={handleStartBreak} />

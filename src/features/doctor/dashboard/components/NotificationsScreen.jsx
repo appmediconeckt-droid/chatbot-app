@@ -67,6 +67,7 @@ export const toDoctorNotifications = (list) => list.map(normalize).filter((n) =>
 const normalize = (n) => {
   const tone = classify(n);
   const data = n.data || n.metadata || n.meta || {};
+  const createdAt = n.createdAt || n.time;
   const appointmentId = String(pickId(data.appointmentId, data.appointment_id, data.appointment?._id, data.appointment?.id, n.appointmentId) || '');
   return {
     // Set on appointment notifications (backend: data.appointmentId), so a
@@ -81,7 +82,8 @@ const normalize = (n) => {
     icon: iconForTone[tone],
     title: n.title || n.heading || 'Notification',
     body: n.message || n.body || n.content || '',
-    time: relativeTime(n.createdAt || n.time),
+    createdAt,
+    time: relativeTime(createdAt),
     read: Boolean(n.isRead ?? n.read ?? false),
   };
 };

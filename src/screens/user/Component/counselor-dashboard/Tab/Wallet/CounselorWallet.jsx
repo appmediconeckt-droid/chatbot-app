@@ -25,6 +25,7 @@ import GradientFill from '../../../../../../components/common/GradientFill';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import useKeyboardAwareScroll from '../../../../../../hooks/useKeyboardAwareScroll';
 import displayLocale from '../../../../../../utils/displayLocale';
+import socketService from '../../../../../../services/socketService';
 
 // Payout-domain statuses returned by the backend (`normalizeWithdrawalStatus`).
 const STATUS_META = {
@@ -363,6 +364,31 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
       sub.remove();
     };
   }, [loadEarnings, dateFilter.from, dateFilter.to]);
+
+  // Billing emits this event only after both the user's debit and the
+  // consultant's credit have been persisted, so the earning appears without
+  // waiting for the 60-second fallback poll or a manual refresh.
+  useEffect(() => {
+    let unsubscribe;
+    let mounted = true;
+    const subscribe = async () => {
+      try {
+        await socketService.connect();
+        const off = await socketService.on('wallet:updated', (payload = {}) => {
+          if (payload.role === 'counsellor') void loadEarnings({ silent: true });
+        });
+        if (mounted) unsubscribe = off;
+        else off?.();
+      } catch (socketError) {
+        console.error('Counselor earnings socket failed:', socketError?.message || socketError);
+      }
+    };
+    void subscribe();
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+    };
+  }, [loadEarnings]);
 
   const onRefresh = () => {
     setRefreshing(true);

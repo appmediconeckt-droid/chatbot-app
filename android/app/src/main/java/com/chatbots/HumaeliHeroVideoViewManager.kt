@@ -39,4 +39,14 @@ class HumaeliHeroVideoViewManager : SimpleViewManager<HumaeliHeroVideoView>() {
   fun setZoomScale(view: HumaeliHeroVideoView, zoomScale: Float) {
     view.setZoomScale(zoomScale)
   }
+
+  @ReactProp(name = "bottomFadeColor")
+  fun setBottomFadeColor(view: HumaeliHeroVideoView, color: String?) {
+    view.setBottomFadeColor(color)
+  }
+
+  @ReactProp(name = "bottomFadeStart", defaultFloat = 0.7f)
+  fun setBottomFadeStart(view: HumaeliHeroVideoView, start: Float) {
+    view.setBottomFadeStart(start)
+  }
 }

@@ -1926,6 +1926,17 @@ const SMSInput = ({ navigation, route }) => {
             setSelectedUser(prev => prev ? { ...prev, online: !!isOnline, lastSeen } : prev);
           }
         }));
+        unsubscribers.push(await socketService.on('profile:updated', ({ userId, profile } = {}) => {
+          if (String(userId) !== String(USER_ID) || !profile) return;
+          setSelectedUser((prev) => prev ? {
+            ...prev,
+            name: profile.fullName || prev.name,
+            fullName: profile.fullName || prev.fullName,
+            anonymous: profile.anonymous || prev.anonymous,
+            avatar: profile.profilePhoto?.url || profile.profilePhoto || prev.avatar,
+            profilePhoto: profile.profilePhoto || prev.profilePhoto,
+          } : prev);
+        }));
         unsubscribers.push(await socketService.on('new-message', (messageData) => {
           if (!isCurrentChatEvent(messageData)) return;
           shouldAutoScrollRef.current = true;

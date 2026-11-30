@@ -23,6 +23,7 @@ import {
   markLocalNotificationRead, mergeWithLocalNotifications, removeLocalNotification,
 } from '../../../../../../services/localNotifications';
 import LinearGradient from 'react-native-linear-gradient';
+import { isOrdinaryChatMessageNotification } from '../../../../../../utils/bellNotifications';
 import PATIENT, {
   PATIENT_GRADIENT,
   TRANSPARENT_GRADIENT,
@@ -130,9 +131,10 @@ const NotificationScreen = ({ onClose, onAction }) => {
         : Array.isArray(payload?.data)
         ? payload.data
         : [];
-      const normalized = (await mergeWithLocalNotifications(list)).map(normalize).sort(
-        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-      );
+      const normalized = (await mergeWithLocalNotifications(list))
+        .filter((notification) => !isOrdinaryChatMessageNotification(notification))
+        .map(normalize)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
       setItems(normalized);
     } catch (err) {
       console.error('Notifications: fetch failed', err?.response?.status, err?.message);
@@ -155,10 +157,11 @@ const NotificationScreen = ({ onClose, onAction }) => {
     const onPush = (payload) => {
       if (!mounted) return;
       const n = payload?.notification || payload;
+      if (isOrdinaryChatMessageNotification(n)) return;
       if (n && (n._id || n.id || n.title)) {
         const item = normalize(n);
         setItems((prev) => {
-          if (prev.some((p) => p.id === item.id)) return prev;
+          if (prev.some((previous) => previous.id === item.id)) return prev;
           return [item, ...prev];
         });
       } else {

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import Text from '../../../../../../components/TranslatedText';
+import MobileTermsAndConditions from '../../../../../../components/common/MobileTermsAndConditions';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -160,6 +161,7 @@ const CounselorPrivacyPolicy = ({
   footerLabel = APP_VERSION_LABEL,
   emailSubject = 'Privacy question - Humaeli Consultant',
   content = COUNSELOR_CONTENT,
+  showTerms = true,
 }) => {
   const { t } = useLanguageRender();
   const C = palette;
@@ -168,6 +170,7 @@ const CounselorPrivacyPolicy = ({
     ? { ...item, color: C.primary, bg: `${C.primary}1A` }
     : item);
   const [expanded, setExpanded] = useState(null);
+  const [documentTab, setDocumentTab] = useState('privacy');
 
   const toggle = (id) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -189,13 +192,62 @@ const CounselorPrivacyPolicy = ({
             <Ionicons name="chevron-back" size={24} color="#0f172a" />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
-            <Text style={s.headerTitle}>{t('Privacy Policy')}</Text>
-            <Text style={s.headerSub}>{t('Learn how Humaeli collects, uses, and protects your personal information')}</Text>
+            <Text style={s.headerTitle}>
+              {t(documentTab === 'privacy' ? 'Privacy Policy' : 'Terms & Conditions')}
+            </Text>
+            <Text style={s.headerSub}>
+              {t(documentTab === 'privacy'
+                ? 'Learn how Humaeli collects, uses, and protects your personal information'
+                : 'Mobile app terms for Users and Consultants')}
+            </Text>
           </View>
         </View>
       </SafeAreaView>
 
+      {showTerms ? (
+        <View style={s.documentTabsWrap}>
+          <View style={s.documentTabs}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setDocumentTab('privacy')}
+              style={[s.documentTab, documentTab === 'privacy' && { backgroundColor: C.primary }]}
+            >
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={16}
+                color={documentTab === 'privacy' ? '#fff' : '#64748B'}
+              />
+              <Text style={[s.documentTabText, documentTab === 'privacy' && s.documentTabTextActive]}>
+                {t('Privacy Policy')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setDocumentTab('terms')}
+              style={[s.documentTab, documentTab === 'terms' && { backgroundColor: C.primary }]}
+            >
+              <Ionicons
+                name="document-text-outline"
+                size={16}
+                color={documentTab === 'terms' ? '#fff' : '#64748B'}
+              />
+              <Text style={[s.documentTabText, documentTab === 'terms' && s.documentTabTextActive]}>
+                {t('Terms & Conditions')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
       <ScrollView style={s.scroll} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+        {showTerms && documentTab === 'terms' ? (
+          <MobileTermsAndConditions
+            accentColor={C.primary}
+            accentTint={C.secondaryTint}
+            onOpenPrivacy={() => setDocumentTab('privacy')}
+          />
+        ) : (
+          <>
         {/* ── Hero ─────────────────────────────────────────────────────────── */}
         <LinearGradient
           colors={[C.gradientFrom, C.gradientTo]}
@@ -290,6 +342,8 @@ const CounselorPrivacyPolicy = ({
         </View>
 
         <Text style={s.footer}>{t(footerLabel)}</Text>
+          </>
+        )}
       </ScrollView>
     </View>
   );
@@ -311,6 +365,20 @@ const s = StyleSheet.create({
   headerBtn: { alignItems: 'center', height: 40, justifyContent: 'center', width: 36 },
   headerTitle: { color: '#0f172a', fontSize: 18, fontWeight: '800' },
   headerSub: { color: '#94A3B8', fontSize: 11.5, lineHeight: 15, marginTop: 2, paddingRight: 20 },
+  documentTabsWrap: { backgroundColor: '#fff', paddingHorizontal: 16, paddingVertical: 10 },
+  documentTabs: { backgroundColor: '#F1F5F9', borderRadius: 12, flexDirection: 'row', padding: 4 },
+  documentTab: {
+    alignItems: 'center',
+    borderRadius: 9,
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'center',
+    paddingHorizontal: 7,
+    paddingVertical: 9,
+  },
+  documentTabText: { color: '#64748B', fontSize: 12, fontWeight: '800' },
+  documentTabTextActive: { color: '#fff' },
   scroll: { flex: 1 },
   content: { padding: 16, paddingBottom: 42 },
 

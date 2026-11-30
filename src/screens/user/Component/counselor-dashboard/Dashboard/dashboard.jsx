@@ -59,6 +59,7 @@ import PatientRequests from "../Tab/PatientRequests/PatientRequests";
 import CounselorProfile from "../Tab/Profile-Con/CounselorProfile";
 import CounselorSettings from "../Tab/Settings/CounselorSettings";
 import CounselorNotifications from "../Tab/Notifications/CounselorNotifications";
+import NotificationPreviewCard from '../../../../../components/common/NotificationPreviewCard';
 import CounselorWallet from "../Tab/Wallet/CounselorWallet";
 import VideoCallModal from "../../UserDashboard/Tab/CallModal/VideoCallModal";
 import VoiceCallModal from "../../UserDashboard/Tab/CallModal/VoiceCallModal";
@@ -78,6 +79,7 @@ import {
   isNotificationOnlyCallResponse,
 } from "../../../../../utils/callRequestStatus";
 import displayLocale from '../../../../../utils/displayLocale';
+import { isOrdinaryChatMessageNotification } from '../../../../../utils/bellNotifications';
 
 const normalizeCallType = (value) => {
   const type = String(value || '').trim().toLowerCase();
@@ -86,6 +88,8 @@ const normalizeCallType = (value) => {
   }
   return 'video';
 };
+
+const NOTIFICATION_PREVIEW_DISMISS_MS = 250;
 
 const TERMINAL_CALL_STATUSES = new Set([
   'ended',
@@ -901,6 +905,9 @@ export default function CounselorDashboard() {
   const [pendingRequests, setPendingRequests] = useState([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showNotificationPreview, setShowNotificationPreview] = useState(false);
+  const [notificationPreviewItems, setNotificationPreviewItems] = useState([]);
+  const [notificationPreviewLoading, setNotificationPreviewLoading] = useState(false);
   const [currentRequest, setCurrentRequest] = useState(null);
   const [modalCountdown, setModalCountdown] = useState(CHAT_REQUEST_POPUP_SECONDS);
   const [requestActionBusy, setRequestActionBusy] = useState(null);
@@ -1899,8 +1906,48 @@ export default function CounselorDashboard() {
   }, [showRequestModal]);
 
   useEffect(() => {
-    showNotificationsRef.current = showNotifications;
-  }, [showNotifications]);
+    showNotificationsRef.current = showNotifications || showNotificationPreview;
+  }, [showNotificationPreview, showNotifications]);
+
+  const fetchNotificationPreview = useCallback(async () => {
+    setNotificationPreviewLoading(true);
+    try {
+      const response = await axios.get('/api/notifications', { params: { page: 1, limit: 20 } });
+      const payload = response.data;
+      const list = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.notifications)
+        ? payload.notifications
+        : Array.isArray(payload?.data)
+        ? payload.data
+        : [];
+      const notifications = list.filter((item) => !isOrdinaryChatMessageNotification(item));
+      const requests = pendingRequests.map((request) => ({
+        ...request,
+        id: request.id || request._id || request.chatId,
+        type: 'request',
+        title: 'New chat request',
+        message: request.requestMessage || `${request.user?.anonymous || 'A user'} wants to start a chat`,
+        createdAt: request.requestedAt || request.createdAt,
+        read: false,
+        previewKind: 'request',
+      }));
+      setNotificationPreviewItems(
+        [...requests, ...notifications]
+          .sort((left, right) => new Date(right.createdAt || right.time || 0) - new Date(left.createdAt || left.time || 0)),
+      );
+    } catch (error) {
+      console.warn('Consultant notification preview failed:', error?.message || error);
+      setNotificationPreviewItems([]);
+    } finally {
+      setNotificationPreviewLoading(false);
+    }
+  }, [pendingRequests]);
+
+  const openNotificationPreview = useCallback(() => {
+    setShowNotificationPreview(true);
+    fetchNotificationPreview();
+  }, [fetchNotificationPreview]);
 
   useEffect(() => {
     return clearRequestModalTimer;
@@ -2198,6 +2245,25 @@ export default function CounselorDashboard() {
     tabHistoryRef.current.push(activeTab);
     setActiveTab(tabId);
     setShowMobileMenu(false);
+  };
+
+  const openCounselorNotification = async (notification = {}) => {
+    setShowNotificationPreview(false);
+    if (notification.previewKind === 'request') {
+      handleTabChange('messages');
+      return;
+    }
+    const id = String(notification._id || notification.id || notification.notificationId || '');
+    if (id && !(notification.isRead ?? notification.read ?? false)) {
+      try { await axios.patch(`/api/notifications/${id}/read`); } catch (_) { /* keep navigating */ }
+    }
+    const data = notification.data || notification.metadata || notification.meta || {};
+    const target = `${notification.type || ''} ${data.type || ''} ${notification.actionUrl || ''} ${notification.title || ''}`.toLowerCase();
+    if (/earn|payout|withdraw|payment|wallet/.test(target)) handleTabChange('earnings');
+    else if (/appointment|booking|session/.test(target)) handleTabChange('appointments');
+    else if (/message|chat/.test(target)) handleTabChange('messages');
+    else if (/request|patient/.test(target)) handleTabChange('patients');
+    else setTimeout(() => setShowNotifications(true), NOTIFICATION_PREVIEW_DISMISS_MS);
   };
 
   useEffect(() => {
@@ -2748,7 +2814,7 @@ export default function CounselorDashboard() {
           <Messagesou
             counselorData={counselorData}
             notifCount={pendingRequests.length}
-            onBellPress={() => setShowNotifications(true)}
+            onBellPress={openNotificationPreview}
             onCompleteProfile={() => handleTabChange('profile', false, { startEditing: true })}
           />
         );
@@ -2765,7 +2831,7 @@ export default function CounselorDashboard() {
             onNavigate={(tab) => handleTabChange(tab)}
             onLogout={() => setShowLogoutConfirm(true)}
             notifCount={pendingRequests.length}
-            onBellPress={() => setShowNotifications(true)}
+            onBellPress={openNotificationPreview}
           />
         );
       default:
@@ -2773,7 +2839,7 @@ export default function CounselorDashboard() {
           <Messagesou
             counselorData={counselorData}
             notifCount={pendingRequests.length}
-            onBellPress={() => setShowNotifications(true)}
+            onBellPress={openNotificationPreview}
             onCompleteProfile={() => handleTabChange('profile', false, { startEditing: true })}
           />
         );
@@ -3016,7 +3082,7 @@ export default function CounselorDashboard() {
               <TouchableOpacity
                 style={styles.greetingBell}
                 activeOpacity={0.7}
-                onPress={() => setShowNotifications(true)}
+                onPress={openNotificationPreview}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
                 <Ionicons name="notifications-outline" size={22} color="#1D4ED8" />
@@ -3250,7 +3316,20 @@ export default function CounselorDashboard() {
           </View>
         )}
 
-        {/* Pending-request notifications (opened from the bell) */}
+        <NotificationPreviewCard
+          visible={showNotificationPreview}
+          onClose={() => setShowNotificationPreview(false)}
+          items={notificationPreviewItems}
+          loading={notificationPreviewLoading}
+          accentColor="#2563EB"
+          onItemPress={openCounselorNotification}
+          onViewAll={() => {
+            setShowNotificationPreview(false);
+            setTimeout(() => setShowNotifications(true), NOTIFICATION_PREVIEW_DISMISS_MS);
+          }}
+        />
+
+        {/* Full notification center (opened from View all). */}
         <Modal statusBarTranslucent navigationBarTranslucent
           visible={showNotifications}
           animationType="slide"

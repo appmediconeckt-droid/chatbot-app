@@ -189,7 +189,7 @@ const TransactionsHistory = ({ navigation }) => {
   const showingEnd = totalTransactions ? Math.min(totalTransactions, showingStart + transactions.length - 1) : 0;
 
   const renderTransaction = (tx) => {
-    const isCredit = tx.type === 'credit';
+    const isCredit = tx.type === 'credit' || tx.type === 'refund';
     const counselor = tx.counselorId;
     const photo = photoOf(counselor);
     // A doctor appointment paid from the wallet (debit) or refunded to it (credit).

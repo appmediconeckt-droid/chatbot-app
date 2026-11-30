@@ -10,6 +10,8 @@ import {
   StyleSheet,
   Animated,
   Image,
+  Modal,
+  ActivityIndicator,
 } from 'react-native';
 import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
@@ -150,10 +152,13 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
   const [searchTerm, setSearchTerm] = useState('');
   const [users, setUsers] = useState([]);
   const [selectedChatId, setSelectedChatId] = useState(null);
+  const [chatToDelete, setChatToDelete] = useState(null);
+  const [deletingChat, setDeletingChat] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const navigation = useNavigation();
   const socketRef = useRef(null);
+  const suppressChatPress = useRef(false);
 
   const handleCompleteProfilePress = useCallback(() => {
     if (typeof onCompleteProfile === 'function') {
@@ -349,6 +354,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
 
   // Presence socket — update online status in real-time
   useEffect(() => {
+    let refreshTimer = null;
     const setupSocket = async () => {
       const unsubscribers = [];
       try {
@@ -366,6 +372,22 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
           ));
         }));
 
+        // The backend sends chat-list-update for normal sends, while some
+        // message delivery paths only emit the message/notification event.
+        // Refresh the inbox for all of them so preview, time and unread count
+        // update without leaving the consultant Messages screen.
+        const refreshChatList = () => {
+          if (refreshTimer) return;
+          refreshTimer = setTimeout(() => {
+            refreshTimer = null;
+            fetchChats();
+          }, 100);
+        };
+        unsubscribers.push(await socketService.on('chat-list-update', refreshChatList));
+        unsubscribers.push(await socketService.on('profile:updated', refreshChatList));
+        unsubscribers.push(await socketService.on('new-message', refreshChatList));
+        unsubscribers.push(await socketService.on('message-notification', refreshChatList));
+
         unsubscribers.push(await socketService.on('disconnect', () => { socketRef.current = null; }));
         socketRef.current._unsubscribers = unsubscribers;
       } catch (err) {
@@ -380,6 +402,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
         const unsub = socketRef.current?._unsubscribers || [];
         unsub.forEach(fn => { try { fn(); } catch {} });
       } catch (_) {}
+      if (refreshTimer) clearTimeout(refreshTimer);
       socketRef.current = null;
     };
   }, []);
@@ -423,9 +446,64 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
   });
 
   const handleUserClick = (user) => {
+    if (suppressChatPress.current || chatToDelete) {
+      suppressChatPress.current = false;
+      return;
+    }
     setSelectedChatId(user.chatId);
     navigation.navigate('SMSInput', { selectedUser: user, chatId: user.chatId, chatData: user });
   };
+
+  const closeDeleteModal = () => {
+    if (deletingChat) return;
+    suppressChatPress.current = false;
+    setChatToDelete(null);
+  };
+
+  const confirmDeleteChat = useCallback(async () => {
+    if (!chatToDelete?.chatId || deletingChat) return;
+
+    setDeletingChat(true);
+    try {
+      const token = await AsyncStorage.getItem('token') || await AsyncStorage.getItem('accessToken');
+      if (!token) {
+        handleSessionExpired();
+        return;
+      }
+
+      const response = await fetch(
+        `${API_BASE_URL}/api/chat/chat/${encodeURIComponent(chatToDelete.chatId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      if (response.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (!response.ok) throw new Error(`Unable to delete chat (${response.status})`);
+
+      setUsers((currentUsers) => {
+        const remainingUsers = currentUsers.filter(
+          (item) => String(item.chatId) !== String(chatToDelete.chatId)
+        );
+        writeScreenCache('counselor-chat-list', remainingUsers);
+        return remainingUsers;
+      });
+      if (String(selectedChatId) === String(chatToDelete.chatId)) {
+        setSelectedChatId(null);
+      }
+      suppressChatPress.current = false;
+      setChatToDelete(null);
+    } catch (deleteError) {
+      console.error('Error deleting consultant chat:', deleteError);
+      setError(deleteError.message);
+    } finally {
+      setDeletingChat(false);
+    }
+  }, [chatToDelete, deletingChat, handleSessionExpired, selectedChatId]);
 
   const renderUserItem = ({ item }) => {
     const category = getCategory(item);
@@ -433,6 +511,11 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
       <TouchableOpacity
         style={[styles.chatCard, selectedChatId === item.chatId && styles.chatRowSelected]}
         onPress={() => handleUserClick(item)}
+        onLongPress={() => {
+          suppressChatPress.current = true;
+          setChatToDelete(item);
+        }}
+        delayLongPress={500}
         activeOpacity={0.75}
       >
         {/* avatarOuter has no overflow:hidden so the online badge is not clipped */}
@@ -645,6 +728,87 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
           refreshControl={refreshControl}
         />
       )}
+
+      <Modal
+        visible={!!chatToDelete}
+        transparent
+        animationType="fade"
+        onRequestClose={closeDeleteModal}
+      >
+        <View style={styles.deleteModalOverlay}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={closeDeleteModal}
+            accessibilityLabel={t('common:cancel', 'Cancel')}
+          />
+          <View style={styles.deleteModalCard}>
+            <View style={styles.deleteModalHeader}>
+              <View style={styles.deleteModalIcon}>
+                <Ionicons name="trash-outline" size={23} color="#DC2626" />
+              </View>
+              <Text style={styles.deleteModalTitle}>
+                {t('messages:deleteChat', 'Delete Chat')}
+              </Text>
+            </View>
+
+            {chatToDelete ? (
+              <View style={styles.deletePatientCard}>
+                <View style={styles.deletePatientAvatar}>
+                  <ChatListAvatar
+                    avatarUrl={chatToDelete.avatarUrl}
+                    avatar={chatToDelete.avatar}
+                    name={chatToDelete.name}
+                    gender={chatToDelete.gender}
+                    seed={chatToDelete.userId}
+                  />
+                </View>
+                <View style={styles.deletePatientInfo}>
+                  <Text style={styles.deletePatientName} numberOfLines={1}>
+                    {t(chatToDelete.name)}
+                  </Text>
+                  <Text style={styles.deletePatientMeta} numberOfLines={1}>
+                    {metaLine(chatToDelete) || t('messages:conversation', 'Patient conversation')}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            <Text style={styles.deleteModalMessage}>
+              {t('messages:deleteUserChatConfirm', 'Are you sure you want to delete this user chat?')}
+            </Text>
+            <Text style={styles.deleteModalWarning}>
+              {t('messages:deleteChatWarning', 'This removes the current history from your view. New messages will restore the conversation.')}
+            </Text>
+
+            <View style={styles.deleteModalActions}>
+              <TouchableOpacity
+                style={[styles.deleteModalButton, styles.deleteCancelButton]}
+                onPress={closeDeleteModal}
+                disabled={deletingChat}
+              >
+                <Text style={styles.deleteCancelText}>{t('common:cancel', 'Cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.deleteModalButton, styles.deleteConfirmButton]}
+                onPress={confirmDeleteChat}
+                disabled={deletingChat}
+              >
+                {deletingChat ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Ionicons name="trash-outline" size={17} color="#FFFFFF" />
+                    <Text style={styles.deleteConfirmText}>
+                      {t('messages:deleteChat', 'Delete Chat')}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -890,6 +1054,74 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   retryText: { color: '#FFFFFF', fontWeight: '600', fontSize: 13 },
+  deleteModalOverlay: {
+    flex: 1,
+    paddingHorizontal: 22,
+    backgroundColor: 'rgba(15, 23, 42, 0.58)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteModalCard: {
+    width: '100%',
+    maxWidth: 440,
+    padding: 20,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.2,
+    shadowRadius: 24,
+    elevation: 12,
+  },
+  deleteModalHeader: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  deleteModalIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteModalTitle: { fontSize: 19, fontWeight: '800', color: '#0F172A' },
+  deletePatientCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 18,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  deletePatientAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    overflow: 'hidden',
+    backgroundColor: '#CFE8FB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  deletePatientInfo: { flex: 1 },
+  deletePatientName: { fontSize: 15.5, fontWeight: '700', color: '#0F172A' },
+  deletePatientMeta: { marginTop: 4, fontSize: 12.5, color: '#64748B' },
+  deleteModalMessage: { marginTop: 18, fontSize: 15, lineHeight: 21, color: '#1E293B' },
+  deleteModalWarning: { marginTop: 8, fontSize: 12.5, lineHeight: 18, color: '#B45309' },
+  deleteModalActions: { flexDirection: 'row', gap: 10, marginTop: 22 },
+  deleteModalButton: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  deleteCancelButton: { backgroundColor: '#F1F5F9' },
+  deleteCancelText: { color: '#475569', fontSize: 14, fontWeight: '700' },
+  deleteConfirmButton: { backgroundColor: '#DC2626' },
+  deleteConfirmText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });
 
 export default SMSList;

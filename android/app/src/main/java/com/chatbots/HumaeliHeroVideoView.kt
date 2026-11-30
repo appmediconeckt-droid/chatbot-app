@@ -1,6 +1,11 @@
 package com.chatbots
 
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaPlayer
@@ -15,6 +20,7 @@ class HumaeliHeroVideoView(private val reactContext: ThemedReactContext) :
   LifecycleEventListener {
 
   private val textureView = TextureView(reactContext)
+  private val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private var mediaPlayer: MediaPlayer? = null
   private var surface: Surface? = null
   // Wait for React Native to provide the requested source. Starting the landing
@@ -25,6 +31,8 @@ class HumaeliHeroVideoView(private val reactContext: ThemedReactContext) :
   private var focusX: Float = 0.5f
   private var focusY: Float = 0.5f
   private var zoomScale: Float = 1f
+  private var bottomFadeColor: Int? = null
+  private var bottomFadeStart: Float = 0.7f
   private var shouldPlay: Boolean = true
 
   init {
@@ -80,6 +88,43 @@ class HumaeliHeroVideoView(private val reactContext: ThemedReactContext) :
   fun setZoomScale(value: Float) {
     zoomScale = value.coerceIn(0.85f, 1.25f)
     applyResizeMode()
+  }
+
+  fun setBottomFadeColor(value: String?) {
+    bottomFadeColor = value
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+    invalidate()
+  }
+
+  fun setBottomFadeStart(value: Float) {
+    bottomFadeStart = value.coerceIn(0f, 0.95f)
+    invalidate()
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    super.dispatchDraw(canvas)
+
+    val color = bottomFadeColor ?: return
+    if (width <= 0 || height <= 0) return
+
+    val fadeTop = height * bottomFadeStart
+    fadePaint.shader = LinearGradient(
+      0f,
+      fadeTop,
+      0f,
+      height.toFloat(),
+      intArrayOf(
+        Color.argb(0, Color.red(color), Color.green(color), Color.blue(color)),
+        Color.argb(120, Color.red(color), Color.green(color), Color.blue(color)),
+        color,
+        color
+      ),
+      floatArrayOf(0f, 0.58f, 0.92f, 1f),
+      Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, fadeTop, width.toFloat(), height.toFloat(), fadePaint)
   }
 
   private fun startVideo(surfaceTexture: SurfaceTexture) {

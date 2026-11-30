@@ -280,6 +280,7 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
             fullName: otherParty.name || 'Unknown Counselor',
             lastMessage,
             lastMessageTime,
+            lastMessageId: chat.lastMessage?.messageId || chat.lastMessage?.id || chat.lastMessage?._id || null,
             time: formatTime(lastMessageTime),
             fullDateTime: formatFullDateTime(lastMessageTime),
             unread: chat.unreadCount || 0,
@@ -334,6 +335,7 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
               fullName: otherParty.name || otherParty.fullName || 'Unknown Counselor',
               lastMessage,
               lastMessageTime,
+              lastMessageId: chat.lastMessage?.messageId || chat.lastMessage?.id || chat.lastMessage?._id || null,
               time: formatTime(lastMessageTime),
               fullDateTime: formatFullDateTime(lastMessageTime),
               unread: chat.unreadCount || 0,
@@ -405,9 +407,67 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
     return () => clearInterval(interval);
   }, [fetchChats]);
 
+
+  const updateChatPreviewFromSocket = useCallback((payload = {}) => {
+    const message = payload.lastMessage || payload.message || payload;
+    const eventChatIds = [
+      payload.publicChatId,
+      payload.chatId,
+      message.publicChatId,
+      message.chatId,
+    ]
+      .filter(Boolean)
+      .map((value) => String(value));
+    const content = message.content || message.message || message.text;
+    if (!eventChatIds.length || !content) return;
+
+    const messageId = message.messageId || message.id || message._id || null;
+    const rawCreatedAt = message.createdAt || payload.updatedAt || new Date().toISOString();
+    const createdAt = Number.isNaN(new Date(rawCreatedAt).getTime())
+      ? new Date().toISOString()
+      : rawCreatedAt;
+
+    setCounselors((previous) => {
+      let matched = false;
+      const next = previous.map((counselor) => {
+        const rowChatIds = [counselor.chatId, counselor.chatMongoId]
+          .filter(Boolean)
+          .map((value) => String(value));
+        if (!rowChatIds.some((value) => eventChatIds.includes(value))) return counselor;
+
+        matched = true;
+        const duplicate = !!messageId && String(counselor.lastMessageId || '') === String(messageId);
+        const incomingForPatient = message.senderRole === 'counselor' || message.senderRole === 'counsellor';
+        return {
+          ...counselor,
+          lastMessage: content,
+          lastMessageId: messageId || counselor.lastMessageId,
+          lastMessageTime: createdAt,
+          time: t('messages:justNow', 'Just now'),
+          fullDateTime: new Date(createdAt).toLocaleString(),
+          unread: incomingForPatient && !duplicate
+            ? (Number(counselor.unread) || 0) + 1
+            : counselor.unread,
+        };
+      });
+
+      if (!matched) return previous;
+      return next.sort((a, b) => (
+        new Date(b.lastMessageTime || 0).getTime() - new Date(a.lastMessageTime || 0).getTime()
+      ));
+    });
+  }, [t]);
+
   useEffect(() => {
+    let disposed = false;
+    const unsubscribers = [];
+    const subscribe = async (event, handler) => {
+      const unsubscribe = await socketService.on(event, handler);
+      if (disposed) unsubscribe();
+      else unsubscribers.push(unsubscribe);
+    };
+
     const setupSocket = async () => {
-      const unsubscribers = [];
       try {
         const token = await AsyncStorage.getItem('accessToken') || await AsyncStorage.getItem('token');
         if (!token) return;
@@ -415,19 +475,24 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
         const socket = await socketService.connect();
         socketRef.current = socket;
 
-        unsubscribers.push(await socketService.on('presence-update', ({ userId, isOnline, lastSeen }) => {
+        await subscribe('presence-update', ({ userId, isOnline, lastSeen }) => {
           setCounselors((prev) => prev.map((counselor) => (
             String(counselor.id) === String(userId)
               ? { ...counselor, online: !!isOnline, lastSeen: lastSeen || counselor.lastSeen || null }
               : counselor
           )));
-        }));
+        });
 
-        unsubscribers.push(await socketService.on('chat-list-update', () => {
-          fetchChats(false);
-        }));
-        unsubscribers.push(await socketService.on('disconnect', () => { socketRef.current = null; }));
-        socketRef.current._unsubscribers = unsubscribers;
+        await subscribe('chat-list-update', (payload) => {
+          updateChatPreviewFromSocket(payload);
+          // A locally hidden conversation has no row to patch, so restore it
+          // from the API only for that uncommon case.
+          if (payload?.restored) fetchChats(false);
+        });
+        // This is the same event the open ChatBox uses, and is the reliable
+        // fallback for older servers that do not emit chat-list-update.
+        await subscribe('new-message', updateChatPreviewFromSocket);
+        await subscribe('disconnect', () => { socketRef.current = null; });
       } catch (error) {
         console.error('Chat interface presence socket error:', error);
       }
@@ -436,13 +501,11 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
     setupSocket();
 
     return () => {
-      try {
-        const unsub = socketRef.current?._unsubscribers || [];
-        unsub.forEach(fn => { try { fn(); } catch {} });
-      } catch (e) {}
+      disposed = true;
+      unsubscribers.forEach((unsubscribe) => { try { unsubscribe(); } catch {} });
       socketRef.current = null;
     };
-  }, [fetchChats]);
+  }, [fetchChats, updateChatPreviewFromSocket]);
 
   // Consultants the patient blocked (Chat → ⋮ → Block, kept on this phone).
   // The server still sends their messages, so their row shows "You blocked

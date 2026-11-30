@@ -3,22 +3,36 @@
 // AsyncStorage instead of the source's hardcoded "Dr. Sharma".
 import React, { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
+import axiosInstance from '../../../../../axiosConfig';
 import DoctorAvatar from './DoctorAvatar';
 import Text from '../../../../../components/TranslatedText';
+import NotificationPreviewCard from '../../../../../components/common/NotificationPreviewCard';
 import { colors, typography, createDoctorStyles } from '../../theme';
 import AppIcon from '../../icons/AppIcon';
 import { formatDoctorDisplayName, loadDoctorDisplayProfile } from '../../api/doctorAppointments';
 import { fetchNotificationList, subscribeToNewNotifications } from '../../api/doctorNotifications';
 import { toDoctorNotifications } from '../NotificationsScreen';
+import {
+  isLocalNotificationId,
+  markLocalNotificationRead,
+} from '../../../../../services/localNotifications';
 
 // Fallback refresh for the bell when the socket isn't delivering events.
 const UNREAD_POLL_MS = 60000;
 
-export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificationsPress }) {
+export default function DoctorHeader({
+  onMenuPress,
+  onProfilePress,
+  onNotificationsPress,
+  onNotificationOpen,
+}) {
   const [doctorName, setDoctorName] = useState('Doctor');
   // Unread notifications (same list and rules as the Notifications screen).
   // The red badge used to be drawn always, whether or not anything was unread.
   const [unread, setUnread] = useState(0);
+  const [notifications, setNotifications] = useState([]);
+  const [previewVisible, setPreviewVisible] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   useEffect(() => {
     loadDoctorDisplayProfile().then(({ name }) => setDoctorName(name));
@@ -27,7 +41,12 @@ export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificati
   useEffect(() => {
     let mounted = true;
     const refresh = () => fetchNotificationList()
-      .then((list) => { if (mounted) setUnread(toDoctorNotifications(list).filter((n) => !n.read).length); })
+      .then((list) => {
+        if (!mounted) return;
+        const normalized = toDoctorNotifications(list);
+        setNotifications(normalized);
+        setUnread(normalized.filter((n) => !n.read).length);
+      })
       .catch(() => { /* keep the last count */ });
     refresh();
     const timer = setInterval(refresh, UNREAD_POLL_MS);
@@ -37,8 +56,36 @@ export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificati
 
   const displayName = formatDoctorDisplayName(doctorName);
 
+  const openPreview = async () => {
+    setPreviewVisible(true);
+    setPreviewLoading(true);
+    try {
+      const normalized = toDoctorNotifications(await fetchNotificationList());
+      setNotifications(normalized);
+      setUnread(normalized.filter((item) => !item.read).length);
+    } catch (_) { /* retain the last successful preview */ }
+    finally { setPreviewLoading(false); }
+  };
+
+  const openNotification = async (item) => {
+    setPreviewVisible(false);
+    setNotifications((current) => current.map((entry) => (
+      entry.id === item.id ? { ...entry, read: true } : entry
+    )));
+    setUnread((count) => item.read ? count : Math.max(0, count - 1));
+    if (!item.read) {
+      try {
+        if (isLocalNotificationId(item.id)) await markLocalNotificationRead(item.id);
+        else await axiosInstance.patch(`/api/notifications/${item.id}/read`);
+      } catch (_) { /* destination should still open */ }
+    }
+    if (item.target) onNotificationOpen?.(item.target, item.appointmentId || null);
+    else onNotificationsPress?.();
+  };
+
   return (
-    <View style={styles.header}>
+    <>
+      <View style={styles.header}>
       <Pressable accessibilityLabel="Open menu" style={styles.menu} onPress={onMenuPress}>
         <AppIcon name="menu" size={24} strokeWidth={2} color={colors.ink} />
       </Pressable>
@@ -56,7 +103,7 @@ export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificati
         <Pressable
           accessibilityLabel={unread ? `Notifications, ${unread} unread` : 'Notifications'}
           style={[styles.actionButton, styles.bell]}
-          onPress={onNotificationsPress}
+          onPress={openPreview}
         >
           <AppIcon name="bell" size={17} strokeWidth={1.9} color="#20242C" />
           {unread > 0 && (
@@ -75,7 +122,20 @@ export default function DoctorHeader({ onMenuPress, onProfilePress, onNotificati
           <DoctorAvatar size={30} />
         </Pressable>
       </View>
-    </View>
+      </View>
+      <NotificationPreviewCard
+        visible={previewVisible}
+        onClose={() => setPreviewVisible(false)}
+        items={notifications}
+        loading={previewLoading}
+        accentColor={colors.blue}
+        onItemPress={openNotification}
+        onViewAll={() => {
+          setPreviewVisible(false);
+          onNotificationsPress?.();
+        }}
+      />
+    </>
   );
 }
 

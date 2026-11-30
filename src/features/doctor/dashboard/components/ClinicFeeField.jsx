@@ -1,8 +1,4 @@
-// The consultation fee of one clinic, on the Add Clinic and Edit Clinic forms.
-// Doctors set their fee per clinic (the profile has no fee of its own); the
-// patient booking sheet charges the fee of the clinic that was picked.
-// The fee currency is chosen here too: the server keeps one currency per
-// doctor (from the profile country), so it applies to every clinic.
+
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
@@ -15,8 +11,7 @@ import { currencyDigits, currencySymbol, isValidFee } from '../../../../utils/co
 // Online checkout on the server takes this currency only.
 const ONLINE_CURRENCY = 'INR';
 
-// The fee saved in the doctor's profile before fees moved to clinics, or null.
-// A clinic without its own fee still charges it, so Edit Clinic starts there.
+
 export const profileFeeOf = (user) => {
   const fee = Number(user?.consultationFee ?? user?.consultation_fee ?? user?.fee);
   return Number.isFinite(fee) && fee > 0 ? fee : null;

@@ -21,6 +21,8 @@ const HumaeliHeroVideo = ({
   focusX = 0.5,
   focusY = 0.5,
   zoomScale = 1,
+  bottomFadeColor = '',
+  bottomFadeStart = 0.7,
 }) => {
   if (Platform.OS === 'android' && NativeHumaeliHeroVideo) {
     return (
@@ -33,6 +35,8 @@ const HumaeliHeroVideo = ({
         focusX={focusX}
         focusY={focusY}
         zoomScale={zoomScale}
+        bottomFadeColor={bottomFadeColor}
+        bottomFadeStart={bottomFadeStart}
       />
     );
   }

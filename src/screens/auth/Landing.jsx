@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Animated,
+  ScrollView,
   StatusBar,
   StyleSheet,
   TouchableOpacity,
@@ -13,6 +14,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import HumaeliHeroVideo from '../../components/common/HumaeliHeroVideo';
 
 const VIDEO_BACKGROUND_COLOR = '#04181B';
+const PORTRAIT_BLEND_COLOR = '#18332F';
 
 const Landing = ({ navigation }) => {
   const { width, height } = useWindowDimensions();
@@ -22,15 +24,21 @@ const Landing = ({ navigation }) => {
 
   const isTinyPhone = height < 650 || width < 360;
   const isCompactPhone = height < 760;
+  const isLandscape = width > height;
+  const isShortLandscape = isLandscape && height < 500;
   // Tablets: contentBottomPadding already clears the (tall) taskbar inset, so
   // the SafeAreaView must not add it a second time — that left a big empty
   // band under Get Started. Phones keep their current spacing.
   const isTablet = Math.min(width, height) >= 600;
-  const heroTextWidth = Math.min(width - 44, Math.min(width, height) >= 600 ? 600 : 360);
+  const heroTextWidth = isLandscape
+    ? Math.min(width - 64, 600)
+    : Math.min(width - 44, Math.min(width, height) >= 600 ? 600 : 360);
   const isTabletLayout = Math.min(width, height) >= 600;
+  const ContentContainer = isLandscape ? View : Animated.View;
+  const landscapeHeroHeight = width * (1390 / 1080);
   const contentBottomPadding = isTabletLayout
     ? insets.bottom + 40
-    : isTinyPhone ? 10 : 14;
+    : isTinyPhone ? 18 : 30;
 
   useEffect(() => {
     Animated.parallel([
@@ -56,53 +64,96 @@ const Landing = ({ navigation }) => {
   };
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, !isLandscape && styles.rootPortrait]}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-      <HumaeliHeroVideo
-        style={StyleSheet.absoluteFill}
-        muted
-        resizeMode="fitwidth"
-        focusX={0.5}
-        focusY={0}
-        zoomScale={1}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(4, 24, 27, 0.02)', 'rgba(4, 24, 27, 0.08)', 'rgba(1, 41, 36, 0.82)', VIDEO_BACKGROUND_COLOR]}
-        locations={[0, 0.42, 0.66, 1]}
-        style={StyleSheet.absoluteFill}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(0, 0, 0, 0.34)', 'rgba(0, 0, 0, 0)']}
-        locations={[0, 0.45]}
-        style={[styles.topShade, { height: Math.max(insets.top + 82, 120) }]}
-      />
+      {!isLandscape ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={[styles.portraitHeroFrame, { height: landscapeHeroHeight }]}
+          >
+            <HumaeliHeroVideo
+              key="landing-portrait"
+              style={StyleSheet.absoluteFill}
+              muted
+              resizeMode="fitwidth"
+              focusX={0.5}
+              focusY={0}
+              zoomScale={1}
+              bottomFadeColor={PORTRAIT_BLEND_COLOR}
+              bottomFadeStart={0.7}
+            />
+          </View>
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(0, 0, 0, 0.34)', 'rgba(0, 0, 0, 0)']}
+            locations={[0, 0.45]}
+            style={[styles.topShade, { height: Math.max(insets.top + 82, 120) }]}
+          />
+        </>
+      ) : null}
 
-      <SafeAreaView edges={isTablet ? ['left', 'right'] : ['left', 'right', 'bottom']} style={styles.safeArea}>
-        <View
-          style={[
-            styles.contentShell,
-            { paddingBottom: contentBottomPadding },
-            isTinyPhone ? styles.contentShellTiny : styles.contentShellRegular,
-          ]}
-        >
-          <Animated.View
+      <SafeAreaView
+        edges={isLandscape ? ['bottom'] : isTablet ? ['left', 'right'] : ['left', 'right', 'bottom']}
+        style={styles.safeArea}
+      >
+        <View style={styles.pageLayout}>
+          {isLandscape ? (
+            <ScrollView
+              style={[StyleSheet.absoluteFill, styles.landscapeAnimationScroll]}
+              contentInsetAdjustmentBehavior="never"
+              nestedScrollEnabled
+              persistentScrollbar
+              showsVerticalScrollIndicator
+              alwaysBounceVertical
+              overScrollMode="always"
+            >
+              <View pointerEvents="none" style={[styles.landscapeHero, { height: landscapeHeroHeight }]}>
+                <HumaeliHeroVideo
+                  key="landing-landscape"
+                  style={StyleSheet.absoluteFill}
+                  muted
+                  resizeMode="fitwidth"
+                  focusX={0.5}
+                  focusY={0}
+                  zoomScale={1}
+                />
+              </View>
+            </ScrollView>
+          ) : null}
+
+          <View
+            pointerEvents={isLandscape ? 'box-none' : 'auto'}
             style={[
-              styles.content,
+              styles.contentShell,
               {
-                width: heroTextWidth,
-                opacity: fadeAnim,
-                transform: [{ translateY: slideAnim }],
+                paddingBottom: isLandscape ? Math.max(insets.bottom + 24, 32) : contentBottomPadding,
               },
+              isTinyPhone ? styles.contentShellTiny : styles.contentShellRegular,
+              isLandscape && styles.contentShellLandscape,
             ]}
           >
+            <ContentContainer
+              style={[
+                styles.content,
+                { width: heroTextWidth },
+                !isLandscape && {
+                  opacity: fadeAnim,
+                  transform: [{ translateY: slideAnim }],
+                },
+              ]}
+            >
             <Text
               maxFontSizeMultiplier={1}
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.kicker, isTinyPhone ? styles.kickerTiny : styles.kickerRegular, isTablet && styles.kickerTablet]}
+              style={[
+                styles.kicker,
+                isTinyPhone ? styles.kickerTiny : styles.kickerRegular,
+                isTablet && styles.kickerTablet,
+                isShortLandscape && styles.kickerLandscape,
+              ]}
             >
               HUMAELI - YOUR MENTAL WELLNESS
             </Text>
@@ -116,11 +167,12 @@ const Landing = ({ navigation }) => {
                     ? styles.titleCompact
                     : styles.titleRegular,
                 isTablet && styles.titleTablet,
+                isShortLandscape && styles.titleLandscape,
               ]}
             >
               Human Empowered{'\n'}Mental Wellness Support
             </Text>
-            <View style={styles.divider} />
+            <View style={[styles.divider, isShortLandscape && styles.dividerLandscape]} />
             <Text
               maxFontSizeMultiplier={1}
               style={[
@@ -131,6 +183,7 @@ const Landing = ({ navigation }) => {
                     ? styles.descriptionCompact
                     : styles.descriptionRegular,
                 isTablet && styles.descriptionTablet,
+                isShortLandscape && styles.descriptionLandscape,
               ]}
             >
               In your difficult time of mental health to connect with consultants, psychologists,
@@ -139,19 +192,30 @@ const Landing = ({ navigation }) => {
 
             <TouchableOpacity
               activeOpacity={0.88}
-              style={[styles.ctaShadow, isTinyPhone ? styles.ctaShadowTiny : styles.ctaShadowRegular, isTablet && styles.ctaShadowTablet]}
+              style={[
+                styles.ctaShadow,
+                isTinyPhone ? styles.ctaShadowTiny : styles.ctaShadowRegular,
+                isTablet && styles.ctaShadowTablet,
+                isShortLandscape && styles.ctaShadowLandscape,
+              ]}
               onPress={handleGetStarted}
             >
               <LinearGradient
                 colors={['#24c184', '#277d9c']}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
-                style={[styles.cta, isTinyPhone ? styles.ctaTiny : styles.ctaRegular, isTablet && styles.ctaTablet]}
+                style={[
+                  styles.cta,
+                  isTinyPhone ? styles.ctaTiny : styles.ctaRegular,
+                  isTablet && styles.ctaTablet,
+                  isShortLandscape && styles.ctaLandscape,
+                ]}
               >
                 <Text maxFontSizeMultiplier={1} style={[styles.ctaText, isTablet && styles.ctaTextTablet]}>Get Started</Text>
               </LinearGradient>
             </TouchableOpacity>
-          </Animated.View>
+            </ContentContainer>
+          </View>
         </View>
       </SafeAreaView>
     </View>
@@ -163,6 +227,9 @@ const styles = StyleSheet.create({
     backgroundColor: VIDEO_BACKGROUND_COLOR,
     flex: 1,
   },
+  rootPortrait: {
+    backgroundColor: PORTRAIT_BLEND_COLOR,
+  },
   topShade: {
     left: 0,
     position: 'absolute',
@@ -172,8 +239,21 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
-  contentShell: {
+  pageLayout: {
     flex: 1,
+  },
+  portraitHeroFrame: {
+    left: 0,
+    overflow: 'hidden',
+    position: 'absolute',
+    right: 0,
+    top: 0,
+  },
+  landscapeAnimationScroll: {
+    backgroundColor: 'transparent',
+  },
+  contentShell: {
+    flexGrow: 1,
     justifyContent: 'flex-end',
     paddingHorizontal: 22,
   },
@@ -182,6 +262,22 @@ const styles = StyleSheet.create({
   },
   contentShellRegular: {
     paddingHorizontal: 24,
+  },
+  contentShellLandscape: {
+    backgroundColor: 'transparent',
+    bottom: 0,
+    flexGrow: 0,
+    justifyContent: 'flex-start',
+    left: 0,
+    paddingTop: 14,
+    position: 'absolute',
+    right: 0,
+    zIndex: 1,
+  },
+  landscapeHero: {
+    backgroundColor: VIDEO_BACKGROUND_COLOR,
+    overflow: 'hidden',
+    position: 'relative',
   },
   content: {
     alignSelf: 'center',
@@ -206,6 +302,11 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     marginBottom: 10,
   },
+  kickerLandscape: {
+    fontSize: 9,
+    lineHeight: 12,
+    marginBottom: 6,
+  },
   title: {
     color: '#ffffff',
     fontWeight: '900',
@@ -226,12 +327,20 @@ const styles = StyleSheet.create({
     fontSize: 34,
     lineHeight: 38,
   },
+  titleLandscape: {
+    fontSize: 24,
+    lineHeight: 27,
+  },
   divider: {
     alignSelf: 'stretch',
     backgroundColor: 'rgba(223, 247, 239, 0.8)',
     height: StyleSheet.hairlineWidth,
     marginBottom: 13,
     marginTop: 14,
+  },
+  dividerLandscape: {
+    marginBottom: 9,
+    marginTop: 10,
   },
   description: {
     color: '#ECFFFA',
@@ -251,6 +360,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
   },
+  descriptionLandscape: {
+    fontSize: 10,
+    lineHeight: 14,
+    marginBottom: 14,
+  },
   ctaShadow: {
     width: '100%',
     maxWidth: 292,
@@ -266,6 +380,9 @@ const styles = StyleSheet.create({
   ctaShadowRegular: {
     borderRadius: 32,
   },
+  ctaShadowLandscape: {
+    maxWidth: 260,
+  },
   cta: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -278,6 +395,10 @@ const styles = StyleSheet.create({
   ctaRegular: {
     height: 54,
     borderRadius: 28,
+  },
+  ctaLandscape: {
+    height: 44,
+    borderRadius: 22,
   },
   ctaText: {
     color: '#ffffff',

@@ -1,10 +1,4 @@
-// "Currently With" card — mirrors the web `dd-live-consult`: the server-side
-// consultation timer (start time minus pauses), plus the actions:
-//   Pause / Resume  → PATCH { consultation_action: 'pause' | 'resume' }
-//   Checked         → open the Complete Appointment form, which records the
-//                     diagnosis, medicines, advice and follow-up.
-//   Complete        → finish straight away without a prescription (web
-//                     handleCompleteNow).
+
 import React, { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';

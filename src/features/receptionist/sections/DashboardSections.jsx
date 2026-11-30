@@ -74,25 +74,25 @@ function QueueCard({ data, profile, availability: sharedAvailability, clinics, o
   );
 }
 
-function CurrentCheckups({ data, clinics, onView }) {
+function CurrentCheckups({ data, clinics, onView, featured = false }) {
   const current = dedupeRows(data.currentPatients || []);
   if (!current.length) return null;
   return <ResponsiveGrid minItemWidth={320} maxColumns={2} gap={12}>{current.map((row) => (
-    <View key={patientKey(row)} style={[s.current, row.emergency && s.currentEmergency]}>
+    <View key={patientKey(row)} style={[s.current, featured && s.currentFeatured, row.emergency && s.currentEmergency]}>
       <View style={s.inline}>
         <View style={s.dot} />
         <Eyebrow>{row.queueStatus === 'called' ? 'PATIENT CALLED' : 'CHECKUP IN PROGRESS'}</Eyebrow>
         {row.emergency && <Badge emergency />}
       </View>
-      <View style={s.currentMain}>
+      <View style={[s.currentMain, featured && s.currentMainFeatured]}>
         <LinearGradient
           colors={row.emergency ? ['#F87171', '#DC2626'] : ['#12756D', '#1C9686']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={s.currentToken}
+          style={[s.currentToken, featured && s.currentTokenFeatured]}
         >
-          <Text translate={false} style={s.currentTokenText} numberOfLines={1} adjustsFontSizeToFit>{row.token ?? '--'}</Text>
-          <Text style={s.currentTokenLabel}>TOKEN</Text>
+          <Text translate={false} style={[s.currentTokenText, featured && s.currentTokenTextFeatured]} numberOfLines={1} adjustsFontSizeToFit>{row.token ?? '--'}</Text>
+          <Text style={[s.currentTokenLabel, featured && s.currentTokenLabelFeatured]}>TOKEN</Text>
         </LinearGradient>
         <View style={s.flex}>
           <Text translate={false} style={s.currentName}>{row.patientName}</Text>
@@ -100,7 +100,7 @@ function CurrentCheckups({ data, clinics, onView }) {
         </View>
       </View>
       <EmergencyReason row={row} />
-      <View style={s.currentFooter}>
+      <View style={[s.currentFooter, featured && s.currentFooterFeatured]}>
         <View style={s.inline}>
           <Ionicons name="time-outline" size={15} color="#5B7F73" />
           <Text translate={false} style={s.footerText}>
@@ -108,7 +108,7 @@ function CurrentCheckups({ data, clinics, onView }) {
             {row.timing?.state === 'paused' ? ` / ${translatePhrase('Paused')}` : ''}
           </Text>
         </View>
-        <Pressable onPress={() => onView(row)} style={s.textButton} hitSlop={6}>
+        <Pressable onPress={() => onView(row)} style={[s.textButton, featured && s.currentAction]} hitSlop={6}>
           <Text style={s.textButtonText}>View details</Text>
           <Ionicons name="arrow-forward" size={14} color={REC.primary} />
         </Pressable>
@@ -138,10 +138,20 @@ export function OverviewSection({ data, profile, clinics, error, onView, onCance
       </StatGrid>
 
       {dedupeRows(data.currentPatients || []).length > 0 && (
-        <Card>
-          <CardHeading title="Currently with the doctor" />
-          <CurrentCheckups data={data} clinics={clinics} onView={onView} />
-        </Card>
+        <View style={s.currentSection}>
+          <View style={s.currentSectionHead}>
+            <View style={s.currentSectionIcon}><Ionicons name="medkit" size={18} color={REC.primary} /></View>
+            <View style={s.flex}>
+              <Text style={s.currentSectionTitle}>Currently with the doctor</Text>
+              <Text style={s.currentSectionSub}>Live consultation in progress</Text>
+            </View>
+            <View style={s.currentLivePill}>
+              <View style={s.dot} />
+              <Text style={s.currentLiveText}>LIVE</Text>
+            </View>
+          </View>
+          <CurrentCheckups data={data} clinics={clinics} onView={onView} featured />
+        </View>
       )}
 
       <QueueCard
@@ -675,16 +685,33 @@ const s = StyleSheet.create({
   queueSub: { fontSize: 12.5, color: REC.muted, marginTop: 2 },
   overviewHeading: { marginTop: 2, marginBottom: 14 },
   overviewTitle: { fontSize: 21, fontWeight: '800', color: REC.ink, marginTop: 4, marginBottom: 2 },
+  currentSection: { marginBottom: 20 },
+  currentSectionHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
+  currentSectionIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: REC.soft, alignItems: 'center', justifyContent: 'center' },
+  currentSectionTitle: { fontSize: 17, lineHeight: 22, fontWeight: '800', color: REC.ink },
+  currentSectionSub: { fontSize: 12.5, lineHeight: 17, color: REC.muted, marginTop: 2 },
+  currentLivePill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: '#E9F7F0', borderWidth: 1, borderColor: '#CDEBDD' },
+  currentLiveText: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#1F8F63' },
   current: { borderWidth: 1, borderColor: '#CCE8DD', backgroundColor: '#FFFFFF', borderRadius: 14, padding: 14 },
+  currentFeatured: {
+    borderRadius: 16, padding: 14, borderColor: '#B7E4DA', backgroundColor: '#F9FDFC',
+    shadowColor: '#0F3D38', shadowOpacity: 0.08, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 3,
+  },
   currentEmergency: { borderColor: '#F4C9C9' },
   currentMain: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 12 },
+  currentMainFeatured: { gap: 12, marginTop: 9 },
   currentToken: { paddingHorizontal: 4, width: 66, height: 66, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  currentTokenFeatured: { width: 58, height: 58, borderRadius: 13 },
   currentTokenText: { fontSize: 26, fontWeight: '800', color: '#FFFFFF' },
+  currentTokenTextFeatured: { fontSize: 22 },
   currentTokenLabel: { fontSize: 9, letterSpacing: 2, color: 'rgba(255,255,255,0.85)', marginTop: 2 },
+  currentTokenLabelFeatured: { fontSize: 8, letterSpacing: 1.5, marginTop: 0 },
   currentName: { fontSize: 18, fontWeight: '700', color: REC.ink },
   currentFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#DCEDE5' },
+  currentFooterFeatured: { marginTop: 9, paddingTop: 7 },
   footerText: { flexShrink: 1, fontSize: 12.5, color: '#5B7F73' },
   textButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  currentAction: { minHeight: 34, paddingHorizontal: 10, borderRadius: 9, backgroundColor: '#E7F4EE' },
   textButtonText: { fontSize: 13, fontWeight: '700', color: REC.primary },
   launch: {
     padding: 18, borderRadius: 18, marginBottom: 16, overflow: 'hidden',

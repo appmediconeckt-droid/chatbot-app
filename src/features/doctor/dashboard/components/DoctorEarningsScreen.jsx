@@ -29,6 +29,16 @@ import {
 import displayLocale from '../../../../utils/displayLocale';
 
 const EMPTY_SUMMARY = { pending: 0, available: 0, settled: 0, platformFees: 0, grossCollected: 0, refunded: 0, held: 0, processing: 0 };
+const PAGE_SIZE = 10;
+const PAGE_WINDOW = 3;
+
+const pageCountOf = (total) => Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+const pageNumbers = (current, total) => {
+  if (total <= PAGE_WINDOW) return Array.from({ length: total }, (_, index) => index + 1);
+  const start = Math.max(1, Math.min(current - 1, total - PAGE_WINDOW + 1));
+  return Array.from({ length: PAGE_WINDOW }, (_, index) => start + index);
+};
 
 const TYPE_META = {
   payment: { icon: 'arrow-down', color: '#047857', bg: '#ECFDF5' },
@@ -95,6 +105,58 @@ function SummaryRow({ icon, color, label, value, last }) {
       <Ionicons name={icon} size={17} color={color} />
       <Text style={s.summaryLabel}>{label}</Text>
       <Text translate={false} style={s.summaryValue}>{value}</Text>
+    </View>
+  );
+}
+
+function EarningsPagination({ page, total, onChange }) {
+  if (total <= PAGE_SIZE) return null;
+  const pages = pageCountOf(total);
+  const first = (page - 1) * PAGE_SIZE + 1;
+  const last = Math.min(page * PAGE_SIZE, total);
+  const atStart = page <= 1;
+  const atEnd = page >= pages;
+
+  return (
+    <View style={s.pagination}>
+      <Text translate={false} style={s.paginationInfo}>{first}–{last} of {total}</Text>
+      <View style={s.paginationControls}>
+        <Pressable
+          accessibilityLabel="Previous earnings page"
+          accessibilityRole="button"
+          disabled={atStart}
+          hitSlop={4}
+          onPress={() => onChange(page - 1)}
+          style={[s.pageButton, atStart && s.pageButtonDisabled]}
+        >
+          <Ionicons name="chevron-back" size={16} color={atStart ? '#C5CBD3' : '#344054'} />
+        </Pressable>
+        {pageNumbers(page, pages).map((number) => {
+          const active = number === page;
+          return (
+            <Pressable
+              key={number}
+              accessibilityLabel={`Earnings page ${number}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => onChange(number)}
+              style={[s.pageButton, active && s.pageButtonActive]}
+            >
+              <Text translate={false} style={[s.pageButtonText, active && s.pageButtonTextActive]}>{number}</Text>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          accessibilityLabel="Next earnings page"
+          accessibilityRole="button"
+          disabled={atEnd}
+          hitSlop={4}
+          onPress={() => onChange(page + 1)}
+          style={[s.pageButton, atEnd && s.pageButtonDisabled]}
+        >
+          <Ionicons name="chevron-forward" size={16} color={atEnd ? '#C5CBD3' : '#344054'} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -371,12 +433,21 @@ export default function DoctorEarningsScreen({ onBack }) {
   const [testMode, setTestMode] = useState(false);
   const [settlement, setSettlement] = useState(null);
   const [settlingId, setSettlingId] = useState('');
+  const [page, setPage] = useState(1);
   // Which filter dropdown is open: 'period', 'status' or null.
   const [picker, setPicker] = useState(null);
   const visible = useMemo(() => transactions.filter((tx) => matchesSearch(tx, search)), [transactions, search]);
+  const pages = pageCountOf(visible.length);
+  const safePage = Math.min(page, pages);
+  const pagedTransactions = useMemo(
+    () => visible.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [safePage, visible],
+  );
   // Only the latest request may write: a slow answer for an old filter must
   // not replace the rows of the one now shown.
   const requestRef = useRef(0);
+  const listRef = useRef(null);
+  const transactionStartRef = useRef(0);
 
   const money = useCallback((amount) => formatFee(Number(amount) || 0, currency), [currency]);
 
@@ -426,9 +497,28 @@ export default function DoctorEarningsScreen({ onBack }) {
     load();
   }, [load]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [period, search, status]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, pages));
+  }, [pages]);
+
   // A patient payment or an appointment completed / cancelled elsewhere moves
   // the balances (the web listens to the same events).
   useLiveRefresh(() => load(), ['wallet:updated', 'appointments:updated', 'payment:updated'], 30000, 90000);
+
+  const changePage = useCallback((nextPage) => {
+    const boundedPage = Math.max(1, Math.min(nextPage, pages));
+    setPage(boundedPage);
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({
+        animated: true,
+        offset: Math.max(0, transactionStartRef.current - 8),
+      });
+    });
+  }, [pages]);
 
 
   const settle = async (tx) => {
@@ -483,7 +573,10 @@ export default function DoctorEarningsScreen({ onBack }) {
         <SummaryRow icon="alert-circle-outline" color="#B45309" label="Refund review" value={money(summary.held)} last />
       </View>
 
-      <View style={s.listHead}>
+      <View
+        style={s.listHead}
+        onLayout={(event) => { transactionStartRef.current = event.nativeEvent.layout.y; }}
+      >
         <Text style={s.sectionTitle}>Transactions</Text>
         {total > 0 && <Text translate={false} style={s.listCount}>{visible.length}</Text>}
       </View>
@@ -548,7 +641,8 @@ export default function DoctorEarningsScreen({ onBack }) {
         </View>
       ) : (
         <FlatList
-          data={visible}
+          ref={listRef}
+          data={pagedTransactions}
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => (
@@ -561,6 +655,9 @@ export default function DoctorEarningsScreen({ onBack }) {
               onSettle={settle}
             />
           )}
+          ListFooterComponent={visible.length > 0
+            ? <EarningsPagination page={safePage} total={visible.length} onChange={changePage} />
+            : null}
           ListHeaderComponent={header}
           contentContainerStyle={s.content}
           showsVerticalScrollIndicator={false}
@@ -639,6 +736,14 @@ const s = createDoctorStyles({
   listHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   sectionTitle: { fontSize: 15.5, fontWeight: '800', color: '#101828' },
   listCount: { fontSize: 11.5, fontWeight: '800', color: '#475467', backgroundColor: '#EAECF0', paddingHorizontal: 7, paddingVertical: 1, borderRadius: 8, overflow: 'hidden' },
+  pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, paddingBottom: 8 },
+  paginationInfo: { flexShrink: 1, fontSize: 12, fontWeight: '600', color: '#667085' },
+  paginationControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pageButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E4E7EC' },
+  pageButtonActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  pageButtonDisabled: { backgroundColor: '#F8FAFC', borderColor: '#EAECF0' },
+  pageButtonText: { fontSize: 13, fontWeight: '700', color: '#344054' },
+  pageButtonTextActive: { color: '#FFF' },
   filters: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   filterSelect: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, paddingHorizontal: 11, borderRadius: 12, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E4E7EC' },
   filterSelectActive: { borderColor: '#99E2D8', backgroundColor: '#F0FDFA' },

@@ -1,12 +1,5 @@
 import api from '../axiosConfig';
 
-// "Notify me when this consultant comes online". The backend exposes the same
-// handler on two URLs (Humaeli-backend-update notificationRoutes.js):
-//   /api/notifications/availability-subscriptions/:counselorId
-//   /api/notifications/counselors/:counselorId/online-subscription
-// Some deployed servers have neither (404 "Cannot GET"). We probe once, use
-// whichever URL exists, and if none does, report the feature as unsupported
-// instead of firing a failing request for every consultant card.
 const PATHS = [
   (id) => `/api/notifications/availability-subscriptions/${encodeURIComponent(id)}`,
   (id) => `/api/notifications/counselors/${encodeURIComponent(id)}/online-subscription`,
