@@ -48,6 +48,7 @@ import {
 
 // Import logo
 import logo from '../../image/HumaeliBlue.png';
+import fallbackLogo from '../../image/HumaeliIcon.png';
 import useLanguageRender from '../../hooks/useLanguageRender';
 import useKeyboardAwareScroll from '../../hooks/useKeyboardAwareScroll';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -69,6 +70,7 @@ const CounselorSignup = ({ navigation, route }) => {
   const isTablet = width >= 600;
   const isCompact = width < 360 || height < 700;
   const [isLogin, setIsLogin] = useState(false);
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
   const [outerPageHeight, setOuterPageHeight] = useState(0);
   const insets = useSafeAreaInsets();
   const [focusedField, setFocusedField] = useState(null);
@@ -902,6 +904,10 @@ const CounselorSignup = ({ navigation, route }) => {
     !isLogin && styles.signupFormPanel,
     !isLogin && { paddingBottom: (isCompact ? 18 : 24) + keyboardInset },
   ];
+  const logoStyle = [
+    styles.logo,
+    { width: signupLogoSize, height: signupLogoSize },
+  ];
 
   return (
     <View style={styles.container}>
@@ -928,7 +934,13 @@ const CounselorSignup = ({ navigation, route }) => {
             >
               <Animated.View style={[panelStyle, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
                 <View style={styles.header}>
-                  <Image source={logo} style={styles.logo} resizeMode="contain" />
+                  <Image
+                    source={logoLoadFailed ? fallbackLogo : logo}
+                    style={logoStyle}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                    onError={() => setLogoLoadFailed(true)}
+                  />
                   <View style={styles.brandContainer}><Text style={[styles.brandMain, { color: '#004AC6' }]}>{t('Humaeli')}</Text></View>
                   <Text style={styles.tagline}>{'Join our expert team'}</Text>
                 </View>
@@ -1242,7 +1254,7 @@ const styles = StyleSheet.create({
   panel: { backgroundColor: '#FFFFFF', borderRadius: 40, padding: 28, width: '100%', maxWidth: 440, alignSelf: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 30, elevation: 15 },
   header: { alignItems: 'center', marginBottom: 14 },
   logo: { width: 80, height: 80 },
-  brandContainer: { flexDirection: 'row', marginTop: 4 },
+  brandContainer: { flexDirection: 'row', marginTop: -6 },
   brandMain: { fontSize: 26, fontWeight: '900', color: '#1e293b' },
   brandAlt: { fontSize: 26, fontWeight: '400' },
   tagline: { fontSize: 13, color: '#64748b', fontWeight: '600', marginTop: 4 },

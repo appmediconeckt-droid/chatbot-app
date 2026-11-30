@@ -1,10 +1,4 @@
-// Port of the web "Patient Details" data layer
-// (PatientAppointmentDetails/PatientDetailsPage.jsx + patientRecordDetails.js):
-// patients and their visit records are built from BOTH
-//   GET /api/appointments?doctor_id=<id>
-//   GET /api/walkin-appointments?doctor_id=<id>
-// with the same field mapping as the web, so the app shows the same patients
-// and details.
+
 import axiosInstance from '../../../../axiosConfig';
 import { getStoredDoctorUser, pickFirst } from './doctorAppointments';
 import {
@@ -15,7 +9,8 @@ import {
 import { isPatientAccountDeleted } from '../../../../utils/deletedAccount';
 import { parseEmergencySymptoms, stripEmergencyTag } from '../../../../utils/emergencyTag';
 import { getAppointmentVitals } from '../../../../utils/appointmentVitals';
-import { formatPhoneNumber } from '../../../../utils/countryCodes';
+import { formatPhoneNumber } from '../../../../utils/countryCodes';
+
 import displayLocale from '../../../../utils/displayLocale';
 
 const unwrapApiArray = (payload) => {
