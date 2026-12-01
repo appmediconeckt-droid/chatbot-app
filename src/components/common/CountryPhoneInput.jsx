@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   FlatList,
-  Modal,
   Platform,
   StyleSheet,
   TouchableOpacity,
@@ -18,7 +17,7 @@ import {
   phoneNumberError,
   splitInternationalPhoneNumber,
 } from '../../utils/countryCodes';
-import { KeyboardSheetOverlay } from './KeyboardSheet';
+import AnchoredDropdown from './AnchoredDropdown';
 
 const digitCount = (value) => String(value || '').replace(/\D/g, '').length;
 
@@ -46,10 +45,12 @@ const CountryPhoneInput = ({
   iconColor = '#64748b',
   placeholderTextColor = '#94a3b8',
   showIcon = false,
+  compact = false,
   editable = true,
 }) => {
   const [modalVisible, setModalVisible] = useState(false);
   const [query, setQuery] = useState('');
+  const phoneInputRef = useRef(null);
   const [touched, setTouched] = useState(false);
   const selectedCode = normalizeCountryCode(countryCode);
   const ownError = phoneNumberError(value, selectedCode, { mobile });
@@ -85,35 +86,43 @@ const CountryPhoneInput = ({
   const handleSelectCountry = (country) => {
     onChangeCountryCode?.(country.code);
     // Changing country must not delete digits from the existing local number.
-    setModalVisible(false);
-    setQuery('');
+    // Let the selection gesture finish before removing the Android modal so
+    // it cannot activate the phone input underneath.
+    setTimeout(() => {
+      setModalVisible(false);
+      setQuery('');
+    }, 120);
   };
 
   return (
     <>
-      <View style={[styles.inputWrapper, focused && { borderColor: accentColor, backgroundColor: '#ffffff' }, containerStyle, !!shownError && styles.inputWrapperError]}>
+      <View
+        ref={phoneInputRef}
+        collapsable={false}
+        style={[styles.inputWrapper, containerStyle, focused && { borderColor: accentColor, backgroundColor: compact ? '#F5F7F6' : '#ffffff' }, !!shownError && styles.inputWrapperError]}
+      >
         {showIcon ? (
           <Icon
             name="phone-outline"
             size={20}
-            color={focused ? accentColor : iconColor}
+            color={compact ? iconColor : (focused ? accentColor : iconColor)}
             style={styles.inputIcon}
           />
         ) : null}
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={() => setModalVisible(true)}
-          style={styles.codeButton}
+          style={[styles.codeButton, compact && styles.compactCodeButton]}
           disabled={!editable}
           accessibilityRole="button"
           accessibilityLabel={`Country code ${selectedCode}`}
         >
-          <Text translate={false} style={[styles.codeText, { color: accentColor }]} numberOfLines={1}>
+          <Text translate={false} style={[styles.codeText, { color: compact ? iconColor : accentColor }]} numberOfLines={1}>
             {selectedCode}
           </Text>
-          <Icon name="chevron-down" size={18} color={accentColor} />
+          <Icon name="chevron-down" size={compact ? 16 : 18} color={compact ? iconColor : accentColor} />
         </TouchableOpacity>
-        <View style={styles.divider} />
+        <View style={[styles.divider, compact && styles.compactDivider]} />
         <TextInput
           style={[styles.textInput, inputStyle]}
           value={value}
@@ -141,27 +150,13 @@ const CountryPhoneInput = ({
         <Text translate={false} style={styles.errorText} accessibilityLiveRegion="polite">{shownError}</Text>
       )}
 
-      <Modal
+      <AnchoredDropdown
         visible={modalVisible}
-        transparent
-        animationType="fade"
-        presentationStyle="overFullScreen"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setModalVisible(false)}
+        onClose={() => setModalVisible(false)}
+        anchorRef={phoneInputRef}
       >
-        {/* Lifts the dialog above the keyboard (edge-to-edge modals don't resize). */}
-        <KeyboardSheetOverlay style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select country code</Text>
-              <TouchableOpacity
-                onPress={() => setModalVisible(false)}
-                style={styles.closeButton}
-              >
-                <Icon name="close" size={22} color="#334155" />
-              </TouchableOpacity>
-            </View>
+          <View style={styles.dropdownContent}>
+            <Text style={styles.dropdownTitle}>Select country code</Text>
             <View style={[styles.searchBox, { borderColor: accentColor }]}>
               <Icon name="magnify" size={20} color="#64748b" />
               <TextInput
@@ -176,6 +171,9 @@ const CountryPhoneInput = ({
             </View>
             <FlatList
               keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              bounces={false}
+              showsVerticalScrollIndicator
               data={filteredCountries}
               keyExtractor={(item, index) => `${item.iso2}-${item.code}-${index}`}
               style={styles.countryList}
@@ -204,8 +202,7 @@ const CountryPhoneInput = ({
               }
             />
           </View>
-        </KeyboardSheetOverlay>
-      </Modal>
+      </AnchoredDropdown>
     </>
   );
 };
@@ -236,6 +233,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#e2e8f0',
   },
+  compactCodeButton: {
+    minWidth: 48,
+    height: '100%',
+    paddingHorizontal: 2,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
   codeText: {
     fontSize: 13,
     lineHeight: 16,
@@ -248,6 +253,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#e2e8f0',
     marginHorizontal: 10,
   },
+  compactDivider: {
+    height: 24,
+    backgroundColor: '#D9DEDB',
+    marginHorizontal: 8,
+  },
   textInput: {
     flex: 1,
     minWidth: 0,
@@ -258,46 +268,13 @@ const styles = StyleSheet.create({
     paddingVertical: Platform.OS === 'ios' ? 0 : 6,
     includeFontPadding: false,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.58)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 18,
-  },
-  modalCard: {
-    flexShrink: 1,
-    width: '100%',
-    maxWidth: 430,
-    maxHeight: '82%',
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    padding: 16,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.2,
-    shadowRadius: 22,
-    elevation: 14,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  modalTitle: {
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '900',
-    color: '#0f172a',
-    includeFontPadding: false,
-  },
-  closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f1f5f9',
+  dropdownContent: { flexShrink: 1, minHeight: 0 },
+  dropdownTitle: {
+    marginHorizontal: 4,
+    marginBottom: 8,
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '700',
   },
   searchBox: {
     height: 46,
@@ -319,7 +296,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     includeFontPadding: false,
   },
-  countryList: { marginHorizontal: -4 },
+  countryList: { marginHorizontal: -4, flexGrow: 0, flexShrink: 1 },
   countryRow: {
     minHeight: 50,
     paddingHorizontal: 10,

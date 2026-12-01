@@ -16,10 +16,11 @@ import LinearGradient from 'react-native-linear-gradient';
 import AuthBackground from '../../theme/AuthBackground';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import DateOfBirthPicker from '../../components/common/DateOfBirthPicker';
-import { OptionSelectSheet } from '../../components/common/OptionSelect';
+import OptionSelect from '../../components/common/OptionSelect';
 import { DOCTOR_QUALIFICATIONS, DOCTOR_SPECIALIZATIONS } from '../../constants/professionalOptions';
 import CountryPhoneInput from '../../components/common/CountryPhoneInput';
 import CountryStateSelect from '../../components/common/CountryStateSelect';
+import { DropdownBoundaryProvider } from '../../components/common/AnchoredDropdown';
 import PasswordRequirementChecklist from '../../components/common/PasswordRequirementChecklist';
 import {
   isValidMobileNumber,
@@ -122,6 +123,7 @@ const DoctorSignup = ({ navigation, route }) => {
   // keyboard. Focusing password scrolls to this ref instead (see its
   // onFocus below), bringing both into view together.
   const loginSubmitBtnRef = useRef(null);
+  const dropdownBoundaryRef = useRef(null);
 
   const [formData, setFormData] = useState({
     email: '',
@@ -156,8 +158,6 @@ const DoctorSignup = ({ navigation, route }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState({ show: false, message: '', type: '' });
   const [showDateOfBirthPicker, setShowDateOfBirthPicker] = useState(false);
-  // Which dropdown (qualification / specialization) is open, if any.
-  const [optionField, setOptionField] = useState(null);
 
   // Email verification — the backend's complete-registration endpoint rejects
   // signup unless it receives a valid emailVerificationToken from
@@ -218,15 +218,6 @@ const DoctorSignup = ({ navigation, route }) => {
       setEmailVerified(false);
       setEmailVerificationToken('');
     }
-  }, []);
-
-  const toggleListItem = useCallback((name, value) => {
-    setFormData((prev) => {
-      let list = [...prev[name]];
-      if (list.includes(value)) list = list.filter((i) => i !== value);
-      else list.push(value);
-      return { ...prev, [name]: list };
-    });
   }, []);
 
   const handleDateOfBirthChange = (_event, selectedDate) => {
@@ -524,7 +515,7 @@ const DoctorSignup = ({ navigation, route }) => {
     return (
       <Animated.View key={`doctor-input-${name}`} style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
         <View style={[styles.inputWrapper, isFocused && styles.inputWrapperFocused, isMultiline && styles.multilineInputWrapper]}>
-          <Icon name={icon} size={20} color={isFocused ? CLINICIAN.primary : '#64748b'} style={styles.inputIcon} />
+          <Icon name={icon} size={20} color="#263238" style={styles.inputIcon} />
           <TextInput
             style={[styles.textInput, isMultiline && styles.multilineTextInput]}
             value={formData[name]}
@@ -532,7 +523,7 @@ const DoctorSignup = ({ navigation, route }) => {
             onFocus={(event) => { setFocusedField(name); scrollFocusedInputIntoView(event); }}
             onBlur={() => setFocusedField(null)}
             placeholder={placeholder}
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#8B8F8D"
             {...options}
           />
           {verifyType && !isLogin && (
@@ -565,6 +556,10 @@ const DoctorSignup = ({ navigation, route }) => {
         onChangeCountryCode={(code) => handleChange('phoneCountryCode', code)}
         focused={focusedField === 'phoneNumber'}
         accentColor={CLINICIAN.primary}
+        showIcon
+        compact
+        iconColor="#263238"
+        placeholderTextColor="#8B8F8D"
         containerStyle={styles.phoneInputWrapper}
         inputStyle={styles.phoneTextInput}
         onFocus={(event) => { setFocusedField('phoneNumber'); scrollFocusedInputIntoView(event); }}
@@ -577,25 +572,20 @@ const DoctorSignup = ({ navigation, route }) => {
   // Qualification / Specialization: a dropdown of choices with "Other".
   const renderSelect = (index, name, icon, placeholder, options) => (
     <Animated.View key={`doctor-input-${name}`} style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
-      <TouchableOpacity style={styles.inputWrapper} onPress={() => setOptionField(name)} activeOpacity={0.85}>
-        <Icon name={icon} size={20} color="#64748b" style={styles.inputIcon} />
-        <Text
-          translate={formData[name] ? false : undefined}
-          numberOfLines={1}
-          style={[styles.datePickerText, !formData[name] && styles.datePickerPlaceholder]}
-        >
-          {formData[name] || placeholder}
-        </Text>
-        <Icon name="chevron-down" size={20} color="#94a3b8" />
-      </TouchableOpacity>
-      <OptionSelectSheet
-        visible={optionField === name}
-        onClose={() => setOptionField(null)}
+      <OptionSelect
         title={placeholder}
+        placeholder={placeholder}
         options={options}
         value={formData[name]}
         onChange={(value) => handleChange(name, value)}
         accentColor={CLINICIAN.primary}
+        icon={icon}
+        iconColor="#263238"
+        iconStyle={styles.inputIcon}
+        chevronColor="#263238"
+        style={styles.inputWrapper}
+        textStyle={[styles.datePickerText, !formData[name] && styles.datePickerPlaceholder]}
+        placeholderTextColor="#8B8F8D"
       />
       {errors[name] && <Text style={styles.errorText}>{errors[name]}</Text>}
     </Animated.View>
@@ -608,32 +598,9 @@ const DoctorSignup = ({ navigation, route }) => {
     const list = Array.isArray(formData[name]) ? formData[name] : [];
     return (
       <Animated.View key={`doctor-list-${name}`} style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
-        <TouchableOpacity style={styles.inputWrapper} onPress={() => setOptionField(name)} activeOpacity={0.85}>
-          <Icon name={icon} size={20} color="#64748b" style={styles.inputIcon} />
-          {!list.length ? (
-            <Text numberOfLines={1} style={[styles.datePickerText, styles.datePickerPlaceholder]}>{placeholder}</Text>
-          ) : multiple ? (
-            <View style={styles.listChips}>
-              {list.slice(0, 2).map((item) => (
-                <View key={item} style={styles.listChip}>
-                  <Text translate={false} numberOfLines={1} style={styles.listChipText}>{item}</Text>
-                </View>
-              ))}
-              {list.length > 2 && (
-                <View style={styles.listChip}>
-                  <Text translate={false} style={styles.listChipText}>{`+${list.length - 2}`}</Text>
-                </View>
-              )}
-            </View>
-          ) : (
-            <Text translate={false} numberOfLines={1} style={styles.datePickerText}>{t(list[0])}</Text>
-          )}
-          <Icon name="chevron-down" size={22} color="#94a3b8" />
-        </TouchableOpacity>
-        <OptionSelectSheet
-          visible={optionField === name}
-          onClose={() => setOptionField(null)}
+        <OptionSelect
           title={placeholder}
+          placeholder={placeholder}
           options={options}
           value={multiple ? list : list[0] || ''}
           onChange={(value) => {
@@ -645,6 +612,13 @@ const DoctorSignup = ({ navigation, route }) => {
           allowOther={allowOther}
           searchPlaceholder={t('Search')}
           accentColor={CLINICIAN.primary}
+          icon={icon}
+          iconColor="#263238"
+          iconStyle={styles.inputIcon}
+          chevronColor="#263238"
+          style={styles.inputWrapper}
+          textStyle={[styles.datePickerText, !list.length && styles.datePickerPlaceholder]}
+          placeholderTextColor="#8B8F8D"
         />
         {errors[name] && <Text style={styles.errorText}>{errors[name]}</Text>}
       </Animated.View>
@@ -698,11 +672,10 @@ const DoctorSignup = ({ navigation, route }) => {
   const renderDateOfBirthInput = (index) => (
     <Animated.View key="doctor-input-dob" style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
       <TouchableOpacity style={styles.inputWrapper} onPress={() => setShowDateOfBirthPicker(true)} activeOpacity={0.85}>
-        <Icon name="calendar-month-outline" size={20} color="#64748b" style={styles.inputIcon} />
+        <Icon name="calendar-month" size={20} color="#263238" style={styles.inputIcon} />
         <Text style={[styles.datePickerText, !formData.dateOfBirth && styles.datePickerPlaceholder]}>
           {formatDateOfBirthDisplay(formData.dateOfBirth, t('Date of Birth'))}
         </Text>
-        <Icon name="chevron-down" size={20} color="#94a3b8" />
       </TouchableOpacity>
       {showDateOfBirthPicker && (
         <DateOfBirthPicker
@@ -720,14 +693,13 @@ const DoctorSignup = ({ navigation, route }) => {
   // justifyContent is always 'flex-start' now, even in login mode — centering
   // the panel meant its "resting" scroll position shifted with content size,
   // and combined with the keyboard-open scroll this is what could send the
-  // whole panel (and its back button clearance) further up than intended.
-  // Top-anchoring keeps that clearance fixed and predictable, same as the
-  // shared Login screen.
+  // whole panel further up than intended. Top-anchoring keeps its resting
+  // position fixed and predictable, same as the shared Login screen.
   const scrollContainerStyle = {
     ...styles.scrollContent,
     justifyContent: 'flex-start',
     paddingHorizontal: isCompact ? 12 : 16,
-    paddingTop: isLogin ? (isCompact ? 72 : 88) : (isCompact ? 82 : 76),
+    paddingTop: isLogin ? (isCompact ? 72 : 88) : (isCompact ? 58 : 56),
     // Signup keeps the keyboard padding inside the form scroll only; adding it
     // here too made the page taller than the screen, so the whole card could
     // be dragged up once the form reached its end.
@@ -750,7 +722,7 @@ const DoctorSignup = ({ navigation, route }) => {
       height: isLogin ? undefined : signupPanelHeight,
       paddingHorizontal: isCompact ? 16 : 22,
       paddingVertical: signupPanelPaddingY,
-      borderRadius: isCompact ? 28 : 40,
+      borderRadius: 8,
     },
   ];
   const formScrollStyle = [styles.formScroll, !isLogin && styles.signupFormScroll, !isLogin && { height: signupFormHeight }];
@@ -759,12 +731,9 @@ const DoctorSignup = ({ navigation, route }) => {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
-      <AuthBackground role="doctor" style={styles.gradient}>
+      <AuthBackground role="doctor" variant="green-white" style={styles.gradient}>
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.flex}>
-            <TouchableOpacity style={styles.backBtn} onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('RoleSelector'))}>
-              <Icon name="chevron-left" size={28} color="#0F172A" />
-            </TouchableOpacity>
             <ScrollView
               ref={isLogin ? scrollRef : null}
               contentContainerStyle={scrollContainerStyle}
@@ -780,7 +749,8 @@ const DoctorSignup = ({ navigation, route }) => {
               keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               scrollEnabled={isLogin}
             >
-              <Animated.View style={[panelStyle, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+              <DropdownBoundaryProvider boundaryRef={dropdownBoundaryRef}>
+              <Animated.View ref={dropdownBoundaryRef} style={[panelStyle, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
                 <View style={styles.header}>
                   <Image source={logo} style={styles.logo} resizeMode="contain" />
                   <View style={styles.brandContainer}>
@@ -835,7 +805,7 @@ const DoctorSignup = ({ navigation, route }) => {
 
                   <Animated.View key="pwd-section" style={{ opacity: fieldAnims[14] }}>
                     <View style={[styles.inputWrapper, focusedField === 'password' && styles.inputWrapperFocused]}>
-                      <Icon name="lock-outline" size={20} color={focusedField === 'password' ? CLINICIAN.primary : '#64748b'} style={styles.inputIcon} />
+                      <Icon name="lock" size={20} color="#263238" style={styles.inputIcon} />
                       <TextInput
                         style={styles.textInput}
                         value={formData.password}
@@ -852,11 +822,11 @@ const DoctorSignup = ({ navigation, route }) => {
                         }}
                         onBlur={() => setFocusedField(null)}
                         placeholder={t('Password')}
-                        placeholderTextColor="#94a3b8"
+                        placeholderTextColor="#8B8F8D"
                         secureTextEntry={!showPassword}
                       />
                       <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-                        <Icon name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#64748b" />
+                        <Icon name={showPassword ? 'eye-outline' : 'eye-off-outline'} size={20} color="#263238" />
                       </TouchableOpacity>
                     </View>
                     {!isLogin && <Text style={styles.passwordHint}>{t(STRONG_PASSWORD_HINT)}</Text>}
@@ -873,7 +843,7 @@ const DoctorSignup = ({ navigation, route }) => {
                   {!isLogin && (
                     <Animated.View key="cpwd-section" style={{ opacity: fieldAnims[15] }}>
                       <View style={[styles.inputWrapper, focusedField === 'confirmPassword' && styles.inputWrapperFocused]}>
-                        <Icon name="lock-check-outline" size={20} color={focusedField === 'confirmPassword' ? CLINICIAN.primary : '#64748b'} style={styles.inputIcon} />
+                        <Icon name="lock-check" size={20} color="#263238" style={styles.inputIcon} />
                         <TextInput
                           style={styles.textInput}
                           value={formData.confirmPassword}
@@ -881,11 +851,11 @@ const DoctorSignup = ({ navigation, route }) => {
                           onFocus={(event) => { setFocusedField('confirmPassword'); scrollFocusedInputIntoView(event); }}
                           onBlur={() => setFocusedField(null)}
                           placeholder={t('Confirm Password')}
-                          placeholderTextColor="#94a3b8"
+                          placeholderTextColor="#8B8F8D"
                           secureTextEntry={!showConfirmPassword}
                         />
                         <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)}>
-                          <Icon name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#64748b" />
+                          <Icon name={showConfirmPassword ? 'eye-outline' : 'eye-off-outline'} size={20} color="#263238" />
                         </TouchableOpacity>
                       </View>
                       {errors.confirmPassword ? <Text style={styles.errorText}>{errors.confirmPassword}</Text> : null}
@@ -927,6 +897,7 @@ const DoctorSignup = ({ navigation, route }) => {
                   </Animated.View>
                 </ScrollView>
               </Animated.View>
+              </DropdownBoundaryProvider>
             </ScrollView>
           </View>
         </SafeAreaView>
@@ -1017,10 +988,9 @@ const styles = createDoctorStyles({
   gradient: { flex: 1, overflow: 'hidden' },
   safeArea: { flex: 1 },
   scrollContent: { padding: 24, paddingTop: 100, paddingBottom: 60, flexGrow: 1 },
-  backBtn: { position: 'absolute', top: 30, left: 20, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', zIndex: 100 },
   // Opaque on purpose: Android draws an elevation shadow under a translucent
   // view, which showed through as a second card inside this one.
-  panel: { backgroundColor: '#FFFFFF', borderRadius: 40, padding: 28, width: '100%', maxWidth: 440, alignSelf: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 30, elevation: 15 },
+  panel: { backgroundColor: '#FFFFFF', borderRadius: 8, padding: 28, width: '100%', maxWidth: 440, alignSelf: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 30, elevation: 15 },
   header: { alignItems: 'center', marginBottom: 14 },
   logo: { width: 80, height: 80 },
   brandContainer: { flexDirection: 'row', marginTop: 4 },
@@ -1032,31 +1002,31 @@ const styles = createDoctorStyles({
   signupFormPanel: { paddingBottom: 18 },
   inputField: { width: '100%' },
   locationFields: { gap: 10 },
-  inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f8fafc', borderRadius: 18, paddingHorizontal: 16, height: 58, borderWidth: 1.5, borderColor: '#f1f5f9' },
-  phoneInputWrapper: { height: 58, paddingHorizontal: 16 },
-  inputWrapperFocused: { borderColor: CLINICIAN.primary, backgroundColor: '#ffffff' },
-  inputIcon: { marginRight: 8 },
+  inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F5F7F6', borderRadius: 6, paddingHorizontal: 14, height: 48, borderWidth: 1, borderColor: '#D9DEDB' },
+  phoneInputWrapper: { height: 48, paddingHorizontal: 14, borderRadius: 6, borderWidth: 1, borderColor: '#D9DEDB', backgroundColor: '#F5F7F6' },
+  inputWrapperFocused: { borderColor: '#006B2C', backgroundColor: '#F5F7F6' },
+  inputIcon: { marginRight: 10 },
   multilineInputWrapper: { height: 'auto', minHeight: 70, paddingVertical: 8 },
   multilineTextInput: { minHeight: 50, textAlignVertical: 'center' },
-  textInput: { flex: 1, color: '#1e293b', fontSize: 15, fontWeight: '600' },
-  phoneTextInput: { fontSize: 15 },
-  datePickerText: { flex: 1, color: '#1e293b', fontSize: 15, fontWeight: '600' },
-  datePickerPlaceholder: { color: '#94a3b8' },
+  textInput: { flex: 1, color: '#263238', fontSize: 15, fontWeight: '400' },
+  phoneTextInput: { color: '#263238', fontSize: 15, fontWeight: '400' },
+  datePickerText: { flex: 1, color: '#263238', fontSize: 15, fontWeight: '400' },
+  datePickerPlaceholder: { color: '#8B8F8D' },
   errorText: { color: '#ef4444', fontSize: 11, marginTop: 4, marginLeft: 16, fontWeight: '600' },
   passwordHint: { color: '#64748b', fontSize: 11, lineHeight: 15, marginTop: 4, marginLeft: 16, fontWeight: '600' },
   passwordChecklist: { marginLeft: 16, marginRight: 4 },
   sectionLabel: { fontSize: 11, fontWeight: '800', color: '#94a3b8', textTransform: 'uppercase', marginBottom: 4 },
   listChips: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' },
-  listChip: { maxWidth: 120, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' },
+  listChip: { maxWidth: 120, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' },
   listChipText: { fontSize: 14, fontWeight: '600', color: '#1e293b' },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
-  tag: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: '#f1f5f9', borderWidth: 1.5, borderColor: 'transparent' },
+  tag: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 6, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#006B2C' },
   tagSelected: { backgroundColor: '#F0FDFA', borderColor: CLINICIAN.primary },
   tagText: { fontSize: 12, fontWeight: '700', color: '#64748b' },
   tagTextSelected: { color: CLINICIAN.primary },
   forgotLink: { alignSelf: 'flex-end', marginTop: -8, marginBottom: 8 },
   forgotText: { fontSize: 12, fontWeight: '700' },
-  submitBtn: { height: 60, borderRadius: 20, justifyContent: 'center', alignItems: 'center', shadowColor: CLINICIAN.primary, shadowOpacity: 0.3, shadowRadius: 10, elevation: 8 },
+  submitBtn: { height: 56, borderRadius: 6, justifyContent: 'center', alignItems: 'center', shadowColor: CLINICIAN.primary, shadowOpacity: 0.3, shadowRadius: 10, elevation: 8 },
   submitBtnText: { color: '#fff', fontSize: 16, fontWeight: '800' },
   googleDividerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
   googleDividerLine: { flex: 1, height: 1, backgroundColor: '#e5e7eb' },
@@ -1065,7 +1035,7 @@ const styles = createDoctorStyles({
   switchText: { fontSize: 14, color: '#64748b', fontWeight: '500' },
   switchLink: { fontSize: 14, fontWeight: '800' },
   genderRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  genderBtn: { flex: 1, height: 44, borderRadius: 15, backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center', borderWidth: 1.5, borderColor: 'transparent' },
+  genderBtn: { flex: 1, height: 44, borderRadius: 6, backgroundColor: '#F5F7F6', justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#D9DEDB' },
   genderBtnSelected: { backgroundColor: '#F0FDFA', borderColor: CLINICIAN.primary },
   genderText: { fontSize: 13, fontWeight: '700', color: '#64748b' },
   genderTextSelected: { color: CLINICIAN.primary },
@@ -1074,7 +1044,7 @@ const styles = createDoctorStyles({
   notificationText: { flex: 1, color: '#fff', fontSize: 13.5, lineHeight: 19, fontWeight: '600', marginLeft: 10 },
   notificationTextError: { color: '#991B1B' },
 
-  verifyBtn: { minWidth: 68, minHeight: 34, backgroundColor: CLINICIAN.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  verifyBtn: { minWidth: 68, minHeight: 34, backgroundColor: CLINICIAN.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, justifyContent: 'center', alignItems: 'center' },
   verifiedBtn: { backgroundColor: 'transparent' },
   verifyBtnText: { color: '#fff', fontSize: 11, fontWeight: '800' },
 

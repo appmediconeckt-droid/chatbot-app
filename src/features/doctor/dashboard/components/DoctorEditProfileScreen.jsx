@@ -1,4 +1,4 @@
-import React, { useContext, useState } from 'react';
+import React, { useContext, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image, Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
@@ -376,6 +376,7 @@ function Field({ label, value, onChangeText, half, keyboardType, autoCapitalize 
 // a plain text box.
 function ChipEditor({ label, items, onChange, muted, style, options }) {
   const [picking, setPicking] = useState(false);
+  const pickerAnchorRef = useRef(null);
   const onInputFocus = useContext(KeyboardFocusContext);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -400,6 +401,7 @@ function ChipEditor({ label, items, onChange, muted, style, options }) {
           value={items}
           onChange={onChange}
           multiple
+          anchorRef={pickerAnchorRef}
         />
       )}
       <View style={s.chipsRow}>
@@ -412,7 +414,7 @@ function ChipEditor({ label, items, onChange, muted, style, options }) {
           </View>
         ))}
         {!adding && (
-          <Pressable onPress={() => (options ? setPicking(true) : setAdding(true))} style={s.addChip}>
+          <Pressable ref={pickerAnchorRef} onPress={() => (options ? setPicking(true) : setAdding(true))} style={s.addChip}>
             <AppIcon name="plus" size={12} color="#0D9488" strokeWidth={2.4} />
             <Text style={s.addChipText}>ADD</Text>
           </Pressable>
@@ -474,7 +476,6 @@ const s = createDoctorStyles({
   fieldLabel: { fontSize: 12.5, fontWeight: '700', color: '#344054', marginBottom: 6 },
   selectText: { fontSize: 13.5, color: '#17243A' },
   fieldInput: { height: 44, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, paddingHorizontal: 12, fontSize: 13.5, color: '#17243A' },
-  selectText: { fontSize: 13.5, color: '#17243A' },
   genderRow: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 12, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },
   genderChip: { flex: 1, height: 40, borderRadius: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   genderChipActive: { backgroundColor: '#0D9488' },

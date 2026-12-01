@@ -9,7 +9,7 @@
 // splash fades into the app, then `onHidden` is called. With reduced motion it
 // simply fades.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, NativeModules, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, NativeModules, StatusBar, StyleSheet, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Svg, { Defs, LinearGradient as SvgGradient, Stop, Text as SvgText } from 'react-native-svg';
 import { BlinkingLogo, HUMAELI_LOGO_ROUND, useBlink, useReduceMotion } from './HumaeliBlinkingLogo';
@@ -31,8 +31,8 @@ const SPLASH_GRADIENT = ['#E3F4EF', '#EEF8F5', '#F9FCFB'];
 const LOGO_SIZE = 219;
 const HALO_SIZE = 210;
 // Space from the screen centre to just under the visible logo (its bottom edge
-// sits at 445/512 of the image). MainActivity places its copy of the name and
-// tagline at the same offset (SPLASH_TEXT_OFFSET_DP).
+// sits at 445/512 of the image). MainActivity places its copy of the name at
+// the same offset (SPLASH_TEXT_OFFSET_DP).
 const TEXT_OFFSET = LOGO_SIZE * (445 / 512 - 0.5) + 16;
 // Android's TextView (lineHeight) puts its first line ~4dp lower than this
 // layout does; measured on device, so the JS copy is nudged to match exactly.
@@ -174,8 +174,6 @@ export default function HumaeliLogoSplash({ done = false, minMs = 400, onHidden 
               Humaeli
             </SvgText>
           </Svg>
-          {/* What the app is for, at a glance — the brand line from the logo. */}
-          <Text style={s.tagline} allowFontScaling={false}>Talk. Connect. Feel Supported.</Text>
         </View>
       </View>
     </Animated.View>
@@ -190,6 +188,4 @@ const s = StyleSheet.create({
     backgroundColor: BRAND.gradientTo,
   },
   textBlock: { position: 'absolute', top: '50%', marginTop: TEXT_OFFSET + NATIVE_TEXT_NUDGE, alignItems: 'center' },
-  // Same size, colour and gap as MainActivity's native copy.
-  tagline: { marginTop: 4, fontSize: 13, lineHeight: 18, letterSpacing: 0.3, color: '#4B6B66', textAlign: 'center' },
 });

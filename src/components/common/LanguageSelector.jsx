@@ -1,22 +1,19 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import {
   View,
   TouchableOpacity,
-  Modal,
   FlatList,
   StyleSheet,
-  Animated,
-  useWindowDimensions,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TextInput from '../TranslatedTextInput';
 import Text from '../TranslatedText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import i18n, { LANGUAGES, saveUserLanguage, LANG_STORAGE_KEY, PENDING_ACCOUNT_LANG_KEY } from '../../i18n';
+import { LANGUAGES, saveUserLanguage, PENDING_ACCOUNT_LANG_KEY } from '../../i18n';
 import { useLanguageContext } from '../../contexts/LanguageContext';
 import useLanguageRender from '../../hooks/useLanguageRender';
+import AnchoredDropdown from './AnchoredDropdown';
 
 
 const LANG_ACCENT = {
@@ -50,17 +47,11 @@ export default function LanguageSelector({ iconColor, iconSize, userId, role, ic
   };
   const brandSoft = (brand && mixWithWhite(brand, 0.88)) || '#EFF6FF';
   const brandFaint = (brand && mixWithWhite(brand, 0.95)) || '#F8FAFF';
-  // The popup sits centred between the status and navigation bars, never
-  // touching either, and is never taller than the space between them.
-  const insets = useSafeAreaInsets();
-  const { height: screenHeight } = useWindowDimensions();
-  const sheetMaxHeight = Math.min(screenHeight * 0.72, screenHeight - insets.top - insets.bottom - 48);
   const { i18n } = useTranslation();
   const { t } = useLanguageRender();
   const { language: contextLang, setLanguage: setContextLanguage } = useLanguageContext();
   const [visible, setVisible] = useState(false);
-  const [scale] = useState(new Animated.Value(0.88));
-  const [opacity] = useState(new Animated.Value(0));
+  const triggerRef = useRef(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLang, setSelectedLang] = useState(i18n.language || 'en-US');
 
@@ -81,21 +72,12 @@ export default function LanguageSelector({ iconColor, iconSize, userId, role, ic
 
   const open = useCallback(() => {
     setVisible(true);
-    Animated.parallel([
-      Animated.spring(scale, { toValue: 1, useNativeDriver: true, tension: 140, friction: 8 }),
-      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-    ]).start();
-  }, [scale, opacity]);
+  }, []);
 
   const close = useCallback(() => {
-    Animated.parallel([
-      Animated.timing(scale, { toValue: 0.88, duration: 150, useNativeDriver: true }),
-      Animated.timing(opacity, { toValue: 0, duration: 150, useNativeDriver: true }),
-    ]).start(() => {
-      setVisible(false);
-      setSearchQuery('');
-    });
-  }, [scale, opacity]);
+    setVisible(false);
+    setSearchQuery('');
+  }, []);
 
   const selectLanguage = useCallback(
     async (code) => {
@@ -180,6 +162,7 @@ export default function LanguageSelector({ iconColor, iconSize, userId, role, ic
   return (
     <>
       <TouchableOpacity
+        ref={triggerRef}
         onPress={open}
         style={triggerStyle || styles.trigger}
         activeOpacity={0.7}
@@ -194,11 +177,15 @@ export default function LanguageSelector({ iconColor, iconSize, userId, role, ic
         )}
       </TouchableOpacity>
 
-      <Modal visible={visible} transparent animationType="none" onRequestClose={close} statusBarTranslucent>
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={close} />
-
-        <View pointerEvents="box-none" style={[styles.centre, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
-        <Animated.View style={[styles.sheet, { maxHeight: sheetMaxHeight, transform: [{ scale }], opacity }]}>
+      <AnchoredDropdown
+        visible={visible}
+        onClose={close}
+        anchorRef={triggerRef}
+        minWidth={320}
+        maxHeight={360}
+        contentStyle={styles.dropdownSurface}
+      >
+        <View style={styles.sheet}>
           {/* Header */}
           <View style={[styles.header, brand && { backgroundColor: brandFaint }]}>
             <View style={styles.headerLeft}>
@@ -265,13 +252,8 @@ export default function LanguageSelector({ iconColor, iconSize, userId, role, ic
             </View>
           )}
 
-          {/* Bottom pill */}
-          <View style={styles.footer}>
-            <View style={styles.footerPill} />
-          </View>
-        </Animated.View>
         </View>
-      </Modal>
+      </AnchoredDropdown>
     </>
   );
 }
@@ -282,34 +264,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
-  },
-  centre: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  dropdownSurface: { padding: 0 },
   sheet: {
-    width: '88%',
-    maxWidth: 520,
+    flexShrink: 1,
+    minHeight: 0,
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 12,
     overflow: 'hidden',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 32,
-    elevation: 25,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 16,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
     backgroundColor: '#F8FAFF',
   },
   headerLeft: {
@@ -318,9 +287,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   headerIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     backgroundColor: '#EEF2FF',
     justifyContent: 'center',
     alignItems: 'center',
@@ -340,9 +309,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: '#F1F5F9',
     justifyContent: 'center',
     alignItems: 'center',
@@ -484,16 +453,5 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#94A3B8',
     fontWeight: '500',
-  },
-  footer: {
-    alignItems: 'center',
-    paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
-  },
-  footerPill: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E2E8F0',
   },
 });

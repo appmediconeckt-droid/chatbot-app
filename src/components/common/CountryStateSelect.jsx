@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Modal,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -11,7 +10,7 @@ import TextInput from '../TranslatedTextInput';
 import Text from '../TranslatedText';
 import { translatePhrase } from '../../hooks/useSmartT';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { KeyboardSheetOverlay } from './KeyboardSheet';
+import AnchoredDropdown from './AnchoredDropdown';
 import {
   findCountryOption,
   findStateOption,
@@ -75,6 +74,7 @@ const CountryStateSelect = ({
   const { countries, fromApi, loading, retry } = useCountryStates();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const triggerRef = useRef(null);
   const isCountry = kind === 'country';
   const isCity = kind === 'city';
   const copy = COPY[kind] || COPY.country;
@@ -162,13 +162,16 @@ const CountryStateSelect = ({
   };
 
   const choose = (name) => {
-    close();
     if (name !== value) onChange?.(name, true);
+    // Avoid the completed Android tap reaching the control underneath after
+    // the native modal disappears.
+    setTimeout(close, 120);
   };
 
   return (
     <>
       <TouchableOpacity
+        ref={triggerRef}
         activeOpacity={0.8}
         onPress={() => setOpen(true)}
         disabled={disabled}
@@ -190,27 +193,17 @@ const CountryStateSelect = ({
         )}
       </TouchableOpacity>
 
-      <Modal
+      <AnchoredDropdown
         visible={open}
-        transparent
-        animationType="fade"
-        presentationStyle="overFullScreen"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={close}
+        onClose={close}
+        anchorRef={triggerRef}
       >
-        <KeyboardSheetOverlay style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text translate={false} style={styles.modalTitle} numberOfLines={1}>
+          <View style={styles.dropdownContent}>
+              <Text translate={false} style={styles.dropdownTitle} numberOfLines={1}>
                 {translatePhrase(copy.select)
                   + (kind === 'state' && countryOption ? ` · ${countryOption.name}` : '')
                   + (isCity && cityState ? ` · ${cityState}` : '')}
               </Text>
-              <TouchableOpacity onPress={close} style={styles.closeButton}>
-                <Icon name="close" size={22} color="#334155" />
-              </TouchableOpacity>
-            </View>
             <View style={[styles.searchBox, { borderColor: accentColor }]}>
               <Icon name="magnify" size={20} color="#64748b" />
               <TextInput
@@ -242,6 +235,9 @@ const CountryStateSelect = ({
             )}
             <FlatList
               keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              bounces={false}
+              showsVerticalScrollIndicator
               data={rows}
               keyExtractor={(item) => item}
               style={styles.list}
@@ -279,8 +275,7 @@ const CountryStateSelect = ({
               )}
             />
           </View>
-        </KeyboardSheetOverlay>
-      </Modal>
+      </AnchoredDropdown>
     </>
   );
 };
@@ -310,49 +305,8 @@ const styles = StyleSheet.create({
     color: '#1e293b',
   },
   textInput: { color: '#1e293b' },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.58)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 18,
-  },
-  modalCard: {
-    flexShrink: 1,
-    width: '100%',
-    maxWidth: 430,
-    maxHeight: '82%',
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    padding: 16,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.2,
-    shadowRadius: 22,
-    elevation: 14,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 12,
-  },
-  modalTitle: {
-    flex: 1,
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '900',
-    color: '#0f172a',
-    includeFontPadding: false,
-  },
-  closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f1f5f9',
-  },
+  dropdownContent: { flexShrink: 1, minHeight: 0 },
+  dropdownTitle: { marginHorizontal: 4, marginBottom: 8, color: '#64748B', fontSize: 12, fontWeight: '700' },
   searchBox: {
     height: 46,
     borderWidth: 1.5,
@@ -384,7 +338,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   noticeText: { flex: 1, fontSize: 12.5, fontWeight: '700', color: '#B45309' },
-  list: { marginHorizontal: -4 },
+  list: { marginHorizontal: -4, flexGrow: 0, flexShrink: 1 },
   row: {
     minHeight: 48,
     paddingHorizontal: 10,

@@ -197,31 +197,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
     return false;
   };
 
-  // const resolveProfilePhoto = (otherParty) => {
-  //   // Try every field name the backend might use for a user's photo
-  //   const p =
-  //     otherParty.profilePhoto ||
-  //     otherParty.avatarUrl ||
-  //     otherParty.avatar ||
-  //     otherParty.profilePic ||
-  //     otherParty.photo ||
-  //     otherParty.image ||
-  //     otherParty.picture ||
-  //     null;
-  //   if (!p) return null;
-  //   // p can be a Cloudinary object { secure_url, url } or a plain string
-  //   const raw = (typeof p === 'object')
-  //     ? (p.secure_url || p.url || null)
-  //     : p;
-  //   if (!raw || typeof raw !== 'string') return null;
-  //   if (raw.includes('ui-avatars.com') || raw.includes('dicebear') || raw.includes('gravatar')) return null;
-  //   if (raw.startsWith('http')) return raw;
-  //   if (raw.startsWith('/')) return `${API_BASE_URL}${raw}`;
-  //   return null;
-  // };
 
-  // WhatsApp-style: the last saved list shows at once; refreshes run quietly
-  // and the loader only appears when there is nothing to show yet.
   const hasRowsRef = useRef(false);
   useEffect(() => { hasRowsRef.current = users.length > 0; }, [users]);
   useEffect(() => {

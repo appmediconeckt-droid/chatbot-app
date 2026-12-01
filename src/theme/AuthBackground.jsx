@@ -2,30 +2,20 @@ import React from 'react';
 import { View, StatusBar, StyleSheet, useWindowDimensions } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 
-/**
- * Soft "mesh gradient" backdrop for the auth screens.
- *
- * Drawn in code rather than shipped as a PNG so it scales cleanly to any phone
- * or tablet (blob size/position are derived from the live window size) with no
- * asset weight and no stretching.
- *
- * role: 'user' | 'counselor' | 'counsellor' | 'doctor' | 'both'
- *   user      → green mesh   (patient palette)
- *   counselor → blue mesh    (doctor/consultant palette)
- *   doctor    → teal/aqua mesh (clinician palette — the new Doctor role)
- *   both      → green top-left → blue bottom-right (RoleSelector)
- */
-const AuthBackground = ({ role = 'user', style, children }) => {
+const AuthBackground = ({ role = 'user', variant = 'mesh', style, children }) => {
   const { width, height } = useWindowDimensions();
   const r = String(role || '').trim().toLowerCase();
   const isDoctor = r === 'counselor' || r === 'counsellor';
   const isClinician = r === 'doctor';
   const isBoth = r === 'both';
+  const isGreenWhite = variant === 'green-white';
 
   // Blobs scale with the largest screen edge → same proportions on phone/tablet.
   const blob = Math.max(width, height) * 0.85;
 
-  const base = isBoth
+  const base = isGreenWhite
+    ? ['#DDF5E7', '#F6FCF8', '#FFFFFF']
+    : isBoth
     ? ['#EAF7F0', '#F5F7FC', '#DEE9FC']
     : isDoctor
     ? ['#FFFFFF', '#EFF4FE', '#DCE8FB']
@@ -41,11 +31,11 @@ const AuthBackground = ({ role = 'user', style, children }) => {
       <LinearGradient
         colors={base}
         start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        end={isGreenWhite ? { x: 0, y: 1 } : { x: 1, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
 
-      {isBoth ? (
+      {!isGreenWhite && (isBoth ? (
         <>
           <LinearGradient
             colors={['#B6E8D0', 'rgba(182,232,208,0)']}
@@ -116,7 +106,7 @@ const AuthBackground = ({ role = 'user', style, children }) => {
             ]}
           />
         </>
-      )}
+      ))}
 
       {children}
     </View>

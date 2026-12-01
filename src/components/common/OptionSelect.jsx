@@ -12,12 +12,12 @@
 // <OptionSelect …/> renders the field and its sheet. Forms with their own
 // field styling render the field themselves and use <OptionSelectSheet
 // visible onClose …/> for the list.
-import React, { useMemo, useState } from 'react';
-import { FlatList, Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import { FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import TextInput from '../TranslatedTextInput';
 import Text from '../TranslatedText';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { KeyboardSheetOverlay } from './KeyboardSheet';
+import AnchoredDropdown from './AnchoredDropdown';
 
 const clean = (text) => String(text ?? '').trim();
 const sameText = (a, b) => clean(a).toLowerCase() === clean(b).toLowerCase();
@@ -39,10 +39,12 @@ export const OptionSelectSheet = ({
   // Short fixed lists (e.g. consultation mode) need neither.
   searchable = true,
   allowOther = true,
+  anchorRef,
 }) => {
   const [query, setQuery] = useState('');
   const [otherOpen, setOtherOpen] = useState(false);
   const [otherText, setOtherText] = useState('');
+  const closeTimerRef = useRef(null);
 
   const selected = useMemo(() => toList(value), [value]);
   const isSelected = (name) => selected.some((item) => sameText(item, name));
@@ -58,10 +60,20 @@ export const OptionSelectSheet = ({
   const typed = q && !allRows.some((name) => sameText(name, query)) ? clean(query) : '';
 
   const close = () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
     setQuery('');
     setOtherOpen(false);
     setOtherText('');
     onClose?.();
+  };
+
+  // Keep the native modal mounted until the selection gesture has fully
+  // finished. Closing it in the same frame can forward the touch to the field
+  // underneath on Android and open the next dropdown unexpectedly.
+  const closeAfterSelection = () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(close, 120);
   };
 
   const pick = (name) => {
@@ -69,7 +81,7 @@ export const OptionSelectSheet = ({
     if (!text) return;
     if (!multiple) {
       onChange?.(text);
-      close();
+      closeAfterSelection();
       return;
     }
     onChange?.(isSelected(text) ? selected.filter((item) => !sameText(item, text)) : [...selected, text]);
@@ -92,23 +104,13 @@ export const OptionSelectSheet = ({
   };
 
   return (
-    <Modal
+    <AnchoredDropdown
       visible={Boolean(visible)}
-      transparent
-      animationType="fade"
-      presentationStyle="overFullScreen"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={close}
+      onClose={close}
+      anchorRef={anchorRef}
     >
-      <KeyboardSheetOverlay style={styles.modalOverlay}>
-        <View style={styles.modalCard}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle} numberOfLines={1}>{title}</Text>
-            <TouchableOpacity onPress={close} style={styles.closeButton} accessibilityLabel="Close">
-              <Icon name="close" size={22} color="#334155" />
-            </TouchableOpacity>
-          </View>
+      <View style={styles.dropdownContent}>
+          <Text style={styles.dropdownTitle} numberOfLines={1}>{title}</Text>
 
           {searchable && (
           <View style={[styles.searchBox, { borderColor: accentColor }]}>
@@ -126,6 +128,9 @@ export const OptionSelectSheet = ({
 
           <FlatList
             keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+            bounces={false}
+            showsVerticalScrollIndicator
             data={rows}
             keyExtractor={(item) => item}
             style={styles.list}
@@ -188,13 +193,12 @@ export const OptionSelectSheet = ({
           )}
 
           {multiple && (
-            <TouchableOpacity style={[styles.doneButton, { backgroundColor: accentColor }]} onPress={close}>
+            <TouchableOpacity style={[styles.doneButton, { backgroundColor: accentColor }]} onPress={closeAfterSelection}>
               <Text style={styles.doneText}>Done</Text>
             </TouchableOpacity>
           )}
-        </View>
-      </KeyboardSheetOverlay>
-    </Modal>
+      </View>
+    </AnchoredDropdown>
   );
 };
 
@@ -212,12 +216,20 @@ const OptionSelect = ({
   editable = true,
   searchPlaceholder,
   otherPlaceholder,
+  searchable = true,
+  allowOther = true,
+  icon,
+  iconColor = '#64748b',
+  iconStyle,
+  chevronColor,
 }) => {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
   const shown = toList(value).join(', ');
   return (
     <>
       <TouchableOpacity
+        ref={triggerRef}
         activeOpacity={0.8}
         onPress={() => setOpen(true)}
         disabled={!editable}
@@ -225,6 +237,7 @@ const OptionSelect = ({
         accessibilityRole="button"
         accessibilityLabel={shown || placeholder}
       >
+        {!!icon && <Icon name={icon} size={20} color={iconColor} style={iconStyle} />}
         <Text
           translate={shown ? false : undefined}
           numberOfLines={1}
@@ -232,7 +245,7 @@ const OptionSelect = ({
         >
           {shown || placeholder}
         </Text>
-        <Icon name="chevron-down" size={20} color={editable ? accentColor : '#cbd5e1'} />
+        <Icon name="chevron-down" size={20} color={editable ? chevronColor || accentColor : '#cbd5e1'} />
       </TouchableOpacity>
       <OptionSelectSheet
         visible={open}
@@ -245,6 +258,9 @@ const OptionSelect = ({
         accentColor={accentColor}
         searchPlaceholder={searchPlaceholder}
         otherPlaceholder={otherPlaceholder}
+        searchable={searchable}
+        allowOther={allowOther}
+        anchorRef={triggerRef}
       />
     </>
   );
@@ -263,49 +279,8 @@ const styles = StyleSheet.create({
   triggerDisabled: { opacity: 0.6 },
   triggerText: { flex: 1, minWidth: 0, fontSize: 14, color: '#1e293b' },
 
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.58)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 18,
-  },
-  modalCard: {
-    flexShrink: 1,
-    width: '100%',
-    maxWidth: 430,
-    maxHeight: '82%',
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    padding: 16,
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.2,
-    shadowRadius: 22,
-    elevation: 14,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 12,
-  },
-  modalTitle: {
-    flex: 1,
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '900',
-    color: '#0f172a',
-    includeFontPadding: false,
-  },
-  closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#f1f5f9',
-  },
+  dropdownContent: { flexShrink: 1, minHeight: 0 },
+  dropdownTitle: { marginHorizontal: 4, marginBottom: 8, color: '#64748B', fontSize: 12, fontWeight: '700' },
   searchBox: {
     height: 46,
     borderWidth: 1.5,
@@ -326,7 +301,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     includeFontPadding: false,
   },
-  list: { marginHorizontal: -4, flexGrow: 0 },
+  list: { marginHorizontal: -4, flexGrow: 0, flexShrink: 1 },
   row: {
     minHeight: 46,
     paddingHorizontal: 10,

@@ -620,6 +620,7 @@ import useLanguageRender from '../../hooks/useLanguageRender';
 import useKeyboardAwareScroll from '../../hooks/useKeyboardAwareScroll';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CountryPhoneInput from '../../components/common/CountryPhoneInput';
+import { DropdownBoundaryProvider } from '../../components/common/AnchoredDropdown';
 import {
   isValidMobileNumber,
   normalizeLocalPhoneNumber,
@@ -650,6 +651,7 @@ const UserSignup = ({ navigation, route }) => {
   const isCompact = width < 360 || height < 700;
   const [isLogin, setIsLogin] = useState(false);
   const [outerPageHeight, setOuterPageHeight] = useState(0);
+  const dropdownBoundaryRef = useRef(null);
   const insets = useSafeAreaInsets();
   const [focusedField, setFocusedField] = useState(null);
   const {
@@ -1261,7 +1263,7 @@ const UserSignup = ({ navigation, route }) => {
     return (
       <Animated.View key={`input-${name}`} style={[styles.inputField, { opacity: fieldAnims[index], transform: [{ translateY: fieldAnims[index].interpolate({ inputRange: [0, 1], outputRange: [15, 0] }) }] }]}>
         <View style={[styles.inputWrapper, isMetricField && styles.metricInputWrapper, isFocused && styles.inputWrapperFocused]}>
-          <Icon name={icon} size={20} color={isFocused ? '#00652C' : '#64748b'} style={styles.inputIcon} />
+          <Icon name={icon} size={20} color="#263238" style={styles.inputIcon} />
           <TextInput
             style={[styles.textInput, isMetricField && styles.metricTextInput]}
             value={formData[name]}
@@ -1272,7 +1274,7 @@ const UserSignup = ({ navigation, route }) => {
             }}
             onBlur={() => setFocusedField(null)}
             placeholder={placeholder}
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#8B8F8D"
             {...options}
           />
           {verifyType && !isLogin && (
@@ -1309,6 +1311,10 @@ const UserSignup = ({ navigation, route }) => {
           onChangeCountryCode={(code) => handleChange('phoneCountryCode', code)}
           focused={isFocused}
           accentColor="#00652C"
+          showIcon
+          compact
+          iconColor="#263238"
+          placeholderTextColor="#8B8F8D"
           containerStyle={styles.phoneInputWrapper}
           inputStyle={styles.phoneTextInput}
           onFocus={(event) => {
@@ -1329,7 +1335,7 @@ const UserSignup = ({ navigation, route }) => {
         onPress={() => setShowDateOfBirthPicker(true)}
         activeOpacity={0.85}
       >
-        <Icon name="calendar-month-outline" size={20} color="#64748b" style={styles.inputIcon} />
+        <Icon name="calendar-month" size={20} color="#263238" style={styles.inputIcon} />
         <Text
           style={[
             styles.datePickerText,
@@ -1338,7 +1344,6 @@ const UserSignup = ({ navigation, route }) => {
         >
           {formatDateOfBirthDisplay(formData.dateOfBirth, t('Date of Birth'))}
         </Text>
-        <Icon name="chevron-down" size={20} color="#94a3b8" />
       </TouchableOpacity>
       {showDateOfBirthPicker && (
         <DateOfBirthPicker
@@ -1375,7 +1380,7 @@ const UserSignup = ({ navigation, route }) => {
     ...styles.scrollContent,
     justifyContent: 'flex-start',
     paddingHorizontal: isCompact ? 12 : 16,
-    paddingTop: isLogin ? (isCompact ? 72 : 88) : (isCompact ? 82 : 76),
+    paddingTop: isLogin ? (isCompact ? 72 : 88) : (isCompact ? 58 : 56),
     // Signup keeps the keyboard padding inside the form scroll only; adding it
     // here too made the page taller than the screen, so the whole card could
     // be dragged up once the form reached its end.
@@ -1388,7 +1393,7 @@ const UserSignup = ({ navigation, route }) => {
       height: isLogin ? undefined : signupPanelHeight,
       paddingHorizontal: isCompact ? 16 : 22,
       paddingVertical: signupPanelPaddingY,
-      borderRadius: isCompact ? 28 : 40,
+      borderRadius: 8,
       opacity: isAnyModalVisible ? 0.2 : 1,
     },
   ];
@@ -1414,13 +1419,9 @@ const UserSignup = ({ navigation, route }) => {
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
       {/* Green mesh backdrop (patient palette) — scales to phone/tablet */}
-      <AuthBackground role="user" style={styles.gradient}>
+      <AuthBackground role="user" variant="green-white" style={styles.gradient}>
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.flex}>
-            <TouchableOpacity style={styles.backBtn} onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('RoleSelector'))}>
-              <Icon name="chevron-left" size={28} color="#0F172A" />
-            </TouchableOpacity>
-
             <ScrollView
               ref={isLogin ? scrollRef : null}
               contentContainerStyle={scrollContainerStyle}
@@ -1437,7 +1438,8 @@ const UserSignup = ({ navigation, route }) => {
               scrollEnabled={isLogin}
               pointerEvents={isAnyModalVisible ? 'none' : 'auto'}
             >
-              <Animated.View style={[panelStyle, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+              <DropdownBoundaryProvider boundaryRef={dropdownBoundaryRef}>
+              <Animated.View ref={dropdownBoundaryRef} style={[panelStyle, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
                 <View style={styles.header}>
                   <Image source={logo} style={logoStyle} resizeMode="contain" />
                   <View style={styles.brandContainer}><Text style={[styles.brandMain, { color: '#00652C' }]}>{t('Humaeli')}</Text></View>
@@ -1476,7 +1478,7 @@ const UserSignup = ({ navigation, route }) => {
                   )}
 	                  <Animated.View key="pwd-row" style={{ opacity: fieldAnims[7] }}>
 	                    <View style={[styles.inputWrapper, focusedField === 'password' && styles.inputWrapperFocused]}>
-	                      <Icon name="lock-outline" size={20} color={focusedField === 'password' ? '#00652C' : '#64748b'} style={styles.inputIcon} />
+	                      <Icon name="lock" size={20} color="#263238" style={styles.inputIcon} />
 	                      <TextInput
 	                        style={styles.textInput}
 	                        value={formData.password}
@@ -1484,11 +1486,11 @@ const UserSignup = ({ navigation, route }) => {
 	                        onFocus={(event) => { setFocusedField('password'); scrollFocusedInputIntoView(event); }}
 	                        onBlur={() => setFocusedField(null)}
 	                        placeholder={t('Password')}
-	                        placeholderTextColor="#94a3b8"
+	                        placeholderTextColor="#8B8F8D"
 	                        secureTextEntry={!showPassword}
 	                      />
 	                      <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
-	                        <Icon name={showPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#64748b" />
+	                        <Icon name={showPassword ? "eye-outline" : "eye-off-outline"} size={20} color="#263238" />
 	                      </TouchableOpacity>
 	                    </View>
 	                    {!isLogin && <Text style={styles.passwordHint}>{t(STRONG_PASSWORD_HINT)}</Text>}
@@ -1503,7 +1505,7 @@ const UserSignup = ({ navigation, route }) => {
                   {!isLogin && (
                     <Animated.View key="cpwd-row" style={{ opacity: fieldAnims[7] }}>
 	                      <View style={[styles.inputWrapper, focusedField === 'confirmPassword' && styles.inputWrapperFocused]}>
-	                        <Icon name="lock-check-outline" size={20} color={focusedField === 'confirmPassword' ? '#00652C' : '#64748b'} style={styles.inputIcon} />
+	                        <Icon name="lock-check" size={20} color="#263238" style={styles.inputIcon} />
 	                        <TextInput
 	                          style={styles.textInput}
 	                          value={formData.confirmPassword}
@@ -1511,11 +1513,11 @@ const UserSignup = ({ navigation, route }) => {
 	                          onFocus={(event) => { setFocusedField('confirmPassword'); scrollFocusedInputIntoView(event); }}
 	                          onBlur={() => setFocusedField(null)}
 	                          placeholder={t('Confirm Password')}
-	                          placeholderTextColor="#94a3b8"
+	                          placeholderTextColor="#8B8F8D"
 	                          secureTextEntry={!showConfirmPassword}
 	                        />
 	                        <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)}>
-	                          <Icon name={showConfirmPassword ? "eye-off-outline" : "eye-outline"} size={20} color="#64748b" />
+	                          <Icon name={showConfirmPassword ? "eye-outline" : "eye-off-outline"} size={20} color="#263238" />
 	                        </TouchableOpacity>
 	                      </View>
 	                      {errors.confirmPassword ? <Text style={styles.errorText}>{errors.confirmPassword}</Text> : null}
@@ -1566,6 +1568,7 @@ const UserSignup = ({ navigation, route }) => {
                   </Animated.View>
                 </ScrollView>
               </Animated.View>
+              </DropdownBoundaryProvider>
             </ScrollView>
           </View>
         </SafeAreaView>
@@ -1756,9 +1759,8 @@ const styles = StyleSheet.create({
   orb2: { bottom: -50, left: -100, backgroundColor: '#10b981' },
   safeArea: { flex: 1 },
   scrollContent: { paddingHorizontal: 20, paddingTop: 100, paddingBottom: 60, flexGrow: 1 },
-  backBtn: { position: 'absolute', top: 30, left: 20, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', zIndex: 100 },
   // Opaque on purpose: Android draws an elevation shadow under a translucent view, which showed through as a second card inside this one.
-  panel: { backgroundColor: '#FFFFFF', borderRadius: 40, paddingHorizontal: 24, paddingVertical: 28, width: '100%', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 30, elevation: 15 },
+  panel: { backgroundColor: '#FFFFFF', borderRadius: 8, paddingHorizontal: 24, paddingVertical: 28, width: '100%', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 30, elevation: 15 },
   header: { alignItems: 'center', marginBottom: 16 },
   logo: { width: 80, height: 80 },
   brandContainer: { flexDirection: 'row', marginTop: 4 },
@@ -1770,30 +1772,30 @@ const styles = StyleSheet.create({
   formPanel: { gap: 12 },
   signupFormPanel: { paddingBottom: 18 },
   inputField: { width: '100%' },
-  inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f8fafc', borderRadius: 18, paddingHorizontal: 18, height: 58, borderWidth: 1.5, borderColor: '#f1f5f9' },
-  metricInputWrapper: { height: 66, borderRadius: 20, paddingHorizontal: 20 },
-  phoneInputWrapper: { height: 58, paddingHorizontal: 18 },
-  inputWrapperFocused: { borderColor: '#00652C', backgroundColor: '#ffffff' },
-  inputIcon: { marginRight: 12 },
-  textInput: { flex: 1, color: '#1e293b', fontSize: 15, fontWeight: '600' },
-  metricTextInput: { fontSize: 15, fontWeight: '600' },
-  phoneTextInput: { fontSize: 15 },
-  datePickerText: { flex: 1, color: '#1e293b', fontSize: 15, fontWeight: '600' },
-  datePickerPlaceholder: { color: '#94a3b8' },
-  verifyBtn: { minWidth: 68, minHeight: 34, backgroundColor: '#00652C', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  inputWrapper: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F5F7F6', borderRadius: 6, paddingHorizontal: 14, height: 48, borderWidth: 1, borderColor: '#D9DEDB' },
+  metricInputWrapper: { height: 48, borderRadius: 6, paddingHorizontal: 14 },
+  phoneInputWrapper: { height: 48, paddingHorizontal: 14, borderRadius: 6, borderWidth: 1, borderColor: '#D9DEDB', backgroundColor: '#F5F7F6' },
+  inputWrapperFocused: { borderColor: '#006B2C', backgroundColor: '#F5F7F6' },
+  inputIcon: { marginRight: 10 },
+  textInput: { flex: 1, color: '#263238', fontSize: 15, fontWeight: '400' },
+  metricTextInput: { fontSize: 15, fontWeight: '400' },
+  phoneTextInput: { color: '#263238', fontSize: 15, fontWeight: '400' },
+  datePickerText: { flex: 1, color: '#263238', fontSize: 15, fontWeight: '400' },
+  datePickerPlaceholder: { color: '#8B8F8D' },
+  verifyBtn: { minWidth: 68, minHeight: 34, backgroundColor: '#00652C', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, justifyContent: 'center', alignItems: 'center' },
   verifiedBtn: { backgroundColor: 'transparent' },
   verifyBtnText: { color: '#fff', fontSize: 11, fontWeight: '800' },
   errorText: { color: '#ef4444', fontSize: 11, marginTop: 4, marginLeft: 16, fontWeight: '600' },
   passwordHint: { color: '#64748b', fontSize: 11, lineHeight: 15, marginTop: 4, marginLeft: 16, fontWeight: '600' },
   passwordChecklist: { marginLeft: 16, marginRight: 4 },
   genderRow: { flexDirection: 'row', gap: 10 },
-  genderBtn: { flex: 1, height: 44, borderRadius: 15, backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center', borderWidth: 1.5, borderColor: 'transparent' },
-  genderBtnSelected: { backgroundColor: '#f5f7ff', borderColor: '#00652C' },
+  genderBtn: { flex: 1, height: 44, borderRadius: 6, backgroundColor: '#F5F7F6', justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#D9DEDB' },
+  genderBtnSelected: { backgroundColor: '#EAF5EE', borderColor: '#00652C' },
   genderText: { fontSize: 13, fontWeight: '700', color: '#64748b' },
   genderTextSelected: { color: '#00652C' },
   forgotLink: { alignSelf: 'flex-end', marginTop: -8, marginBottom: 8 },
   forgotText: { color: '#00652C', fontSize: 12, fontWeight: '700' },
-  submitBtn: { height: 60, borderRadius: 20, backgroundColor: '#00652C', justifyContent: 'center', alignItems: 'center', shadowColor: '#00652C', shadowOpacity: 0.3, shadowRadius: 10, elevation: 8 },
+  submitBtn: { height: 56, borderRadius: 6, backgroundColor: '#00652C', justifyContent: 'center', alignItems: 'center', shadowColor: '#00652C', shadowOpacity: 0.3, shadowRadius: 10, elevation: 8 },
   submitBtnText: { color: '#fff', fontSize: 16, fontWeight: '800' },
   switchRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 10 },
   switchText: { fontSize: 14, color: '#64748b', fontWeight: '500' },

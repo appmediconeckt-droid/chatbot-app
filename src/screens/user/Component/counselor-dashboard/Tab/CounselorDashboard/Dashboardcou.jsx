@@ -18,7 +18,8 @@ import { isPatientAccountDeleted } from '../../../../../../utils/deletedAccount'
 import socketService from '../../../../../../services/socketService';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import LinearGradient from 'react-native-linear-gradient';
+import LinearGradient from 'react-native-linear-gradient';
+
 import displayLocale from '../../../../../../utils/displayLocale';
 
 
@@ -45,11 +46,7 @@ const Dashboard = () => {
 
       if (counsellorId) {
         try {
-          // /api/auth/getCounsellor/:id doesn't exist (was a typo'd route — the
-          // real path is /api/auth/counsellors/:id, and that one is filtered to
-          // only return directory-complete profiles). This is the counselor
-          // fetching their own name, so /api/auth/me is both correct and works
-          // regardless of profile-completeness.
+          
           const profileRes = await axiosInstance.get(`${API_BASE_URL}/api/auth/me`);
           const name = profileRes.data?.user?.fullName || '';
           setCounselorName(name);

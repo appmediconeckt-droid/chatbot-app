@@ -188,22 +188,10 @@ class MainActivity : ReactActivity() {
     // Full width with a centred line: a wrap-content column once took a narrow
     // child's width and cut the name down to "H".
     val fullWidth = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
-    // The brand line under the name, so the first screen says what the app is
-    // for. Same size, colour and gap as HumaeliLogoSplash's tagline.
-    val tagline = TextView(this).apply {
-      text = "Talk. Connect. Feel Supported."
-      setTextColor(Color.parseColor("#4B6B66"))
-      setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
-      letterSpacing = 0.3f / 13f
-      gravity = Gravity.CENTER_HORIZONTAL
-      maxLines = 1
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lineHeight = dp(18f)
-    }
     val texts = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER_HORIZONTAL
       addView(brand, fullWidth())
-      addView(tagline, fullWidth().apply { topMargin = dp(4f) })
     }
     // The soft halo pulsing behind the logo — same as HumaeliLogoSplash's:
     // a 210dp teal disc growing 0.95 → 1.45 while it fades in to 14% and out,

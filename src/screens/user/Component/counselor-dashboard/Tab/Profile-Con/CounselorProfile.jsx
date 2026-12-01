@@ -36,7 +36,7 @@ import useLiveCounselorRating from '../../../../../../hooks/useLiveCounselorRati
 import { isPsychiatristSpecialization } from '../../../../../../components/common/PsychiatristDirectory';
 import CountryPhoneInput from '../../../../../../components/common/CountryPhoneInput';
 import CountryStateSelect from '../../../../../../components/common/CountryStateSelect';
-import OptionSelect, { OptionSelectSheet } from '../../../../../../components/common/OptionSelect';
+import OptionSelect from '../../../../../../components/common/OptionSelect';
 import { CONSULTANT_QUALIFICATIONS, CONSULTANT_SPECIALIZATIONS } from '../../../../../../constants/professionalOptions';
 import { useToast } from '../../../../../../components/common/ToastProvider';
 import { DOCTOR } from '../../../../../../theme/palette';
@@ -347,8 +347,6 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
   const [sessionsCount, setSessionsCount] = useState(null);
   const progressAnim = useRef(new Animated.Value(0)).current;
   const [newLanguage, setNewLanguage] = useState('');
-  const [newSpecialization, setNewSpecialization] = useState('');
-  const [specializationPickerOpen, setSpecializationPickerOpen] = useState(false);
   const [newConsultationMode, setNewConsultationMode] = useState('');
   const [showDateOfBirthPicker, setShowDateOfBirthPicker] = useState(false);
   const [newCertification, setNewCertification] = useState({
@@ -1094,12 +1092,6 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
     setEditedData(prev => ({ ...prev, languages: prev.languages.filter(l => l !== lang) }));
   };
 
-  const handleAddSpecialization = () => {
-    if (newSpecialization.trim() && !editedData.specialization.includes(newSpecialization.trim())) {
-      setEditedData(prev => ({ ...prev, specialization: [...prev.specialization, newSpecialization.trim()] }));
-      setNewSpecialization('');
-    }
-  };
 
   const handleRemoveSpecialization = (spec) => {
     setEditedData(prev => ({ ...prev, specialization: prev.specialization.filter(s => s !== spec) }));
@@ -1441,7 +1433,6 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
   const handleCancel = () => {
     setEditedData(counselor);
     setNewLanguage('');
-    setNewSpecialization('');
     setNewConsultationMode('');
     setShowDateOfBirthPicker(false);
     setCertDatePickerField(null);
@@ -1951,24 +1942,17 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
               <>
                 {/* A dropdown of specializations (several can be ticked), with
                     "Other" for one that isn't listed. */}
-                <TouchableOpacity
-                  onPress={() => setSpecializationPickerOpen(true)}
-                  // Gap under the added chips so the box doesn't touch them.
-                  style={[styles.input, styles.selectTrigger, editedData.specialization?.length > 0 && styles.selectTriggerSpaced]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.selectTriggerText} numberOfLines={1}>{t('Select specialization')}</Text>
-                  <Icon name="expand-more" size={20} color="#94A3B8" />
-                </TouchableOpacity>
-                <OptionSelectSheet
-                  visible={specializationPickerOpen}
-                  onClose={() => setSpecializationPickerOpen(false)}
+                <OptionSelect
                   title={t('Specialization')}
+                  placeholder={t('Select specialization')}
                   options={CONSULTANT_SPECIALIZATIONS}
                   value={editedData.specialization}
                   onChange={(list) => setEditedData((prev) => ({ ...prev, specialization: list }))}
                   multiple
                   accentColor={DOCTOR.primary}
+                  style={[styles.input, styles.selectTrigger, editedData.specialization?.length > 0 && styles.selectTriggerSpaced]}
+                  textStyle={styles.selectTriggerText}
+                  chevronColor="#94A3B8"
                 />
               </>
             )}

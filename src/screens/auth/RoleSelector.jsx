@@ -19,9 +19,9 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { BRAND, PATIENT, DOCTOR, CLINICIAN } from '../../theme/palette';
+import { PATIENT, DOCTOR, CLINICIAN } from '../../theme/palette';
 import AuthBackground from '../../theme/AuthBackground';
-import logo from '../../image/HumaeliIcon.png';
+import roleSelectorLogo from '../../image/HumaeliRoleSelector.png';
 import useLanguageRender from '../../hooks/useLanguageRender';
 
 const RoleSelector = () => {
@@ -39,7 +39,8 @@ const RoleSelector = () => {
   const R = {
     panelMaxW: isTablet ? 460 : 420,
     panelPadH: isTablet ? 30 : 22,
-    panelPadTop: isShort ? 16 : isTablet ? 26 : 22,
+    panelPadTop: isShort ? 20 : isTablet ? 32 : 28,
+    brandLogo: isTablet ? 210 : isShort ? 155 : 175,
     shield: isTablet ? 54 : 44,
     spark: isTablet ? 21 : 17,
     portal: isTablet ? 13.5 : 12,
@@ -47,7 +48,7 @@ const RoleSelector = () => {
     roleIconGlyph: isTablet ? 26 : 22,
     roleName: isTablet ? 18 : 16,
     roleSub: isTablet ? 13 : 11.5,
-    cardPadV: isTablet ? 17 : 14,
+    cardPadV: isTablet ? 18 : isShort ? 12 : 15,
   };
 
   // Animation values
@@ -185,7 +186,7 @@ const RoleSelector = () => {
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
       
       {/* Soft mesh: green (top-left) → blue (bottom-right) — both portals */}
-      <AuthBackground role="both" style={styles.gradient}>
+      <AuthBackground role="both" variant="green-white" style={styles.gradient}>
         <SafeAreaView style={styles.safeArea}>
           {/* Scrolls only when the panel can't fit (tablet / short screens);
               otherwise flexGrow+center keeps it vertically centred. Without
@@ -207,18 +208,27 @@ const RoleSelector = () => {
               },
             ]}
           >
-            {/* Header mirrors the Login card: mark, bold title, light subtitle.
-                Uses the tree-only icon so the "Humaeli" wordmark inside the full
-                logo doesn't repeat the title text below it. */}
-            <View style={{ marginBottom: -6, alignItems: 'center' }}>
+            {/* Combined Humaeli logo supplied for the role selector. */}
+            <View
+              style={[
+                styles.brandImageWrap,
+                { width: R.brandLogo, height: R.brandLogo * 0.34 },
+              ]}
+            >
               <Image
-                source={logo}
-                style={{ width: 80, height: 80, resizeMode: 'contain' }}
+                source={roleSelectorLogo}
+                resizeMode="contain"
+                style={[
+                  styles.brandImage,
+                  {
+                    width: R.brandLogo,
+                    height: R.brandLogo,
+                    top: -R.brandLogo * 0.33,
+                  },
+                ]}
               />
             </View>
 
-            {/* Brand name, as on Login: never translated. */}
-            <Text translate="never" style={styles.brandTitle}>Humaeli</Text>
             <Text style={styles.tagline}>{t('Create Your Account')}</Text>
 
             <View style={styles.portalRow}>
@@ -412,14 +422,14 @@ const styles = StyleSheet.create({
     // Solid white — a translucent panel let the mesh tint it, so the pure-white
     // inner cards read as a second colour inside the card.
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    paddingBottom: 24,
+    borderRadius: 8,
+    paddingBottom: 28,
     alignItems: 'center',
     shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 18 },
-    shadowOpacity: 0.12,
-    shadowRadius: 32,
-    elevation: 12,
+    shadowOffset: { width: 0, height: 9 },
+    shadowOpacity: 0.08,
+    shadowRadius: 20,
+    elevation: 6,
   },
   logoOuter: {
     alignItems: 'center',
@@ -439,18 +449,15 @@ const styles = StyleSheet.create({
   logoSpark: {
     position: 'absolute',
   },
-  // Both copied from Login's title/subtitle so the two headers read as one
-  // design. Fixed sizes on purpose - the responsive R.brand/R.tagline values
-  // are what made this header look different from Login's.
-  // Same brand name and subtitle as the Login card.
-  brandTitle: {
-    fontSize: 26,
-    lineHeight: 30,
-    fontWeight: '800',
-    color: BRAND.primary,
-    marginBottom: 4,
-    letterSpacing: 0.2,
-    includeFontPadding: false,
+  brandImageWrap: {
+    alignItems: 'center',
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  brandImage: {
+    position: 'absolute',
+    left: 0,
+    alignSelf: 'center',
   },
   tagline: {
     fontSize: 13.5,
@@ -463,8 +470,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginTop: 20,
-    marginBottom: 2,
+    marginTop: 12,
+    marginBottom: 4,
   },
   portalRule: {
     width: 26,
@@ -485,19 +492,19 @@ const styles = StyleSheet.create({
   },
   stack: {
     width: '100%',
-    gap: 12,
-    marginTop: 14,
+    gap: 14,
+    marginTop: 16,
   },
   roleCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderWidth: 1.2,
     borderColor: '#ECEFF5',
     paddingVertical: 14,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.07,

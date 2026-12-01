@@ -28,7 +28,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import socketService from '../../services/socketService';
 import { BRAND, BRAND_GRADIENT } from '../../theme/palette';
 import AuthBackground from '../../theme/AuthBackground';
-import logo from '../../image/HumaeliIcon.png';
+import roleSelectorLogo from '../../image/HumaeliRoleSelector.png';
 import useLanguageRender from '../../hooks/useLanguageRender';
 import useKeyboardAwareScroll from '../../hooks/useKeyboardAwareScroll';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -261,13 +261,6 @@ const Login = ({ navigation, route }) => {
       enterAuthenticatedRoute(navigation, 'LocationGate', { destination });
     }, delay);
   };
-
-  // Login can be the only screen in the stack (reached via replace/reset);
-  // then back should go to Landing, not exit the app.
-  const goBackOrLanding = useCallback(() => {
-    if (navigation.canGoBack()) navigation.goBack();
-    else navigation.replace('Landing');
-  }, [navigation]);
 
   useFocusEffect(
     useCallback(() => {
@@ -779,31 +772,15 @@ const Login = ({ navigation, route }) => {
   const loginCardMaxHeight = Math.max(280, windowHeight - loginCardPadV * 2);
   // Same width cap as RoleSelector's panel.
   const loginCardStyle = [styles.loginCard, { maxWidth: isTablet ? 460 : 420 }];
-  // Icon-only mark (square), not the full wordmark — matches the layout the
-  // per-role signup screens already use for their inline login view.
-  const logoStyle = [
-    styles.logoImage,
-    {
-      width: isCompact ? 62 : 72,
-      height: isCompact ? 62 : 72,
-      // Kept tight so the "Humaeli" name sits right under the mark.
-      marginBottom: isCompact ? 0 : 2,
-    },
-  ];
+  // Match RoleSelector's responsive combined logo exactly.
+  const brandLogo = isTablet ? 210 : isCompact ? 155 : 175;
 
   // Teal/aqua mesh throughout — the closest existing AuthBackground mode to
   // the real logo gradient, and used unconditionally now that Login is one
   // common brand-colored screen rather than something styled per role.
   return (
-    <AuthBackground role="doctor">
+    <AuthBackground role="doctor" variant="green-white">
     <View style={[styles.container, { backgroundColor: 'transparent' }]}>
-      <TouchableOpacity
-        style={[styles.backBtn, { top: Math.max(insets.top, 12) + 6 }]}
-        onPress={goBackOrLanding}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-      >
-        <Ionicons name="chevron-back" size={24} color="#0F172A" />
-      </TouchableOpacity>
       {/* Language — before signing in the choice is saved app-wide; each
           dashboard then applies the account's own saved language, if any. */}
       <View style={[styles.langWrap, { top: Math.max(insets.top, 12) + 6 }]}>
@@ -827,17 +804,35 @@ const Login = ({ navigation, route }) => {
               the whole form, so the inputs stay crisp and readable against
               the colored mesh background. */}
           <View style={[styles.formCard, { maxHeight: loginCardMaxHeight }]}>
-            {/* Header — logo, brand name and tagline, always full-size and
+            {/* Header — combined logo and subtitle, always full-size and
                 visible. Keyboard avoidance below only ever scrolls the
                 focused input into view, so this never needs to shrink or
                 hide to make room, and the back button is never at risk of
                 being scrolled past. */}
             <View style={styles.headerSection}>
-              <Animated.View style={{ transform: [{ scale: logoScale }] }}>
-                <Image source={logo} style={logoStyle} resizeMode="contain" />
+              <Animated.View
+                style={[
+                  styles.brandLogoWrap,
+                  {
+                    width: brandLogo,
+                    height: brandLogo * 0.34,
+                    transform: [{ scale: logoScale }],
+                  },
+                ]}
+              >
+                <Image
+                  source={roleSelectorLogo}
+                  resizeMode="contain"
+                  style={[
+                    styles.logoImage,
+                    {
+                      width: brandLogo,
+                      height: brandLogo,
+                      top: -brandLogo * 0.33,
+                    },
+                  ]}
+                />
               </Animated.View>
-              {/* Brand name: never translated (translating it returned "_4_"-style placeholders). */}
-              <Text translate="never" style={[styles.brandName, { color: C.primary }]}>Humaeli</Text>
               <Text style={styles.subtitle}>{t('Sign in to continue')}</Text>
             </View>
             {/* Same as Signup: the header stays fixed and the form scrolls
@@ -868,17 +863,17 @@ const Login = ({ navigation, route }) => {
                 showsVerticalScrollIndicator
               >
                 {/* Email Input */}
-                <View style={[styles.inputWrapper, focusedField === 'email' && { borderColor: C.primary, shadowColor: C.primary, shadowOpacity: 0.16 }]}>
+                <View style={[styles.inputWrapper, focusedField === 'email' && { borderColor: C.primary }]}>
                   <Ionicons
-                    name="mail-outline"
-                    size={19}
-                    color={focusedField === 'email' ? C.primary : '#94a3b8'}
+                    name="mail"
+                    size={20}
+                    color="#263238"
                     style={styles.inputIcon}
                   />
                   <TextInput
                     style={styles.input}
                     placeholder={t('auth:enterEmail')}
-                    placeholderTextColor="#a1a9b8"
+                    placeholderTextColor="#8B8F8D"
                     value={email}
                     onChangeText={(text) => {
                       setEmail(text);
@@ -897,17 +892,17 @@ const Login = ({ navigation, route }) => {
                 </View>
 
                 {/* Password Input */}
-                <View ref={passwordFieldRef} collapsable={false} style={[styles.inputWrapper, styles.inputWrapperSpaced, focusedField === 'password' && { borderColor: C.primary, shadowColor: C.primary, shadowOpacity: 0.16 }]}>
+                <View ref={passwordFieldRef} collapsable={false} style={[styles.inputWrapper, styles.inputWrapperSpaced, focusedField === 'password' && { borderColor: C.primary }]}>
                   <Ionicons
-                    name="lock-closed-outline"
-                    size={19}
-                    color={focusedField === 'password' ? C.primary : '#94a3b8'}
+                    name="lock-closed"
+                    size={20}
+                    color="#263238"
                     style={styles.inputIcon}
                   />
                   <TextInput
                     style={[styles.input, styles.passwordInput]}
                     placeholder={t('auth:enterPassword')}
-                    placeholderTextColor="#a1a9b8"
+                    placeholderTextColor="#8B8F8D"
                     value={password}
                     onChangeText={(text) => {
                       setPassword(text);
@@ -932,9 +927,9 @@ const Login = ({ navigation, route }) => {
                     accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                   >
                     <Ionicons
-                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      name={showPassword ? 'eye-outline' : 'eye-off-outline'}
                       size={20}
-                      color="#94a3b8"
+                      color="#263238"
                     />
                   </TouchableOpacity>
                 </View>
@@ -1474,8 +1469,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  // Square icon-only mark — dimensions set responsively in logoStyle above.
-  logoImage: {},
+  // Crops the transparent square asset to its visible horizontal artwork.
+  brandLogoWrap: {
+    alignItems: 'center',
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  logoImage: {
+    position: 'absolute',
+    left: 0,
+    alignSelf: 'center',
+  },
   langWrap: {
     position: 'absolute',
     right: 16,
@@ -1499,26 +1503,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
   },
-  backBtn: {
-    position: 'absolute',
-    left: 16,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255,255,255,0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 100,
-  },
-  brandName: {
-    fontSize: 26,
-    lineHeight: 30,
-    fontWeight: '800',
-    marginTop: -2,
-    marginBottom: 4,
-    letterSpacing: 0.2,
-    includeFontPadding: false,
-  },
   subtitle: {
     fontSize: 13.5,
     fontWeight: '600',
@@ -1533,17 +1517,17 @@ const styles = StyleSheet.create({
   // disappeared against that background).
   formCard: {
     backgroundColor: '#ffffff',
-    borderRadius: 26,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: 'rgba(15, 23, 42, 0.06)',
     paddingHorizontal: 22,
     paddingTop: 20,
     paddingBottom: 18,
     shadowColor: '#0b1e4d',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.16,
-    shadowRadius: 22,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 7 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    elevation: 5,
   },
   // Scroll area for the form inside the card. Pulled out to the card's edges
   // (content padded back in) so input focus glows aren't clipped at the sides.
@@ -1562,31 +1546,26 @@ const styles = StyleSheet.create({
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 56,
-    borderWidth: 1.5,
-    borderColor: '#e7eaf1',
-    borderRadius: 18,
-    backgroundColor: '#f8fafc',
-    paddingLeft: 16,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0,
-    shadowRadius: 8,
-    elevation: 0,
+    minHeight: 54,
+    borderWidth: 1,
+    borderColor: '#006B2C',
+    borderRadius: 6,
+    backgroundColor: '#FFFFFF',
+    paddingLeft: 14,
   },
   inputWrapperSpaced: {
-    marginTop: 14,
+    marginTop: 12,
   },
   inputIcon: {
     marginRight: 10,
   },
   input: {
     flex: 1,
-    paddingVertical: 14,
+    paddingVertical: 13,
     paddingRight: 16,
     fontSize: 15,
-    fontWeight: '600',
-    color: '#1e293b',
+    fontWeight: '400',
+    color: '#263238',
   },
   passwordInput: {
     paddingRight: 44,
@@ -1642,7 +1621,7 @@ const styles = StyleSheet.create({
   // C.primary); the gradient fill lives on the inner LinearGradient below so
   // the rounded corners clip the gradient cleanly on both platforms.
   loginButtonWrap: {
-    borderRadius: 18,
+    borderRadius: 6,
     marginTop: 4,
     marginBottom: 14,
     shadowOffset: { width: 0, height: 10 },
@@ -1652,7 +1631,7 @@ const styles = StyleSheet.create({
   },
   loginButton: {
     minHeight: 56,
-    borderRadius: 18,
+    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },

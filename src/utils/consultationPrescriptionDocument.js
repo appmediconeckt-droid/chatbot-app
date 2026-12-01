@@ -16,10 +16,7 @@ export const documentDate = value => {
   return `${String(date.getDate()).padStart(2, '0')} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 };
 
-// The booking screen writes "Consultation: In-Clinic Visit at <clinic>.
-// Location: <address>" into the appointment notes, and some records carry that
-// text in their reason / problem too. It is booking detail, not a complaint or
-// a diagnosis, so it is stripped; nothing left means nothing to show.
+
 const clinicalText = value => {
   if (typeof value !== 'string') return '';
   const text = value

@@ -15,7 +15,10 @@ const VIDEO_BACKGROUND_COLOR = '#04181B';
 const HumaeliHeroVideo = ({
   style,
   sourceName = '',
-  fallbackSource = require('../../image/wellness_hero.png'),
+  // The Android implementation renders the bundled native video. Callers
+  // that need a non-Android poster can pass one explicitly; keeping the
+  // default empty avoids bundling a deleted legacy wellness image.
+  fallbackSource = null,
   muted = false,
   resizeMode = 'cover',
   focusX = 0.5,

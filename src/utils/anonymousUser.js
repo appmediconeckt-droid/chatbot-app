@@ -23,10 +23,6 @@ const readFirst = (source, paths) => {
   return "";
 };
 
-// Avatars picked without a background (or with white) rendered as a bare
-// cartoon on a white card, while others carry DiceBear's soft-blue circle.
-// Give every DiceBear avatar that same circle and full-size figure so they
-// all look alike.
 const DICEBEAR_BG = "b6e3f4";
 const withDicebearBackground = (url) => {
   const bg = /[?&]backgroundColor(?:%5B%5D|\[\])?=([^&]*)/i.exec(url);

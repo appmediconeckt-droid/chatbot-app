@@ -36,11 +36,7 @@ const STATUS_META = {
   refunded: { color: '#B91C1C', bg: '#FEE2E2', label: 'Refunded' },
 };
 
-// What MAX types into the amount field. String(balance) put the raw float in,
-// so a balance carrying binary noise from the earnings split (e.g.
-// 4999.999999999999) filled the box with a dozen decimals. Rounds DOWN to
-// paise: rounding up would land above the real balance and fail the
-// "Insufficient balance" check on submit.
+
 const toAmountInput = (v) => {
   const value = Math.floor((Number(v) || 0) * 100) / 100;
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -77,11 +73,6 @@ const toApiDate = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
 
-// `embedded` = rendered inside the counselor dashboard's Earnings tab, which
-// already sits below the global header (its own top safe-area inset). In that
-// case we skip the top edge here so we don't add a second inset — the gap it
-// created looked like a big empty space. As a full-screen modal it keeps top.
-// ─── Loading skeleton (mirrors the earnings layout) ──────────────────────────
 const useShimmer = () => {
   const anim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
