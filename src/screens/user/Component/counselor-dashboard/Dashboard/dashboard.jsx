@@ -75,7 +75,9 @@ import { DOCTOR, DOCTOR_GRADIENT } from "../../../../../theme/palette";
 import { toImageUri } from "../../../../../utils/imageUri";
 import { getChatRequestId, respondToChatRequest } from "../../../../../utils/chatRequestActions";
 import {
+  getCallInitiationErrorMessage,
   getNotificationOnlyCallMessage,
+  getPendingCallResponseData,
   isNotificationOnlyCallResponse,
 } from "../../../../../utils/callRequestStatus";
 import displayLocale from '../../../../../utils/displayLocale';
@@ -1257,16 +1259,20 @@ export default function CounselorDashboard() {
         );
       } catch (firstError) {
         const statusCode = firstError?.response?.status;
-        if (statusCode !== 400) {
+        const pending = getPendingCallResponseData(firstError);
+        if (pending) response = { data: pending };
+        if (!response && statusCode !== 400) {
           throw firstError;
         }
 
         // Some API versions use "counselor" spelling; retry once for compatibility.
-        response = await axios.post(
-          `${API_BASE_URL}/api/video/calls/initiate`,
-          { ...basePayload, initiatorType: "counselor" },
-          { headers }
-        );
+        if (!response) {
+          response = await axios.post(
+            `${API_BASE_URL}/api/video/calls/initiate`,
+            { ...basePayload, initiatorType: "counselor" },
+            { headers }
+          );
+        }
       }
 
       const displayName =
@@ -1328,13 +1334,7 @@ export default function CounselorDashboard() {
       }
     } catch (error) {
       console.error("Call initiation error:", error?.response?.data || error);
-      showToast(
-        error?.response?.data?.message ||
-          error?.response?.data?.error ||
-          error.message ||
-          "Failed to initiate call",
-        "error"
-      );
+      showToast(getCallInitiationErrorMessage(error, 'Failed to initiate call. Please try again.'), 'error');
     }
   };
 
@@ -2044,6 +2044,7 @@ export default function CounselorDashboard() {
       vibrate([120, 60, 120]);
       const accessToken = await AsyncStorage.getItem("accessToken");
       const refreshToken = await AsyncStorage.getItem("refreshToken");
+      await stopPushForSignedOutDevice();
       if (accessToken) {
         await axios.post(
           `${API_BASE_URL}/api/auth/logout`,
@@ -2057,7 +2058,6 @@ export default function CounselorDashboard() {
         );
       }
       // The next account must not inherit this socket (its calls would be refused).
-      await stopPushForSignedOutDevice();
       try { socketService.disconnect(); } catch { /* ignore */ }
       await clearAllExceptDevicePreferences();
       setShowLogoutConfirm(false);

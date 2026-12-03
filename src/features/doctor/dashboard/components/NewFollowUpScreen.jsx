@@ -1,11 +1,11 @@
 // Ported from MediconecktApp's NewFollowUpScreen. Create + edit form with the
 // web Follow-Up page's fields and payloads:
 //   create -> POST /api/followups  (patient from the doctor's appointments)
-//   edit   -> PATCH /api/followups/:id/reschedule
+//   edit   -> PUT /api/followups/:id (date/time update)
 // Dates are sent as YYYY-MM-DD, same as the web input. There is no time
 // field: a follow-up is for a day (an existing time is left as saved).
 import React, { useRef, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
 import DateOfBirthPicker from '../../../../components/common/DateOfBirthPicker';

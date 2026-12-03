@@ -169,7 +169,9 @@ import {
   describeCall,
 } from "../../../../../../utils/chatCallHistory";
 import {
+  getCallInitiationErrorMessage,
   getNotificationOnlyCallMessage,
+  getPendingCallResponseData,
   isNotificationOnlyCallResponse,
 } from "../../../../../../utils/callRequestStatus";
 
@@ -1385,9 +1387,16 @@ const ChatBox = () => {
 
       if (!initiatorId || !receiverId) throw new Error("Unable to start call. Missing user/consultant ID.");
 
-      const response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, {
-        initiatorId, initiatorType: "user", receiverId, receiverType: "counsellor", callType: "video",
-      }, { headers: { "Content-Type": "application/json", Authorization: token ? `Bearer ${token}` : "" } });
+      let response;
+      try {
+        response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, {
+          initiatorId, initiatorType: "user", receiverId, receiverType: "counsellor", callType: "video",
+        }, { headers: { "Content-Type": "application/json", Authorization: token ? `Bearer ${token}` : "" } });
+      } catch (error) {
+        const pending = getPendingCallResponseData(error);
+        if (!pending) throw error;
+        response = { data: pending };
+      }
 
       if (response.data && response.data.success) {
         if (isNotificationOnlyCallResponse(response.data)) {
@@ -1425,10 +1434,7 @@ const ChatBox = () => {
       }
     } catch (error) {
       console.error("Error initiating video call:", error);
-      let errorMessage = "Failed to initiate video call. ";
-      const backendMessage = error.response?.data?.message || error.response?.data?.error;
-      errorMessage += backendMessage || error.message || "Please check your connection and try again.";
-      setCallError(errorMessage);
+      setCallError(getCallInitiationErrorMessage(error, 'Failed to initiate video call. Please try again.'));
     } finally {
       setIsInitiatingCall(false);
     }
@@ -1450,9 +1456,16 @@ const ChatBox = () => {
 
       if (!initiatorId || !receiverId) throw new Error("Unable to start call. Missing user/consultant ID.");
 
-      const response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, {
-        initiatorId, initiatorType: "user", receiverId, receiverType: "counsellor", callType: "audio",
-      }, { headers: { "Content-Type": "application/json", Authorization: token ? `Bearer ${token}` : "" } });
+      let response;
+      try {
+        response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, {
+          initiatorId, initiatorType: "user", receiverId, receiverType: "counsellor", callType: "audio",
+        }, { headers: { "Content-Type": "application/json", Authorization: token ? `Bearer ${token}` : "" } });
+      } catch (error) {
+        const pending = getPendingCallResponseData(error);
+        if (!pending) throw error;
+        response = { data: pending };
+      }
 
       if (response.data && response.data.success) {
         if (isNotificationOnlyCallResponse(response.data)) {
@@ -1490,10 +1503,7 @@ const ChatBox = () => {
       }
     } catch (error) {
       console.error("Error initiating voice call:", error);
-      let errorMessage = "Failed to initiate voice call. ";
-      const backendMessage = error.response?.data?.message || error.response?.data?.error;
-      errorMessage += backendMessage || error.message || "Please check your connection and try again.";
-      setCallError(errorMessage);
+      setCallError(getCallInitiationErrorMessage(error, 'Failed to initiate voice call. Please try again.'));
     } finally {
       setIsInitiatingCall(false);
     }

@@ -4,7 +4,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import axiosInstance from '../../../../axiosConfig';
 import { socketService } from '../../../../services/socketService';
 import { pickFirst } from './doctorAppointments';
-import { getNotificationOnlyCallMessage, isNotificationOnlyCallResponse } from '../../../../utils/callRequestStatus';
+import {
+  getNotificationOnlyCallMessage,
+  getCallInitiationErrorMessage,
+  getPendingCallResponseData,
+  isNotificationOnlyCallResponse,
+} from '../../../../utils/callRequestStatus';
 
 const CALLER_TYPE = 'counsellor';
 
@@ -43,10 +48,14 @@ export async function startDirectCall({ patientId, patientName, mode }) {
     }, { timeout: 20000 }));
   } catch (error) {
     
-    const pending = error?.response?.data;
-    if (pending?.callId && pending.status === 'pending') data = { ...pending, success: true };
+    const pending = getPendingCallResponseData(error);
+    if (pending) data = pending;
     else if (['ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)) throw new Error('The call server did not respond in time. Please retry.');
-    else throw error;
+    else {
+      const message = getCallInitiationErrorMessage(error);
+      if (message !== error?.message) throw new Error(message);
+      throw error;
+    }
   }
   if (!data || data.success === false) throw new Error(data?.error || data?.message || 'Call could not be started. Please retry.');
 

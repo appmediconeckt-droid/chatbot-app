@@ -10,6 +10,7 @@ const SESSION_KEYS = [
   'userData', 'userId', 'userRole', 'userType', 'userEmail',
   'counsellorId', 'counselorId',
   'isAuthenticated',
+  'authSessionAccountId', 'authSessionStartedAt', 'authSessionSigningOut',
 ];
 
 const ACCOUNT_CACHE_KEYS = [
@@ -127,6 +128,9 @@ export const forceSignOut = async ({ silent = false, reason = 'otherDevice' } = 
     // Loaded lazily: notificationService → axiosConfig → this file would loop.
     try {
       await require('../services/notificationService').stopPushForSignedOutDevice();
+    } catch (_) { /* ignore */ }
+    try {
+      require('../services/socketService').default.disconnect();
     } catch (_) { /* ignore */ }
     await clearStoredSessionAndAccountCache();
 

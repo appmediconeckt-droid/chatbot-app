@@ -574,6 +574,7 @@ export default function DoctorDashboard({ navigation, route }) {
   // even if the request fails.
   const performLogout = useCallback(async ({ skipServerLogout } = {}) => {
     try {
+      await stopPushForSignedOutDevice();
       if (!skipServerLogout) {
         const refreshToken = await AsyncStorage.getItem('refreshToken');
         await axiosInstance.post('/api/auth/logout', { refreshToken }, { timeout: 10000 });
@@ -581,7 +582,6 @@ export default function DoctorDashboard({ navigation, route }) {
     } catch (logoutError) {
       console.warn('Doctor logout request failed:', logoutError?.message);
     } finally {
-      try { await stopPushForSignedOutDevice(); } catch (e) { /* ignore */ }
       try { socketService.disconnect(); } catch (e) { /* ignore */ }
       try { await clearAccountLocalData(); } catch (e) { /* ignore */ }
       setSidebarVisible(false);

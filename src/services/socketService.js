@@ -8,6 +8,7 @@ import { API_BASE_URL } from '../axiosConfig';
 
 const CONNECTION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_ATTEMPTS = 5;
+const SESSION_HEARTBEAT_INTERVAL_MS = 45_000;
 const AUTH_FAILURE_CODES = new Set([
   'AUTH_TOKEN_EXPIRED',
   'AUTH_TOKEN_INVALID',
@@ -37,6 +38,8 @@ class SocketService {
     this._connectionPromise = null;
     this._reconnectAttempts = 0;
     this._appStateSub = null;
+    this._heartbeatTimer = null;
+    this._heartbeatInFlight = false;
     // The account the socket was opened for (its token's user).
     this._accountId = null;
     // Registered up front, not only after a first successful connect: a resume
@@ -52,6 +55,16 @@ class SocketService {
     // refuses its id for calls ("Your call connection changed. Reconnect and
     // retry."). Open a fresh socket for the signed-in account.
     const account = await this._getAccountId();
+    if (account) {
+      await AsyncStorage.removeItem('authSessionSigningOut');
+      const markedAccount = await AsyncStorage.getItem('authSessionAccountId');
+      if (markedAccount !== account) {
+        await AsyncStorage.multiSet([
+          ['authSessionAccountId', account],
+          ['authSessionStartedAt', String(Date.now())],
+        ]);
+      }
+    }
     if (this._accountId && account && account !== this._accountId) this._dropSocket();
     if (this._socket?.connected) return this._socket;
     if (this._connectionPromise) return this._connectionPromise;
@@ -69,10 +82,12 @@ class SocketService {
 
   disconnect() {
     this._teardownAppState();
+    this._stopSessionHeartbeat();
     this._dropSocket();
   }
 
   _dropSocket() {
+    this._stopSessionHeartbeat();
     if (this._socket) {
       this._socket.removeAllListeners();
       this._socket.disconnect();
@@ -178,6 +193,7 @@ class SocketService {
           this._accountId = account;
           this._setupPersistentListeners(socket);
           this._setupAppState();
+          this._startSessionHeartbeat();
           resolve(socket);
         };
 
@@ -225,6 +241,7 @@ class SocketService {
   _setupPersistentListeners(socket) {
     socket.on('disconnect', (reason) => {
       console.warn('[SocketService] Disconnected:', reason);
+      this._stopSessionHeartbeat();
       if (reason === 'io server disconnect') {
         (this._serverDisconnectListeners || []).forEach((fn) => {
           try { fn(reason); } catch (_) { /* ignore */ }
@@ -245,7 +262,55 @@ class SocketService {
     });
     socket.on('reconnect', () => {
       this._reconnectAttempts = 0;
+      this._startSessionHeartbeat();
     });
+  }
+
+  async _sendSessionHeartbeat() {
+    if (this._heartbeatInFlight) return;
+
+    const signingOut = await AsyncStorage.getItem('authSessionSigningOut');
+    const token = await this._getToken();
+    if (signingOut === 'true' || !token) return;
+
+    this._heartbeatInFlight = true;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/session-heartbeat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (response.status === 401) {
+        const body = await response.json().catch(() => ({}));
+        const { forceSignOut } = require('../utils/authSession');
+        forceSignOut({ reason: body?.code === 'TOKEN_EXPIRED' ? 'expired' : 'otherDevice' })
+          .catch((error) => console.warn('[SocketService] Heartbeat sign-out failed:', error?.message || error));
+      }
+    } catch (error) {
+      // A temporary network failure must not log out a valid user. The next
+      // interval or socket reconnect will refresh the server-side activity.
+      console.warn('[SocketService] Session heartbeat failed:', error?.message || error);
+    } finally {
+      this._heartbeatInFlight = false;
+    }
+  }
+
+  _startSessionHeartbeat() {
+    this._stopSessionHeartbeat();
+    this._sendSessionHeartbeat();
+    this._heartbeatTimer = setInterval(() => {
+      this._sendSessionHeartbeat();
+    }, SESSION_HEARTBEAT_INTERVAL_MS);
+  }
+
+  _stopSessionHeartbeat() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
+      this._heartbeatTimer = null;
+    }
   }
 
   // Reconnect when the app returns to foreground (RN equivalent of

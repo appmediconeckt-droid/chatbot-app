@@ -22,6 +22,10 @@ import usePullToRefresh from '../../../../../../hooks/usePullToRefresh';
 import RealVideoCallModal from '../CallModal/VideoCallModal';
 import RealVoiceCallModal from '../CallModal/VoiceCallModal';
 import { API_BASE_URL } from '../../../../../../axiosConfig';
+import {
+  getCallInitiationErrorMessage,
+  getPendingCallResponseData,
+} from '../../../../../../utils/callRequestStatus';
 
 const normalizeRole = (role) => {
   const normalized = String(role || '').trim().toLowerCase();
@@ -347,21 +351,28 @@ const CallHistory = () => {
           (await AsyncStorage.getItem('token')) ||
           (await AsyncStorage.getItem('accessToken'));
 
-        const response = await axios.post(
-          `${API_BASE_URL}/api/video/calls/initiate`,
-          {
-            initiatorId: currentUserId,
-            initiatorType: currentUserType,
-            receiverId,
-            receiverType: receiverType || 'counsellor',
-            callType: resolvedCallMode === 'voice' ? 'audio' : 'video',
-          },
-          {
-            headers: token
-              ? { Authorization: `Bearer ${token}` }
-              : { 'Content-Type': 'application/json' },
-          },
-        );
+        let response;
+        try {
+          response = await axios.post(
+            `${API_BASE_URL}/api/video/calls/initiate`,
+            {
+              initiatorId: currentUserId,
+              initiatorType: currentUserType,
+              receiverId,
+              receiverType: receiverType || 'counsellor',
+              callType: resolvedCallMode === 'voice' ? 'audio' : 'video',
+            },
+            {
+              headers: token
+                ? { Authorization: `Bearer ${token}` }
+                : { 'Content-Type': 'application/json' },
+            },
+          );
+        } catch (error) {
+          const pending = getPendingCallResponseData(error);
+          if (!pending) throw error;
+          response = { data: pending };
+        }
 
         if (response.data?.success === false) {
           throw new Error(
@@ -405,11 +416,7 @@ const CallHistory = () => {
         if (resolvedCallMode === 'voice') setIsVoiceModalOpen(true);
         else setIsVideoModalOpen(true);
       } catch (error) {
-        setCallError(
-          error?.response?.data?.error ||
-          error?.message ||
-          'Unable to start call. Please try again.',
-        );
+        setCallError(getCallInitiationErrorMessage(error));
       } finally {
         setStartingCallKey('');
       }

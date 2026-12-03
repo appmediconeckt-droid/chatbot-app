@@ -176,8 +176,8 @@ export const createFollowUp = (doctorId, form, selectedPatient) => axiosInstance
   notes: form.notes || selectedPatient?.issue || '',
 });
 
-export const rescheduleFollowUp = (id, followUpDate, followUpTime) => axiosInstance.patch(
-  `/api/followups/${encodeURIComponent(id)}/reschedule`,
+export const rescheduleFollowUp = (id, followUpDate, followUpTime) => axiosInstance.put(
+  `/api/followups/${encodeURIComponent(id)}`,
   {
     follow_up_date: normalizeDateInput(followUpDate),
     follow_up_time: followUpTime || undefined,

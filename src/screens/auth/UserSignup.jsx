@@ -847,7 +847,7 @@ const UserSignup = ({ navigation, route }) => {
       if (id) await AsyncStorage.setItem('userId', String(id));
     }
     sendLocationSilently('login');
-    socketService.connect().catch(() => {});
+    await socketService.connect().catch(() => {});
     return true;
   };
 

@@ -92,7 +92,7 @@ const persistDoctorSession = async (data, email) => {
     await AsyncStorage.setItem('doctorMockProfile', JSON.stringify(user));
   }
   await AsyncStorage.setItem('doctorMockSession', 'true');
-  socketService.connect().catch(() => {});
+  await socketService.connect().catch(() => {});
   return true;
 };
 

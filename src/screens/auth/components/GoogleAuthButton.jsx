@@ -264,7 +264,7 @@ const GoogleAuthButton = ({
     if (!gateDriven) {
       sendLocationSilently(locationEvent);
     }
-    socketService.connect().catch(() => {});
+    await socketService.connect().catch(() => {});
 
     onSuccess?.({
       isCounselor,

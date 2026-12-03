@@ -263,7 +263,7 @@ const CounselorSignup = ({ navigation, route }) => {
       }
     }
     sendLocationSilently('login');
-    socketService.connect().catch(() => {});
+    await socketService.connect().catch(() => {});
     return true;
   };
 

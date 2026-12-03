@@ -203,7 +203,7 @@ const OTPVerification = ({ navigation, route }) => {
 
         await AsyncStorage.removeItem('role');
         sendLocationSilently('login');
-        socketService.connect().catch(() => {});
+        await socketService.connect().catch(() => {});
 
         setEmail(normalizedEmail);
         setSuccess(res.data?.message || 'Login successful');

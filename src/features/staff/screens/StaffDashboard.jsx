@@ -75,12 +75,12 @@ export default function StaffDashboard({ navigation }) {
   const performLogout = useCallback(async () => {
     setLoggingOut(true);
     try {
+      await stopPushForSignedOutDevice();
       const refreshToken = await AsyncStorage.getItem('refreshToken');
       await axiosInstance.post('/api/auth/logout', { refreshToken }, { timeout: 10000 });
     } catch (logoutError) {
       console.warn('Staff logout request failed:', logoutError?.message);
     } finally {
-      try { await stopPushForSignedOutDevice(); } catch (e) { /* ignore */ }
       try { socketService.disconnect(); } catch (e) { /* ignore */ }
       try { await clearAccountLocalData(); } catch (e) { /* ignore */ }
       resetToLoginScreen(navigation);

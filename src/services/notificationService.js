@@ -7,6 +7,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axiosInstance from '../axiosConfig';
 import {
+  clearPendingIncomingCallStorage,
   isCallNotificationData,
   normalizeCallType,
   notifyIncomingCallIntent,
@@ -212,6 +213,7 @@ const getCallNotificationName = data => (
 
 const persistIncomingCallPush = async (remoteMessage, source) => {
   const data = remoteMessage?.data || remoteMessage || {};
+  if (!(await isNotificationForCurrentSession(data))) return;
   await AsyncStorage.setItem(
     PENDING_INCOMING_CALL_PUSH_KEY,
     JSON.stringify({ ...data, receivedAt: Date.now() }),
@@ -303,6 +305,7 @@ const handleNotificationPressEvent = async ({ type, detail }) => {
 
   const data = detail?.notification?.data || {};
   if (Object.keys(data).length) {
+    if (!(await isNotificationForCurrentSession(data))) return;
     // "Update available" reminder (UpdateReminderModal): straight to the store.
     if (data.type === APP_UPDATE_NOTIFICATION_TYPE && data.url) {
       Linking.openURL(data.url).catch(() => {});
@@ -358,8 +361,8 @@ export const registerBackgroundNotificationHandler = () => {
         async remoteMessage => {
           const data = remoteMessage?.data || {};
           // Logged out: no ringing, no notification for the old account.
-          if (!(await isDeviceSignedIn())) {
-            console.log('[Push] Ignored — no one is signed in on this device');
+          if (!(await isNotificationForCurrentSession(data))) {
+            console.log('[Push] Ignored — notification is not for the active account');
             return;
           }
           if (isIncomingCallNotification(data)) {
@@ -422,7 +425,7 @@ export const displaySystemNotification = async remoteMessage => {
   const AndroidLaunchActivityFlag = notificationApi?.AndroidLaunchActivityFlag || {};
   if (!notifee?.displayNotification) return;
   if (isGreetingNotification(remoteMessage)) return;
-  if (!(await isDeviceSignedIn())) return;
+  if (!(await isNotificationForCurrentSession(remoteMessage?.data || remoteMessage || {}))) return;
   // A chat message from a consultant the patient blocked (Chat → ⋮ → Block)
   // isn't shown. The block lives on this phone; see utils/chatSafety.
   // Matched by the consultant's id or the chat's id (pushes carry either).
@@ -645,12 +648,96 @@ export const isDeviceSignedIn = async () => {
   }
 };
 
+const getNotificationRecipientId = (data = {}) => firstString(
+  data.recipientId,
+  data.recipient_id,
+  data.receiverId,
+  data.receiver_id,
+  data.toUserId,
+  data.to_user_id,
+  data.receiver?._id,
+  data.receiver?.id,
+  data.data?.recipientId,
+  data.data?.recipient_id,
+  data.data?.receiverId,
+  data.data?.receiver_id,
+);
+
+// A push can already be in FCM's queue when the user logs out. Do not let that
+// old-account payload appear after another account signs in on this device.
+export const isNotificationForCurrentSession = async (data = {}) => {
+  if (!(await isDeviceSignedIn())) return false;
+  if (await AsyncStorage.getItem('authSessionSigningOut')) return false;
+
+  const [storedUserId, userDataRaw] = await Promise.all([
+    AsyncStorage.getItem('userId'),
+    AsyncStorage.getItem('userData'),
+  ]);
+  const sessionStartedAt = Number(await AsyncStorage.getItem('authSessionStartedAt')) || 0;
+  let userData = null;
+  try {
+    userData = userDataRaw ? JSON.parse(userDataRaw) : null;
+  } catch (_) {}
+
+  const currentUserId = firstString(
+    storedUserId,
+    userData?._id,
+    userData?.id,
+    userData?.user?._id,
+    userData?.user?.id,
+  );
+  const recipientId = getNotificationRecipientId(data);
+
+  const callTimestamp = firstString(
+    data.timestamp,
+    data.requestedAt,
+    data.requested_at,
+    data.createdAt,
+    data.created_at,
+  );
+  const callTime = callTimestamp ? Date.parse(callTimestamp) : NaN;
+  const callExpiry = firstString(data.expiresAt, data.expires_at);
+  const expiryTime = callExpiry ? Date.parse(callExpiry) : NaN;
+  if (
+    isCallNotificationData(data) &&
+    sessionStartedAt &&
+    ((Number.isFinite(callTime) && callTime < sessionStartedAt - 1000) ||
+      (Number.isFinite(expiryTime) && expiryTime <= sessionStartedAt))
+  ) return false;
+
+  // Older server notifications did not carry a recipient id. Keep accepting
+  // those while enforcing an exact match whenever the server provides one.
+  return !recipientId || Boolean(currentUserId && recipientId === currentUserId);
+};
+
 /** Call on logout / account delete: stops calls & notifications reaching this phone. */
 export const stopPushForSignedOutDevice = async () => {
+  try { await AsyncStorage.setItem('authSessionSigningOut', 'true'); } catch (_) {}
+  const storedToken = await AsyncStorage.getItem('fcmToken');
+  const authToken =
+    (await AsyncStorage.getItem('accessToken')) ||
+    (await AsyncStorage.getItem('token'));
+
+  if (storedToken && authToken) {
+    try {
+      await Promise.race([
+        axiosInstance.delete('/api/notifications/token', {
+          data: { token: storedToken, fcmToken: storedToken },
+          timeout: 4000,
+        }),
+        new Promise((resolve) => setTimeout(resolve, 4000)),
+      ]);
+    } catch (error) {
+      console.warn('[Push] unregister token failed:', error?.message);
+    }
+  }
+
   try { forceStopRingtone(); } catch (_) {}
   const notificationApi = getNotifeeApi();
   const notifee = notificationApi?.default || notificationApi;
   try { await notifee?.cancelAllNotifications?.(); } catch (_) {}
+  try { await clearPendingIncomingCallStorage(); } catch (_) {}
+  try { await AsyncStorage.removeItem(PENDING_NOTIFICATION_OPEN_KEY); } catch (_) {}
   const api = getFirebaseMessagingApi();
   const messaging = getMessagingInstance();
   if (api?.deleteToken && messaging) {
@@ -800,8 +887,8 @@ export const listenForForegroundNotifications = () => {
     );
 
     const data = remoteMessage?.data || {};
-    if (!(await isDeviceSignedIn())) {
-      console.log('[Push] Ignored — no one is signed in on this device');
+    if (!(await isNotificationForCurrentSession(data))) {
+      console.log('[Push] Ignored — notification is not for the active account');
       return;
     }
     if (isIncomingCallNotification(data)) {
@@ -869,6 +956,7 @@ export const displayDownloadNotification = async ({ fileName, openPath, mimeType
 };
 
 export const displayMissedCallNotification = async (callData = {}, reason = 'missed') => {
+  if (!(await isNotificationForCurrentSession(callData?.data || callData))) return;
   const notificationApi = getNotifeeApi();
   const notifee = notificationApi?.default || notificationApi;
   const AndroidImportance = notificationApi?.AndroidImportance || {};
@@ -1086,6 +1174,7 @@ export const handleNotificationNavigation = async (
   if (!data) {
     return;
   }
+  if (!(await isNotificationForCurrentSession(data))) return;
 
   // Tapped while the app was closed (opened via the pending/initial path).
   if (data.type === APP_UPDATE_NOTIFICATION_TYPE && data.url) {

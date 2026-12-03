@@ -234,6 +234,26 @@ const Login = ({ navigation, route }) => {
     return `This account is registered as ${article} ${actualLabel}. Please sign in as ${actualLabel}.`;
   };
 
+  const isOneDeviceConflict = (error) => {
+    const data = error?.response?.data || {};
+    const message = String(data?.message || data?.msg || data?.error || '').toLowerCase();
+    const needLogout = data?.needLogout === true || String(data?.needLogout).toLowerCase() === 'true';
+    const conflictCode = String(data?.code || '').toLowerCase();
+
+    return Boolean(
+      error?.isOneDeviceConflict ||
+      (error?.response?.status === 409 && (
+        needLogout ||
+        conflictCode === 'session_active' ||
+        conflictCode === 'one_device_conflict' ||
+        message.includes('already login') ||
+        message.includes('already logged in') ||
+        message.includes('active session') ||
+        message.includes('logged in on another device')
+      ))
+    );
+  };
+
   const showLoginError = (message, title = 'Login failed', duration = 8000) => {
     const safeMessage = String(message || 'Login failed').trim() || 'Login failed';
     setErrorMessage(safeMessage);
@@ -355,7 +375,10 @@ const Login = ({ navigation, route }) => {
           }
           // Signed in elsewhere: remember which role the server accepted so
           // the logout-other-devices / OTP step sends that role, not 'user'.
-          if (error?.response?.status === 409) confirmedRoleRef.current = candidateRole;
+          if (error?.response?.status === 409) {
+            confirmedRoleRef.current = candidateRole;
+            error.isOneDeviceConflict = true;
+          }
           const isLastAttempt = index === Math.max(roleCandidates.length, 1) - 1;
           if (!isRoleMismatch || isLastAttempt) {
             throw error;
@@ -417,7 +440,7 @@ const Login = ({ navigation, route }) => {
       setToastRole(normalizedUserRole);
       showToast({ type: 'success', title: t('auth:login'), message: t('common:success'), role: normalizedUserRole });
 
-      socketService.connect().catch(() => {});
+      await socketService.connect().catch(() => {});
       syncPushNotificationToken().catch(error => {
         console.warn('[Push] Token sync after login failed:', error?.message || error);
       });
@@ -427,10 +450,7 @@ const Login = ({ navigation, route }) => {
       await continueAfterAuth(normalizedUserRole);
     } catch (err) {
       // CRITICAL: Check for both conditions exactly like web version
-      if (
-        err?.isOneDeviceConflict ||
-        (err?.response?.status === 409 && err?.response?.data?.needLogout)
-      ) {
+      if (isOneDeviceConflict(err)) {
         setShowConflictModal(true);
         setOtpSent(false);
         setOtp('');
@@ -577,7 +597,7 @@ const Login = ({ navigation, route }) => {
       closeConflictModal();
       setSuccessMessage('OTP verified! Redirecting...');
 
-      socketService.connect().catch(() => {});
+      await socketService.connect().catch(() => {});
       syncPushNotificationToken().catch(error => {
         console.warn('[Push] Token sync after OTP login failed:', error?.message || error);
       });

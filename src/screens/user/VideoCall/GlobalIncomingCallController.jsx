@@ -37,7 +37,11 @@ import {
   setGlobalCallUiActive,
   subscribeToIncomingCallIntents,
 } from '../../../services/callNotificationBridge';
-import { displayMissedCallNotification, isDeviceSignedIn } from '../../../services/notificationService';
+import {
+  displayMissedCallNotification,
+  isDeviceSignedIn,
+  isNotificationForCurrentSession,
+} from '../../../services/notificationService';
 
 const emptyIncomingCall = {
   callId: '',
@@ -426,6 +430,7 @@ const GlobalIncomingCallController = ({ exitOnDismiss = false }) => {
     if (handledCallIdsRef.current.has(String(intent.callId))) return;
     // A call saved from a push before logout never rings a signed-out phone.
     if (!(await isDeviceSignedIn())) return;
+    if (!(await isNotificationForCurrentSession(intent.data || intent))) return;
     if (handledCallIdsRef.current.has(String(intent.callId))) return;
     if (showIncoming || isVideoOpen || isVoiceOpen) return;
     if (!claimIncomingCallPresentation(intent.callId)) return;
@@ -463,19 +468,20 @@ const GlobalIncomingCallController = ({ exitOnDismiss = false }) => {
 
     const setupSocketIncomingCalls = async () => {
       try {
-        const session = await getStoredSession();
         unsubscribeSocket = await socketService.on('incoming_call_request', (payload = {}) => {
-          if (!active) return;
-          const initiatorId = getPartyId(payload.initiator) || payload.fromId;
-          const receiverId = getPartyId(payload.receiver) || payload.receiverId || payload.toId;
-          if (
-            session.currentUserId &&
-            (
-              (receiverId && String(receiverId) !== String(session.currentUserId)) ||
-              (!receiverId && initiatorId && String(initiatorId) === String(session.currentUserId))
-            )
-          ) return;
-          handleIntent({
+          (async () => {
+            if (!active || !(await isDeviceSignedIn())) return;
+            const session = await getStoredSession();
+            const initiatorId = getPartyId(payload.initiator) || payload.fromId;
+            const receiverId = getPartyId(payload.receiver) || payload.receiverId || payload.toId;
+            if (
+              session.currentUserId &&
+              (
+                (receiverId && String(receiverId) !== String(session.currentUserId)) ||
+                (!receiverId && initiatorId && String(initiatorId) === String(session.currentUserId))
+              )
+            ) return;
+            const intent = {
             source: 'socket',
             receivedAt: Date.now(),
             data: payload,
@@ -508,6 +514,11 @@ const GlobalIncomingCallController = ({ exitOnDismiss = false }) => {
             receiver: payload.receiver || null,
             requestedAt: payload.requestedAt || payload.timestamp || null,
             expiresAt: payload.expiresAt || null,
+            };
+            if (!(await isNotificationForCurrentSession(intent))) return;
+            handleIntent(intent);
+          })().catch((error) => {
+            console.warn('[CallNotification] socket payload ignored:', error?.message || error);
           });
         });
       } catch (error) {

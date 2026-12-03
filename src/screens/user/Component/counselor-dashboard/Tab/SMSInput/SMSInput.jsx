@@ -63,7 +63,9 @@ import {
   describeCall,
 } from '../../../../../../utils/chatCallHistory';
 import {
+  getCallInitiationErrorMessage,
   getNotificationOnlyCallMessage,
+  getPendingCallResponseData,
   isNotificationOnlyCallResponse,
 } from '../../../../../../utils/callRequestStatus';
 import { useSpeechToText } from '../../../../../../hooks/useSpeechToText';
@@ -1613,9 +1615,16 @@ const SMSInput = ({ navigation, route }) => {
         callType: "video",
         initiatorType: "counsellor",
       };
-      const response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, requestBody, {
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      });
+      let response;
+      try {
+        response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, requestBody, {
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        });
+      } catch (error) {
+        const pending = getPendingCallResponseData(error);
+        if (!pending) throw error;
+        response = { data: pending };
+      }
       if (response.data && response.data.success) {
         if (isNotificationOnlyCallResponse(response.data)) {
           const notificationMessage = getNotificationOnlyCallMessage(response.data, USER_NAME || "User");
@@ -1643,7 +1652,7 @@ const SMSInput = ({ navigation, route }) => {
         setIsVideoModalOpen(true);
       } else throw new Error(response.data?.message);
     } catch (error) {
-      setCallError(error.message || "Failed to initiate video call");
+      setCallError(getCallInitiationErrorMessage(error, 'Failed to initiate video call. Please try again.'));
     } finally {
       setIsInitiatingCall(false);
     }
@@ -1670,9 +1679,16 @@ const SMSInput = ({ navigation, route }) => {
         callType: "audio",
         initiatorType: "counsellor",
       };
-      const response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, requestBody, {
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      });
+      let response;
+      try {
+        response = await axios.post(`${API_BASE_URL}/api/video/calls/initiate`, requestBody, {
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        });
+      } catch (error) {
+        const pending = getPendingCallResponseData(error);
+        if (!pending) throw error;
+        response = { data: pending };
+      }
       if (response.data && response.data.success) {
         if (isNotificationOnlyCallResponse(response.data)) {
           const notificationMessage = getNotificationOnlyCallMessage(response.data, USER_NAME || "User");
@@ -1700,7 +1716,7 @@ const SMSInput = ({ navigation, route }) => {
         setIsVoiceModalOpen(true);
       } else throw new Error(response.data?.message);
     } catch (error) {
-      setCallError(error.message || "Failed to initiate voice call");
+      setCallError(getCallInitiationErrorMessage(error, 'Failed to initiate voice call. Please try again.'));
     } finally {
       setIsInitiatingCall(false);
     }

@@ -103,7 +103,9 @@ import HumaeliAiButton, { HumaeliAiAvatar } from "./HumaeliAiButton";
 import { useSpeechToText } from "../../../../../hooks/useSpeechToText";
 import useLiveRefresh from '../../../../../hooks/useLiveRefresh';
 import {
+  getCallInitiationErrorMessage,
   getNotificationOnlyCallMessage,
+  getPendingCallResponseData,
   isNotificationOnlyCallResponse,
 } from "../../../../../utils/callRequestStatus";
 import displayLocale from '../../../../../utils/displayLocale';
@@ -3856,11 +3858,18 @@ export default function UserDashboard() {
       };
       console.log("📞 Initiating call:", payload);
 
-      const response = await axios.post(
-        `${API_BASE_URL}/api/video/calls/initiate`,
-        payload,
-        { headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } }
-      );
+      let response;
+      try {
+        response = await axios.post(
+          `${API_BASE_URL}/api/video/calls/initiate`,
+          payload,
+          { headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` } }
+        );
+      } catch (error) {
+        const pending = getPendingCallResponseData(error);
+        if (!pending) throw error;
+        response = { data: pending };
+      }
 
       // Backends vary: some return { success, callData }, others return the
       // call object directly. Treat any 2xx with call data as success.
@@ -3889,12 +3898,8 @@ export default function UserDashboard() {
       }
     } catch (error) {
       // Surface the real reason instead of a generic message.
-      const serverMsg =
-        error?.response?.data?.message ||
-        error?.response?.data?.error ||
-        error?.message;
       console.error(`${failLabel} error:`, error?.response?.status, error?.response?.data || error);
-      Alert.alert("Error", serverMsg ? `${failLabel}: ${serverMsg}` : failLabel);
+      Alert.alert('Call unavailable', getCallInitiationErrorMessage(error, `${failLabel}. Please try again.`));
     }
   };
 
@@ -4216,6 +4221,7 @@ export default function UserDashboard() {
     setLoggingOut(true);
     try {
       const refreshToken = await AsyncStorage.getItem("refreshToken");
+      await stopPushForSignedOutDevice();
       try {
         await axiosInstance.post('/api/auth/logout', { refreshToken });
       } catch (apiError) {
@@ -4224,7 +4230,6 @@ export default function UserDashboard() {
 
       // Close this account's socket, as the doctor and staff logouts do: the
       // next account must not inherit it (its calls would be refused).
-      await stopPushForSignedOutDevice();
       try { socketService.disconnect(); } catch { /* ignore */ }
       await clearAllExceptDevicePreferences();
       setShowLogoutConfirm(false);
