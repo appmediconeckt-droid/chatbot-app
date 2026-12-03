@@ -49,6 +49,7 @@ const RoleSelector = () => {
     roleName: isTablet ? 18 : 16,
     roleSub: isTablet ? 13 : 11.5,
     cardPadV: isTablet ? 18 : isShort ? 12 : 15,
+    panelOffsetX: isTablet ? 0 : -4,
   };
 
   // Animation values
@@ -204,7 +205,11 @@ const RoleSelector = () => {
                 paddingHorizontal: R.panelPadH,
                 paddingTop: R.panelPadTop,
                 opacity: fadeAnim,
-                transform: [{ translateY: slideAnim }, { scale: logoScale }],
+                transform: [
+                  { translateX: R.panelOffsetX },
+                  { translateY: slideAnim },
+                  { scale: logoScale },
+                ],
               },
             ]}
           >
@@ -229,7 +234,7 @@ const RoleSelector = () => {
               />
             </View>
 
-            <Text style={styles.tagline}>{t('Create Your Account')}</Text>
+            <Text style={styles.accountTitle}>{t('Create Your Account')}</Text>
 
             <View style={styles.portalRow}>
               <View style={styles.portalRule} />
@@ -265,7 +270,12 @@ const RoleSelector = () => {
                       { width: R.roleIcon, height: R.roleIcon, borderRadius: R.roleIcon / 2, shadowColor: PATIENT.primary },
                     ]}
                   >
-                    <Icon name="account-group" size={R.roleIconGlyph} color="#ffffff" />
+                    <Icon
+                      name="account-group"
+                      size={R.roleIconGlyph}
+                      color="#ffffff"
+                      style={[styles.roleIconGlyph, { lineHeight: R.roleIconGlyph }]}
+                    />
                   </LinearGradient>
                   <View style={styles.roleTextWrap}>
                     <Text style={[styles.roleName, { fontSize: R.roleName }]}>{t('User')}</Text>
@@ -307,7 +317,12 @@ const RoleSelector = () => {
                       { width: R.roleIcon, height: R.roleIcon, borderRadius: R.roleIcon / 2, shadowColor: DOCTOR.primary },
                     ]}
                   >
-                    <Icon name="briefcase-variant" size={R.roleIconGlyph} color="#ffffff" />
+                    <Icon
+                      name="briefcase-variant"
+                      size={R.roleIconGlyph}
+                      color="#ffffff"
+                      style={[styles.roleIconGlyph, { lineHeight: R.roleIconGlyph }]}
+                    />
                   </LinearGradient>
                   <View style={styles.roleTextWrap}>
                     <Text style={[styles.roleName, { fontSize: R.roleName }]}>{t('Consultant')}</Text>
@@ -349,7 +364,12 @@ const RoleSelector = () => {
                       { width: R.roleIcon, height: R.roleIcon, borderRadius: R.roleIcon / 2, shadowColor: CLINICIAN.primary },
                     ]}
                   >
-                    <Icon name="stethoscope" size={R.roleIconGlyph} color="#ffffff" />
+                    <Icon
+                      name="stethoscope"
+                      size={R.roleIconGlyph}
+                      color="#ffffff"
+                      style={[styles.roleIconGlyph, { lineHeight: R.roleIconGlyph }]}
+                    />
                   </LinearGradient>
                   <View style={styles.roleTextWrap}>
                     <Text style={[styles.roleName, { fontSize: R.roleName }]}>{t('Doctor')}</Text>
@@ -459,7 +479,8 @@ const styles = StyleSheet.create({
     left: 0,
     alignSelf: 'center',
   },
-  tagline: {
+  accountTitle: {
+    width: '100%',
     fontSize: 13.5,
     fontWeight: '600',
     color: '#5b6472',
@@ -519,6 +540,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.38,
     shadowRadius: 9,
     elevation: 6,
+  },
+  roleIconGlyph: {
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   roleTextWrap: {
     flex: 1,

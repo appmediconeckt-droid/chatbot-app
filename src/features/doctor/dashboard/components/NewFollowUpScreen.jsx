@@ -1,7 +1,7 @@
 // Ported from MediconecktApp's NewFollowUpScreen. Create + edit form with the
 // web Follow-Up page's fields and payloads:
 //   create -> POST /api/followups  (patient from the doctor's appointments)
-//   edit   -> PUT  /api/followups/:id
+//   edit   -> PATCH /api/followups/:id/reschedule
 // Dates are sent as YYYY-MM-DD, same as the web input. There is no time
 // field: a follow-up is for a day (an existing time is left as saved).
 import React, { useRef, useState } from 'react';
@@ -15,7 +15,7 @@ import { createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import { formatLocalDateKey } from '../api/doctorAppointments';
-import { apiErrorMessage, createFollowUp, normalizeDateInput, updateFollowUp } from '../api/doctorFollowUps';
+import { apiErrorMessage, createFollowUp, normalizeDateInput, rescheduleFollowUp } from '../api/doctorFollowUps';
 import useKeyboardAwareScroll from '../../../../hooks/useKeyboardAwareScroll';
 import displayLocale from '../../../../utils/displayLocale';
 
@@ -24,12 +24,6 @@ const TYPES = [
   { value: 'urgent', label: 'Urgent' },
   { value: 'consultation', label: 'Consultation' },
 ];
-const STATUSES = [
-  { value: 'pending', label: 'Pending' },
-  { value: 'scheduled', label: 'Scheduled' },
-  { value: 'completed', label: 'Completed' },
-];
-
 const displayDate = (key) =>
   key ? new Date(`${key}T00:00:00`).toLocaleDateString(displayLocale('en-US'), { month: 'short', day: '2-digit', year: 'numeric' }) : '';
 const pickerDate = (key) => (key ? new Date(`${key}T00:00:00`) : new Date());
@@ -47,8 +41,8 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
   const editing = Boolean(followUp);
   const [patientId, setPatientId] = useState(followUp?.patientId || '');
   const [followUpDate, setFollowUpDate] = useState(editing ? normalizeDateInput(followUp.followUpDate) : '');
+  const [followUpTime, setFollowUpTime] = useState(followUp?.followUpTime || '');
   const [followUpType, setFollowUpType] = useState(followUp?.followUpType || 'routine');
-  const [followUpStatus, setFollowUpStatus] = useState(followUp?.followUpStatus || 'pending');
   const [notes, setNotes] = useState(followUp?.notes && followUp.notes !== 'N/A' ? followUp.notes : '');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [open, setOpen] = useState(null);
@@ -74,22 +68,22 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
       Alert.alert('Missing information', 'Please select patient and follow-up date');
       return;
     }
+    if (followUpTime && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(followUpTime)) {
+      Alert.alert('Invalid time', 'Enter time as HH:MM, for example 10:00.');
+      return;
+    }
     if (submitLock.current) return;
     submitLock.current = true;
     try {
       setSubmitting(true);
       if (editing) {
-        await updateFollowUp(doctor.id, followUp, {
-          followUpDate,
-          followUpType,
-          followUpStatus,
-          notes: notes || 'N/A',
-        });
+        await rescheduleFollowUp(followUp.id, followUpDate, followUpTime);
       } else {
         await createFollowUp(doctor.id, {
           patientId,
           appointmentId: selectedPatient?.appointmentId,
           followUpDate,
+          followUpTime,
           followUpType,
           notes,
         }, selectedPatient);
@@ -110,7 +104,7 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
         <Pressable onPress={onBack} style={s.backButton} hitSlop={8}>
           <AppIcon name="chevron-left" size={22} color="#1F2937" strokeWidth={2.4} />
         </Pressable>
-        <Text style={s.title}>{editing ? 'Edit Follow-up' : 'New Follow-up'}</Text>
+        <Text style={s.title}>{editing ? 'Reschedule Follow-up' : 'New Follow-up'}</Text>
       </View>
       <ScrollView ref={kbScrollRef} contentContainerStyle={[s.content, kbInset > 0 && { paddingBottom: kbInset + 24 }]} onScroll={kbOnScroll} onLayout={kbOnLayout} onFocusCapture={kbFocus} scrollEventThrottle={16} keyboardShouldPersistTaps="handled">
         <Label text="PATIENT" />
@@ -162,34 +156,39 @@ export default function NewFollowUpScreen({ doctor, patients = [], followUp, onB
             onClose={() => setShowDatePicker(false)}
           />
         )}
-        <Label text="FOLLOW-UP TYPE" />
-        <View style={s.priority}>
-          {TYPES.map((item) => (
-            <Pressable key={item.value} onPress={() => setFollowUpType(item.value)} style={[s.priorityItem, followUpType === item.value && s.priorityActive]}>
-              <Text style={[s.priorityText, followUpType === item.value && s.priorityTextActive]}>{item.label}</Text>
-            </Pressable>
-          ))}
+        <Label text="TIME (OPTIONAL)" />
+        <View style={s.inputBox}>
+          <AppIcon name="clock" size={17} color="#667085" />
+          <TextInput
+            value={followUpTime}
+            onChangeText={setFollowUpTime}
+            placeholder="10:00"
+            placeholderTextColor="#8A94A4"
+            keyboardType="numbers-and-punctuation"
+            maxLength={5}
+            style={s.input}
+          />
         </View>
-        {editing && (
+        {!editing && (
           <>
-            <Label text="STATUS" />
+            <Label text="FOLLOW-UP TYPE" />
             <View style={s.priority}>
-              {STATUSES.map((item) => (
-                <Pressable key={item.value} onPress={() => setFollowUpStatus(item.value)} style={[s.priorityItem, followUpStatus === item.value && s.priorityActive]}>
-                  <Text style={[s.priorityText, followUpStatus === item.value && s.priorityTextActive]}>{item.label}</Text>
+              {TYPES.map((item) => (
+                <Pressable key={item.value} onPress={() => setFollowUpType(item.value)} style={[s.priorityItem, followUpType === item.value && s.priorityActive]}>
+                  <Text style={[s.priorityText, followUpType === item.value && s.priorityTextActive]}>{item.label}</Text>
                 </Pressable>
               ))}
             </View>
+            <Label text="NOTES & INSTRUCTIONS" />
+            <TextInput value={notes} onChangeText={setNotes} multiline textAlignVertical="top" placeholder="Add any specific preparation instructions or clinical notes here..." placeholderTextColor="#8A94A4" style={s.notes} />
           </>
         )}
-        <Label text="NOTES & INSTRUCTIONS" />
-        <TextInput value={notes} onChangeText={setNotes} multiline textAlignVertical="top" placeholder="Add any specific preparation instructions or clinical notes here..." placeholderTextColor="#8A94A4" style={s.notes} />
       </ScrollView>
       <View style={s.footer}>
         <Pressable onPress={save} style={s.createWrap} disabled={submitting}>
           <LinearGradient colors={CLINICIAN_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.create}>
             <AppIcon name="calendar" size={16} color="#FFF" />
-            <Text style={s.createText}>{submitting ? 'Saving...' : editing ? 'Update Follow-up' : 'Create Follow-up'}</Text>
+            <Text style={s.createText}>{submitting ? 'Saving...' : editing ? 'Reschedule Follow-up' : 'Create Follow-up'}</Text>
           </LinearGradient>
         </Pressable>
       </View>

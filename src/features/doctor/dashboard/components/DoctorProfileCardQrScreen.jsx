@@ -1,18 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, Share, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, NativeModules, Platform, Pressable, ScrollView, Share, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import RNFS from 'react-native-fs';
 import saveQrImage from '../../../../utils/saveQrImage';
 import Text from '../../../../components/TranslatedText';
 import AppIcon from '../icons/AppIcon';
+import QrCardPreview from './QrCardPreview';
+import ShareTargetSheet from './ShareTargetSheet';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { createDoctorStyles } from '../theme';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import axiosInstance from '../../../../axiosConfig';
 import { PUBLIC_WEB_APP_URL } from '../../../../config';
-import { getStoredDoctorUser, pickFirst } from '../api/doctorAppointments';
+import { getDoctorInitials, getDoctorPhotoUrl, getStoredDoctorUser, pickFirst } from '../api/doctorAppointments';
 import { formatPhoneNumber } from '../../../../utils/countryCodes';
-
-const HUMAELI_LOGO = require('../../../../image/HumaeliIcon.png');
 
 const publicUrl = (url) => {
   const value = String(url || '');
@@ -36,7 +37,14 @@ const toPublicProfile = (data = {}, fallback = {}) => {
     phone: formatPhoneNumber(read('contact_number', 'phoneNumber', 'phone_number', 'phone', 'mobile', 'contactNumber'), read('phoneCountryCode')),
     qualification: read('qualification', 'medical_degree'),
     clinic: read('clinic_name', 'primary_hospital', 'hospital_name'),
+    photoUrl: getDoctorPhotoUrl(src) || getDoctorPhotoUrl(fallback),
   };
+};
+
+const PROFILE_QR_CARD_TEXT = {
+  caption: 'Scan to view this doctor profile',
+  hint: 'Open your phone camera or any QR scanner and point it at the code.',
+  footer: 'Doctor profile · Powered by Humaeli',
 };
 
 export default function DoctorProfileCardQrScreen({ onBack }) {
@@ -47,11 +55,14 @@ export default function DoctorProfileCardQrScreen({ onBack }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [qrError, setQrError] = useState(false);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [shareSheet, setShareSheet] = useState({ visible: false, loading: false, targets: [] });
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     setQrError(false);
+    setPhotoFailed(false);
     try {
       const stored = (await getStoredDoctorUser()) || {};
       const user = stored.user || stored.data?.user || stored;
@@ -79,13 +90,72 @@ export default function DoctorProfileCardQrScreen({ onBack }) {
     Linking.openURL(profileLink).catch(() => showToast('Could not open the profile link'));
   };
 
-  const shareProfile = () => {
+  const profileShareMessage = () => `Scan or open this link to view ${profile?.name}'s profile.\n${profileLink}`;
+
+  const shareProfileLink = () => {
     if (!profileLink) return;
-    Share.share({
-      title: profile?.name,
-      message: `Scan or open this link to view ${profile?.name}'s profile.\n${profileLink}`,
-    }).catch(() => {});
+    Share.share({ title: profile?.name, message: profileShareMessage() }).catch(() => {});
   };
+
+  const shareProfileQrTo = async (target) => {
+    if (!profileLink || !String(qrSrc || '').includes(',')) {
+      shareProfileLink();
+      return;
+    }
+    const native = NativeModules.PdfFileOpener;
+    const base64 = String(qrSrc).split(',')[1];
+    if (Platform.OS !== 'android' || !native?.shareQrCard) {
+      shareProfileLink();
+      return;
+    }
+    try {
+      const safeName = String(profile?.name || 'doctor').replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'doctor';
+      const qrPath = `${RNFS.CachesDirectoryPath}/${safeName}-profile-qr-raw.png`;
+      await RNFS.writeFile(qrPath, base64, 'base64');
+      await native.shareQrCard({
+        qrPath,
+        brand: 'Humaeli',
+        clinicName: profile?.name || 'Doctor Profile',
+        doctorName: profile?.speciality || '',
+        caption: PROFILE_QR_CARD_TEXT.caption,
+        hint: PROFILE_QR_CARD_TEXT.hint,
+        footer: PROFILE_QR_CARD_TEXT.footer,
+        gradientFrom: CLINICIAN_GRADIENT[0],
+        gradientTo: CLINICIAN_GRADIENT[1],
+        fileName: `${safeName}-profile-qr`,
+        title: 'Share profile QR',
+        message: profileShareMessage(),
+        targetPackage: target?.packageName || '',
+        targetClass: target?.className || '',
+      });
+    } catch (err) {
+      console.warn('Profile QR share error:', err?.message);
+      if (target) showToast('Could not open that app. Try another one.');
+      else shareProfileLink();
+    }
+  };
+
+  const shareProfile = async () => {
+    if (!profileLink) return;
+    const native = NativeModules.PdfFileOpener;
+    if (Platform.OS !== 'android' || !native?.getShareTargets || !String(qrSrc || '').includes(',')) {
+      shareProfileQrTo(null);
+      return;
+    }
+    setShareSheet({ visible: true, loading: true, targets: [] });
+    try {
+      const targets = await native.getShareTargets('image/png');
+      setShareSheet({ visible: true, loading: false, targets: Array.isArray(targets) ? targets : [] });
+    } catch (err) {
+      console.warn('Profile share targets error:', err?.message);
+      setShareSheet({ visible: false, loading: false, targets: [] });
+      shareProfileQrTo(null);
+    }
+  };
+
+  const closeShareSheet = () => setShareSheet((value) => ({ ...value, visible: false }));
+  const pickShareTarget = (target) => { closeShareSheet(); shareProfileQrTo(target); };
+  const shareViaSystemSheet = () => { closeShareSheet(); shareProfileQrTo(null); };
 
   // profileQrCode is a PNG data URL generated by the backend. Saved to
   // Downloads with a "Download complete" notification that opens it.
@@ -128,7 +198,13 @@ export default function DoctorProfileCardQrScreen({ onBack }) {
           <>
             <View style={s.card}>
               <View style={s.info}>
-                <Image source={HUMAELI_LOGO} style={s.logo} />
+                {profile.photoUrl && !photoFailed ? (
+                  <Image source={{ uri: profile.photoUrl }} style={s.avatar} onError={() => setPhotoFailed(true)} />
+                ) : (
+                  <View style={[s.avatar, s.avatarInitials]}>
+                    <Text translate={false} style={s.avatarInitialsText}>{getDoctorInitials(profile.name)}</Text>
+                  </View>
+                )}
                 <View style={s.flex}>
                   <Text translate={false} style={s.name} numberOfLines={2}>{profile.name}</Text>
                   {!!profile.speciality && <Text style={s.speciality} numberOfLines={2}>{profile.speciality}</Text>}
@@ -166,9 +242,9 @@ export default function DoctorProfileCardQrScreen({ onBack }) {
                 <Text style={s.primaryText}>Download QR</Text>
               </LinearGradient>
             </Pressable>
-            <Pressable onPress={shareProfile} disabled={!profileLink} style={s.outline}>
+            <Pressable onPress={shareProfile} disabled={!profileLink || !qrSrc} style={s.outline}>
               <AppIcon name="send" size={15} color="#0F766E" strokeWidth={2.2} />
-              <Text style={s.outlineText}>Share profile link</Text>
+              <Text style={s.outlineText}>Share Profile QR</Text>
             </Pressable>
 
             <View style={s.note}>
@@ -180,6 +256,27 @@ export default function DoctorProfileCardQrScreen({ onBack }) {
           </>
         )}
       </ScrollView>
+      <ShareTargetSheet
+        visible={shareSheet.visible}
+        title="Share profile QR"
+        preview={profile ? (
+          <QrCardPreview
+            width={150}
+            qrUri={qrSrc}
+            clinicName={profile.name || 'Doctor Profile'}
+            doctorName={profile.speciality || ''}
+            caption={PROFILE_QR_CARD_TEXT.caption}
+            hint={PROFILE_QR_CARD_TEXT.hint}
+            footer={PROFILE_QR_CARD_TEXT.footer}
+            gradient={CLINICIAN_GRADIENT}
+          />
+        ) : null}
+        loading={shareSheet.loading}
+        targets={shareSheet.targets}
+        onPick={pickShareTarget}
+        onMore={shareViaSystemSheet}
+        onClose={closeShareSheet}
+      />
     </View>
   );
 }
@@ -209,7 +306,9 @@ const s = createDoctorStyles({
   retryText: { color: '#FFF', fontWeight: '700', fontSize: 14 },
   card: { backgroundColor: '#FFF', borderRadius: 18, borderWidth: 1, borderColor: '#CCEDE8', padding: 16, shadowColor: '#0F172A', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
   info: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  logo: { width: 52, height: 52, borderRadius: 14 },
+  avatar: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#E6FBF8' },
+  avatarInitials: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#0D9488' },
+  avatarInitialsText: { fontSize: 18, fontWeight: '800', color: '#FFFFFF' },
   name: { fontSize: 18, fontWeight: '800', color: '#0F172A' },
   speciality: { fontSize: 13, fontWeight: '600', color: '#0F766E', marginTop: 2 },
   rows: { marginTop: 14, borderTopWidth: 1, borderTopColor: '#EEF3F2', paddingTop: 6 },

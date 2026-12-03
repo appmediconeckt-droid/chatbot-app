@@ -35,10 +35,6 @@ export const DOCTOR = {
   danger: '#EF4444',
 };
 
-// Doctor (clinician-role) colour palette — teal/aqua, kept distinct from the
-// `DOCTOR` export above (which is actually the Counselor/consultant palette;
-// that name is historical and left unchanged so nothing that already imports
-// it breaks). This is the palette for the new, separate Doctor role.
 export const CLINICIAN = {
   primary: '#0D9488',
   gradientFrom: '#0F766E',
@@ -56,12 +52,6 @@ export const CLINICIAN = {
   danger: '#EF4444',
 };
 
-// The Humaeli master brand colour — sampled directly from the app icon /
-// logo mark (a teal→green gradient), not any single role's colour. Screens
-// that represent the whole app rather than one role — the single shared
-// Login, for instance — should use this so they visually match the actual
-// icon instead of borrowing green (patient), blue (counsellor) or teal
-// (clinician), each of which is close but not the real logo colour.
 export const BRAND = {
   primary: '#0F8A9D',
   gradientFrom: '#0B7A8C',

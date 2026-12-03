@@ -20,6 +20,7 @@ import useKeyboardLift from '../../../../hooks/useKeyboardLift';
 import { useDoctorBack } from '../useDoctorBack';
 import EditClinicScreen from './EditClinicScreen';
 import ClinicFeeField, { cleanClinicFee, isValidClinicFee } from './ClinicFeeField';
+import TimePickerSheet from './TimePickerSheet';
 import CountryPhoneInput from '../../../../components/common/CountryPhoneInput';
 import { buildInternationalPhoneNumber, isValidLocalPhoneNumber, phoneNumberError } from '../../../../utils/countryCodes';
 import { DEFAULT_COUNTRY, findCountry, formatFee } from '../../../../utils/consultationCurrency';
@@ -39,6 +40,12 @@ const getApiErrorText = (err, fallback) => {
 // also seen wrapped as "Unexpected file field: clinic_photo".
 const isUnexpectedFileFieldError = (err) =>
   /Unexpected (file )?field|LIMIT_UNEXPECTED_FILE/i.test(getApiErrorText(err, ''));
+
+const formatTime = (value) => {
+  const [hour, minute] = String(value || '').split(':').map(Number);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return '';
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
+};
 
 export default function DoctorClinicSettingsScreen({ onBack }) {
   // The window does not resize for the keyboard (edge-to-edge), so while it is
@@ -65,6 +72,9 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
   const [phone, setPhone] = useState('');
   const [phoneCountryCode, setPhoneCountryCode] = useState('+91');
   const [address, setAddress] = useState('');
+  const [openingTime, setOpeningTime] = useState('');
+  const [closingTime, setClosingTime] = useState('');
+  const [timePickerField, setTimePickerField] = useState(null);
   const [fee, setFee] = useState('');
   const [photos, setPhotos] = useState([]);
   const [status, setStatus] = useState('idle');
@@ -115,6 +125,8 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
     setPhone('');
     setPhoneCountryCode('+91');
     setAddress('');
+    setOpeningTime('');
+    setClosingTime('');
     setFee('');
     setPhotos([]);
   };
@@ -124,6 +136,8 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
     if (!clinicName.trim()) missing.push('Clinic Name');
     if (!phone.trim()) missing.push('Phone');
     if (!address.trim()) missing.push('Address');
+    if (!openingTime) missing.push('Opening Time');
+    if (!closingTime) missing.push('Closing Time');
     if (fee === '') missing.push('Consultation Fee');
     if (!doctorId) missing.push('Doctor ID (not logged in)');
     if (missing.length) {
@@ -141,12 +155,19 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
       setMessage(`Enter a valid consultation fee in ${currency}`);
       return;
     }
+    if (openingTime >= closingTime) {
+      setStatus('failed');
+      setMessage('Closing time must be later than opening time.');
+      return;
+    }
     const buildFormData = (photoList) => {
       const formData = new FormData();
       formData.append('doctor_id', doctorId);
       formData.append('clinic_name', clinicName.trim());
       formData.append('phone_number', buildInternationalPhoneNumber(phoneCountryCode, phone));
       formData.append('location', address.trim());
+      formData.append('opening_time', openingTime);
+      formData.append('closing_time', closingTime);
       appendClinicFee(formData, fee);
       photoList.forEach((photo, index) => {
         const type = photo.type || 'image/jpeg';
@@ -318,6 +339,8 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
                             name: clinic.name,
                             phone: clinic.phone,
                             location: clinic.location,
+                            openingTime: clinic.openingTime,
+                            closingTime: clinic.closingTime,
                             photoUrl: showPhoto ? photoUrl : '',
                             fee: clinic.fee,
                           })}
@@ -345,6 +368,10 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
             <CountryPhoneInput mobile={false} value={phone} countryCode={phoneCountryCode} onChangePhoneNumber={setPhone} onChangeCountryCode={setPhoneCountryCode} onFocus={kbFocus} accentColor="#0D9488" />
           </View>
           <Field label="Address" value={address} onChangeText={setAddress} placeholder="Enter clinic address" icon="pin" multiline />
+          <View style={s.timeRow}>
+            <TimeField label="Opening Time" value={openingTime} onPress={() => setTimePickerField('opening')} />
+            <TimeField label="Closing Time" value={closingTime} onPress={() => setTimePickerField('closing')} />
+          </View>
 
           <View style={[s.field, s.feeBox]}>
             <ClinicFeeField
@@ -376,6 +403,19 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
           )}
         </Section>
       </ScrollView>
+
+      <TimePickerSheet
+        visible={Boolean(timePickerField)}
+        title={timePickerField === 'opening' ? 'Select opening time' : 'Select closing time'}
+        value={timePickerField === 'opening' ? openingTime : closingTime}
+        fallback={timePickerField === 'opening' ? '09:00' : '17:00'}
+        onCancel={() => setTimePickerField(null)}
+        onConfirm={(value) => {
+          if (timePickerField === 'opening') setOpeningTime(value);
+          if (timePickerField === 'closing') setClosingTime(value);
+          setTimePickerField(null);
+        }}
+      />
 
       <View style={s.footer}>
         <Pressable onPress={reset} style={s.discardBtn}>
@@ -423,6 +463,18 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, icon, mu
   );
 }
 
+function TimeField({ label, value, onPress }) {
+  return (
+    <View style={s.timeField}>
+      <Text style={[s.fieldLabel, s.timeLabel]}>{label} *</Text>
+      <Pressable style={s.timeInput} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+        <AppIcon name="clock" size={16} color="#0D9488" strokeWidth={1.9} />
+        <Text translate={false} style={[s.timeText, !value && s.timePlaceholder]}>{value ? formatTime(value) : 'Select time'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const s = createDoctorStyles({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
   header: { minHeight: 62, backgroundColor: '#FFF', borderBottomWidth: 1, borderBottomColor: '#D8DFE9', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, paddingVertical: 10 },
@@ -459,6 +511,12 @@ const s = createDoctorStyles({
   editBtnPressed: { backgroundColor: '#CCFBF1' },
   editBtnText: { fontSize: 12.5, fontWeight: '800', color: '#0D9488' },
   field: { marginBottom: 14 },
+  timeRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  timeField: { flex: 1, marginBottom: 14 },
+  timeLabel: { marginLeft: 6 },
+  timeInput: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, paddingHorizontal: 12 },
+  timeText: { fontSize: 13.5, color: '#17243A', fontWeight: '600' },
+  timePlaceholder: { color: '#94A3B8', fontWeight: '400' },
   fieldLabel: { fontSize: 12.5, fontWeight: '700', color: '#344054', marginBottom: 6 },
   fieldInputWrap: { flexDirection: 'row', alignItems: 'center', minHeight: 44, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, paddingHorizontal: 12, gap: 8 },
   fieldInputMulti: { alignItems: 'flex-start', paddingVertical: 8, minHeight: 72 },

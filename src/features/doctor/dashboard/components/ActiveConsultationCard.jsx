@@ -35,7 +35,7 @@ export const computeElapsedMs = (session, now = Date.now()) => {
   return Math.max(0, end - session.startTime - session.accumulatedPauseMs);
 };
 
-export default function ActiveConsultationCard({ session, onPause, onChecked, onComplete, onVitals, busy }) {
+export default function ActiveConsultationCard({ session, onPause, onReconnectVideo, reconnectVideoLabel = 'Reconnect Video', onChecked, onComplete, onVitals, busy }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
@@ -135,6 +135,13 @@ export default function ActiveConsultationCard({ session, onPause, onChecked, on
           </LinearGradient>
         </Pressable>
       </View>
+
+      {!!onReconnectVideo && (
+        <Pressable style={[s.reconnectButton, disabled && s.disabled]} onPress={onReconnectVideo} disabled={disabled}>
+          <AppIcon name="video" size={15} strokeWidth={2.2} color={colors.navy} />
+          <Text style={s.outlineText}>{reconnectVideoLabel}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -177,6 +184,7 @@ const s = createDoctorStyles({
   vitalsButtonText: { ...typography.button, fontSize: 12, color: '#0D9488' },
   actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
   outlineButton: { flex: 1, height: 36, borderRadius: 8, borderWidth: 1, borderColor: '#C9D1DD', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  reconnectButton: { height: 38, marginTop: 8, borderRadius: 8, borderWidth: 1, borderColor: '#C9D1DD', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   outlineText: { ...typography.button, fontSize: 13, color: colors.navy },
   disabled: { opacity: 0.45 },
   completeButtonWrap: { flex: 1, height: 36, borderRadius: 8, overflow: 'hidden' },

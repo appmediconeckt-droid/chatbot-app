@@ -4,10 +4,8 @@
 import React from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
-import LinearGradient from 'react-native-linear-gradient';
 import AppIcon from '../icons/AppIcon';
 import { createDoctorStyles } from '../theme';
-import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import { formatLocalDateKey } from '../api/doctorAppointments';
 import { normalizeDateInput } from '../api/doctorFollowUps';
 import displayLocale from '../../../../utils/displayLocale';
@@ -15,9 +13,14 @@ import displayLocale from '../../../../utils/displayLocale';
 // Same palette as the FollowUpsScreen cards.
 const STATUS_META = {
   pending: { label: 'Pending', fg: '#B45309', bg: '#FEF3C7', icon: 'clock' },
-  scheduled: { label: 'Scheduled', fg: '#0F766E', bg: '#CCFBF1', icon: 'calendar' },
+  upcoming: { label: 'Upcoming', fg: '#1D4ED8', bg: '#DBEAFE', icon: 'calendar' },
+  due_today: { label: 'Due Today', fg: '#047857', bg: '#D1FAE5', icon: 'calendar' },
+  booked: { label: 'Booked', fg: '#4338CA', bg: '#E0E7FF', icon: 'calendar' },
+  arrived: { label: 'Arrived', fg: '#0E7490', bg: '#CFFAFE', icon: 'user' },
+  in_progress: { label: 'In Progress', fg: '#0F766E', bg: '#CCFBF1', icon: 'pulse' },
   completed: { label: 'Completed', fg: '#15803D', bg: '#DCFCE7', icon: 'check-mark' },
-  overdue: { label: 'Overdue', fg: '#B91C1C', bg: '#FEE2E2', icon: 'warning' },
+  missed: { label: 'Missed', fg: '#B91C1C', bg: '#FEE2E2', icon: 'warning' },
+  cancelled: { label: 'Cancelled', fg: '#475569', bg: '#F1F5F9', icon: 'x' },
 };
 const TYPE_META = {
   routine: { label: 'Routine', fg: '#0369A1', bg: '#E0F2FE', icon: 'pulse' },
@@ -49,12 +52,12 @@ const relativeDay = (date, completed) => {
 const getInitials = (name = '') =>
   name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '??';
 
-export default function FollowUpDetailsScreen({ followUp, onBack, onEdit, onCheckIn, onDelete, busy }) {
+export default function FollowUpDetailsScreen({ followUp, onBack, onEdit, onCancel, busy }) {
   const date = toDate(followUp.followUpDate);
   const lastVisit = toDate(followUp.lastVisit);
   const isCompleted = followUp.followUpStatus === 'completed';
   const relative = relativeDay(date, isCompleted);
-  const statusMeta = relative?.tone === 'overdue' ? STATUS_META.overdue : STATUS_META[followUp.followUpStatus] || STATUS_META.pending;
+  const statusMeta = STATUS_META[followUp.followUpStatus] || { ...STATUS_META.pending, label: followUp.followUpStatus || 'Pending' };
   const typeMeta = TYPE_META[followUp.followUpType] || TYPE_META.routine;
   const genderInitial = followUp.gender ? String(followUp.gender)[0].toUpperCase() : 'N/A';
   const notes = followUp.notes && followUp.notes !== 'N/A' ? String(followUp.notes).trim() : '';
@@ -118,20 +121,14 @@ export default function FollowUpDetailsScreen({ followUp, onBack, onEdit, onChec
           )}
         </View>
       </ScrollView>
-      <View style={s.footer}>
-        {!isCompleted && (
-          <Pressable onPress={onCheckIn} style={s.checkinWrap} disabled={busy}>
-            <LinearGradient colors={CLINICIAN_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.checkin}>
-              <AppIcon name="check" size={16} color="#FFF" strokeWidth={2.4} />
-              <Text style={s.checkinText}>{busy ? 'Saving...' : 'Mark Completed'}</Text>
-            </LinearGradient>
-          </Pressable>
-        )}
-        <View style={s.bottomRow}>
-          <Pressable onPress={onEdit} style={s.secondary}><Text style={s.secondaryText}>Edit</Text></Pressable>
-          <Pressable onPress={onDelete} style={s.cancel}><Text style={s.cancelText}>Delete</Text></Pressable>
+      {followUp.followUpStatus === 'missed' && (
+        <View style={s.footer}>
+          <View style={s.bottomRow}>
+            <Pressable onPress={onEdit} style={s.secondary} disabled={busy}><Text style={s.secondaryText}>Update follow-up</Text></Pressable>
+            <Pressable onPress={onCancel} style={s.cancel} disabled={busy}><Text style={s.cancelText}>{busy ? 'Cancelling...' : 'Cancel'}</Text></Pressable>
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }

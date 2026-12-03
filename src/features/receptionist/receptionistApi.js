@@ -15,6 +15,7 @@ import { isPrepaidAppointmentVisible } from '../../utils/appointmentPaymentVisib
 import {
   appointmentStatuses, dedupeRows, indiaToday, indiaYesterday, isOrphanedBooking, normalizeReceptionistAppointment, queueBucket,
 } from './receptionistUtils';
+import { normalizeFollowUp, unwrapFollowUps } from '../../services/followUps';
 
 // Normalised rows minus bookings orphaned by a deleted patient account.
 const liveRows = (rows) => (rows || [])
@@ -130,6 +131,41 @@ export const fetchStaffAppointments = async (params = {}) => {
 
 export const cancelStaffAppointment = (row) =>
   axiosInstance.patch(`/api/appointments/${encodeURIComponent(row.id)}/cancel`, { source: row.source || 'online' });
+
+export const matchStaffFollowUps = async (name, phone) => {
+  const { data } = await axiosInstance.get('/api/staff/followups/match', {
+    params: { name: String(name || '').trim(), phone: String(phone || '').replace(/\D/g, '') },
+    timeout: 15000,
+  });
+  return unwrapFollowUps(data).map(normalizeFollowUp);
+};
+
+export const fetchStaffWalkinSlots = async (date) => {
+  const { data } = await axiosInstance.get('/api/staff/walkin-slots', { params: { date }, timeout: 15000 });
+  const rows = Array.isArray(data) ? data
+    : data?.slots || data?.availableSlots || data?.data?.slots || data?.data || [];
+  return (Array.isArray(rows) ? rows : []).map((slot) => typeof slot === 'string'
+    ? slot
+    : slot.time || slot.start_time || slot.appointment_time).filter(Boolean);
+};
+
+export const bookStaffWalkinAppointment = async (payload) => {
+  const { data } = await axiosInstance.post('/api/staff/walkin-appointments', payload, { timeout: 15000 });
+  return data?.appointment || data?.data || data;
+};
+
+export const fetchFollowUpCandidatesForAppointment = async (appointmentId, source = 'walkin') => {
+  const { data } = await axiosInstance.get(`/api/followups/appointment/${encodeURIComponent(appointmentId)}/candidates`, {
+    params: { source }, timeout: 15000,
+  });
+  return unwrapFollowUps(data).map(normalizeFollowUp);
+};
+
+export const linkFollowUpAppointment = (followUpId, appointmentId, source = 'walkin') =>
+  axiosInstance.post(`/api/followups/${encodeURIComponent(followUpId)}/link-appointment`, {
+    source,
+    appointment_id: appointmentId,
+  });
 
 export const saveStaffAppointmentVitals = async (row, vitals) => {
   const response = await axiosInstance.patch(`/api/staff/appointments/${encodeURIComponent(row.id)}/vitals`, {

@@ -81,7 +81,7 @@ import {
   sortByToken,
   startBreak,
 } from '../dashboard/api/doctorAppointments';
-import { endDirectCall, endedCallMessage, getDirectCallStatus, startDirectCall } from '../dashboard/api/doctorCalls';
+import { endDirectCall, endedCallMessage, getActiveDirectCall, getDirectCallStatus, startDirectCall } from '../dashboard/api/doctorCalls';
 import {
   MAX_UNANSWERED_APPOINTMENT_CALLS,
   appointmentCallProgressKey,
@@ -1187,6 +1187,7 @@ export default function DoctorDashboard({ navigation, route }) {
   // patient is offline the server only notifies them; nothing else changes.
   const [activeCall, setActiveCall] = useState(null); // { mode, callData, callerId, connected }
   const [callStarting, setCallStarting] = useState(false);
+  const [videoCallAction, setVideoCallAction] = useState('start');
   const activeCallRef = useRef(null);
   activeCallRef.current = activeCall;
   const activeSessionRef = useRef(activeSession);
@@ -1195,6 +1196,27 @@ export default function DoctorDashboard({ navigation, route }) {
   beginConsultationRef.current = beginConsultation;
   const recordCallProgressRef = useRef(recordCallProgress);
   recordCallProgressRef.current = recordCallProgress;
+
+  const activeAppointmentId = activeSession?.appt?.id;
+  const activePatientId = activeSession?.appt?.patientId;
+
+  useEffect(() => {
+    if (!doctorId || !activePatientId || activeCall) {
+      setVideoCallAction('start');
+      return undefined;
+    }
+
+    let cancelled = false;
+    getActiveDirectCall({ doctorId, patientId: activePatientId })
+      .then((recovered) => {
+        if (!cancelled) setVideoCallAction(recovered ? 'reconnect' : 'start');
+      })
+      .catch(() => {
+        if (!cancelled) setVideoCallAction('start');
+      });
+
+    return () => { cancelled = true; };
+  }, [doctorId, activeAppointmentId, activePatientId, activeCall]);
 
   // While the patient's phone rings, follow the call's server status every
   // 1.5s, as the web call screen does: declined / missed / cancelled closes
@@ -1286,6 +1308,47 @@ export default function DoctorDashboard({ navigation, route }) {
       setCallStarting(false);
     }
     return undefined;
+  };
+
+  const handleReconnectVideo = async () => {
+    const appointment = activeSession?.appt;
+    if (!appointment || actionBusy || callStarting || activeCall) return;
+    if (!appointment.patientId) {
+      Alert.alert('Reconnect video', 'Patient account not found for this consultation.');
+      return;
+    }
+
+    setCallStarting(true);
+    try {
+      const recovered = await getActiveDirectCall({
+        doctorId,
+        patientId: appointment.patientId,
+      });
+      if (!recovered) {
+        setVideoCallAction('start');
+        return handleCall(appointment, 'video');
+      }
+
+      const nextCall = {
+        mode: 'video',
+        callData: recovered.callData,
+        callerId: recovered.callerId,
+        appointment,
+        connected: true,
+      };
+      activeCallRef.current = nextCall;
+      setActiveCall(nextCall);
+    } catch (err) {
+      console.warn('[doctor call] reconnect failed', err?.response?.status, JSON.stringify(err?.response?.data || err?.message));
+      showError(err, 'Could not reconnect the video call.');
+    } finally {
+      setCallStarting(false);
+    }
+  };
+
+  const handleActiveConsultationVideo = () => {
+    if (videoCallAction === 'reconnect') return handleReconnectVideo();
+    return handleCall(activeSession?.appt, 'video');
   };
 
   // ---- breaks ---------------------------------------------------------
@@ -1849,6 +1912,8 @@ export default function DoctorDashboard({ navigation, route }) {
               session={activeSession}
               busy={actionBusy}
               onPause={handlePause}
+              onReconnectVideo={handleActiveConsultationVideo}
+              reconnectVideoLabel={videoCallAction === 'reconnect' ? 'Reconnect Video' : 'Start Video Call'}
               onChecked={handleChecked}
               onComplete={handleCompleteNow}
               onVitals={() => setVitalsOpen(true)}

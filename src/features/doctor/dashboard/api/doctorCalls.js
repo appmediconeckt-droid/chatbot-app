@@ -80,6 +80,56 @@ export async function startDirectCall({ patientId, patientName, mode }) {
   };
 }
 
+// A dashboard refresh rebuilds the consultation timer from the appointment,
+// but it must also be able to rejoin the already-active media room.
+export async function getActiveDirectCall({ doctorId, patientId }) {
+  if (!doctorId || !patientId) return null;
+
+  const { data: activeData } = await axiosInstance.get(
+    `/api/video/calls/active/${encodeURIComponent(String(doctorId))}`,
+    { params: { userType: 'doctor' } },
+  );
+  const summary = activeData?.activeCalls?.find(
+    (call) => String(call?.with?.id) === String(patientId),
+  );
+  if (!summary?.callId) return null;
+
+  const { data: detailsData } = await axiosInstance.get(
+    `/api/video/calls/${encodeURIComponent(String(summary.callId))}/details`,
+    { params: { userId: String(doctorId), userType: 'doctor' } },
+  );
+  const call = detailsData?.call;
+  if (!call || TERMINAL.includes(String(call.status || '').toLowerCase())) return null;
+
+  const callId = String(call.id || call.callId || summary.callId);
+  const initiator = call.initiator || {};
+  const receiver = call.receiver || {};
+  const isIncoming = String(receiver.id || receiver._id || receiver.userId || '') === String(doctorId);
+  const otherParticipant = isIncoming ? initiator : receiver;
+  const callerId = await getDoctorCallerId();
+
+  return {
+    callerId: callerId || String(doctorId),
+    callData: {
+      ...call,
+      id: callId,
+      callId,
+      roomId: callId,
+      streamCallId: callId,
+      name: otherParticipant.displayName || otherParticipant.fullName || otherParticipant.name || summary.with?.displayName || 'Patient',
+      profilePic: otherParticipant.profilePhoto || otherParticipant.profilePic || summary.with?.profilePhoto,
+      type: 'video',
+      callType: 'video',
+      status: 'active',
+      currentUserId: callerId || String(doctorId),
+      currentUserType: CALLER_TYPE,
+      isIncoming,
+      initiator,
+      receiver,
+    },
+  };
+}
+
 // Server call statuses, grouped as the web VideoCallModal does.
 const PENDING = ['pending', 'ringing', 'waiting', 'requested'];
 const JOINABLE = ['active', 'accepted', 'connected', 'joined', 'ongoing'];

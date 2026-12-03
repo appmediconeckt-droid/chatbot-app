@@ -26,6 +26,24 @@ export const clinicFeeOf = (clinic) => {
   return saved !== undefined && Number.isFinite(fee) && fee >= 0 ? fee : null;
 };
 
+const timeValue = (value) => {
+  const match = String(value ?? '').match(/(\d{1,2}):(\d{2})/);
+  if (!match) return '';
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
+    ? `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+    : '';
+};
+
+const clinicTimeOf = (clinic, kind) => {
+  const timings = pickFirst(clinic?.opd_timings, clinic?.opdTimings, clinic?.opening_hours, clinic?.openingHours, clinic?.timings);
+  const value = kind === 'opening'
+    ? pickFirst(clinic?.opening_time, clinic?.openingTime, clinic?.opening, timings?.opening_time, timings?.openingTime, timings?.opening, timings?.from, timings?.start)
+    : pickFirst(clinic?.closing_time, clinic?.closingTime, clinic?.closing, timings?.closing_time, timings?.closingTime, timings?.closing, timings?.to, timings?.end);
+  return timeValue(value);
+};
+
 // The clinic's `fee` field, same as the web's Clinic Settings / Edit Clinic.
 // '' clears it so the clinic charges the profile fee again.
 export const appendClinicFee = (formData, fee) => {
@@ -41,6 +59,8 @@ export const normalizeClinic = (clinic, index = 0) => ({
   photo: pickFirst(clinic.clinic_photo?.url, clinic.clinic_photo, clinic.photo?.url, clinic.photo, clinic.image, clinic.logo, ''),
   doctorId: pickFirst(clinic.doctor_id, clinic.doctorId, clinic.doctor?.id, clinic.doctor?._id, ''),
   fee: clinicFeeOf(clinic),
+  openingTime: clinicTimeOf(clinic, 'opening'),
+  closingTime: clinicTimeOf(clinic, 'closing'),
   raw: clinic,
 });
 
@@ -72,12 +92,14 @@ const photoPart = (photo) => {
 // Saves the edited name / phone / address / fee and, when one was picked, the
 // new photo (the server keeps one clinic photo). `fee` '' clears the clinic's
 // own fee so it charges the profile fee again. Resolves to the updated clinic.
-export const updateClinic = async (clinicId, { name, phone, location, fee, photo }) => {
+export const updateClinic = async (clinicId, { name, phone, location, openingTime, closingTime, fee, photo }) => {
   if (!clinicId) throw new Error('Clinic ID is required');
   const formData = new FormData();
   formData.append('clinic_name', name);
   formData.append('phone_number', phone || '');
   formData.append('location', location);
+  formData.append('opening_time', openingTime || '');
+  formData.append('closing_time', closingTime || '');
   if (fee !== undefined) appendClinicFee(formData, fee);
   if (photo?.uri) formData.append('clinic_photo', photoPart(photo));
   const response = await axiosInstance.patch(`/api/clinics/${encodeURIComponent(String(clinicId))}`, formData, {
@@ -103,13 +125,15 @@ const errorText = (err) => {
 // photo: { uri, type, fileName } from an image picker (optional).
 // Resolves to the new clinic (or null) with `photoSkipped: true` when the
 // server refused the photo and the clinic was saved without it.
-export const createClinic = async (doctorId, { name, phone, location, fee, photo }) => {
+export const createClinic = async (doctorId, { name, phone, location, openingTime, closingTime, fee, photo }) => {
   const buildFormData = (withPhoto) => {
     const formData = new FormData();
     formData.append('doctor_id', String(doctorId));
     formData.append('clinic_name', name);
     formData.append('phone_number', phone || '');
     formData.append('location', location);
+    formData.append('opening_time', openingTime || '');
+    formData.append('closing_time', closingTime || '');
     if (fee !== undefined && fee !== '') appendClinicFee(formData, fee);
     if (withPhoto && photo?.uri) formData.append('clinic_photo', photoPart(photo));
     return formData;

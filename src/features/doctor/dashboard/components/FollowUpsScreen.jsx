@@ -13,33 +13,36 @@ import { createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import { formatLocalDateKey } from '../api/doctorAppointments';
+import useLiveRefresh from '../../../../hooks/useLiveRefresh';
 import {
   apiErrorMessage,
-  deleteFollowUp,
+  cancelFollowUp,
   getCurrentDoctor,
   loadAppointmentPatients,
   loadFollowUpsForDoctor,
   normalizeDateInput,
-  updateFollowUp,
 } from '../api/doctorFollowUps';
 import displayLocale from '../../../../utils/displayLocale';
 
 // One palette for the whole screen: teal brand + semantic status colors.
 const STATUS_META = {
   pending: { label: 'Pending', fg: '#B45309', bg: '#FEF3C7', strip: '#F59E0B', icon: 'clock' },
-  scheduled: { label: 'Scheduled', fg: '#0F766E', bg: '#CCFBF1', strip: '#14B8A6', icon: 'calendar' },
+  upcoming: { label: 'Upcoming', fg: '#1D4ED8', bg: '#DBEAFE', strip: '#3B82F6', icon: 'calendar' },
+  due_today: { label: 'Due Today', fg: '#047857', bg: '#D1FAE5', strip: '#10B981', icon: 'calendar' },
+  booked: { label: 'Booked', fg: '#4338CA', bg: '#E0E7FF', strip: '#6366F1', icon: 'calendar' },
+  arrived: { label: 'Arrived', fg: '#0E7490', bg: '#CFFAFE', strip: '#06B6D4', icon: 'user' },
+  in_progress: { label: 'In Progress', fg: '#0F766E', bg: '#CCFBF1', strip: '#14B8A6', icon: 'pulse' },
   completed: { label: 'Completed', fg: '#15803D', bg: '#DCFCE7', strip: '#22C55E', icon: 'check-mark' },
-  overdue: { label: 'Overdue', fg: '#B91C1C', bg: '#FEE2E2', strip: '#EF4444', icon: 'warning' },
+  missed: { label: 'Missed', fg: '#B91C1C', bg: '#FEE2E2', strip: '#EF4444', icon: 'warning' },
+  cancelled: { label: 'Cancelled', fg: '#475569', bg: '#F1F5F9', strip: '#94A3B8', icon: 'x' },
 };
 const TYPE_META = {
   routine: { label: 'Routine', fg: '#0369A1', bg: '#E0F2FE' },
   urgent: { label: 'Urgent', fg: '#BE123C', bg: '#FFE4E6' },
   consultation: { label: 'Consultation', fg: '#6D28D9', bg: '#EDE9FE' },
 };
-const STATUS_LABEL = { scheduled: 'Scheduled', pending: 'Pending', completed: 'Completed' };
-// Actions sheet rows, written out whole so the phrase dictionary has them.
-const STATUS_ACTION = { pending: 'Mark pending', scheduled: 'Mark scheduled', completed: 'Mark completed' };
-const STATUS_FILTERS = [['all', 'All'], ['pending', 'Pending'], ['scheduled', 'Scheduled'], ['completed', 'Completed']];
+const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS_META).map(([key, meta]) => [key, meta.label]));
+const STATUS_FILTERS = [['all', 'All'], ...Object.entries(STATUS_META).map(([key, meta]) => [key, meta.label])];
 const TYPE_FILTERS = [['all', 'All Types'], ['routine', 'Routine'], ['urgent', 'Urgent'], ['consultation', 'Consultation']];
 
 const getInitials = (name = '') => name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '??';
@@ -55,22 +58,19 @@ const toCard = (fu) => {
   const key = normalizeDateInput(fu.followUpDate);
   const d = key ? new Date(`${key}T00:00:00`) : null;
   const todayKey = formatLocalDateKey();
-  const overdue = Boolean(key) && fu.followUpStatus !== 'completed' && key < todayKey;
-  const overdueDays = overdue ? Math.max(1, Math.round((new Date(`${todayKey}T00:00:00`) - d) / 86400000)) : 0;
   return {
     key: String(fu.id),
     initial: getInitials(fu.name),
     name: fu.name,
     subline: [fu.age !== 'N/A' ? `${fu.age} yrs` : null, fu.gender, fu.phone !== 'N/A' ? fu.phone : null].filter(Boolean).join(' • ') || 'No contact details',
     date: d ? d.toLocaleDateString(displayLocale('en-US'), { weekday: 'short', month: 'short', day: 'numeric' }) : 'Date not set',
-    isToday: key === todayKey && fu.followUpStatus !== 'completed',
+    isToday: key === todayKey,
     time: formatTime(fu.followUpTime),
     notes: fu.notes && fu.notes !== 'N/A' ? fu.notes : '',
     typeMeta: TYPE_META[fu.followUpType] || TYPE_META.routine,
-    statusMeta: overdue ? STATUS_META.overdue : STATUS_META[fu.followUpStatus] || STATUS_META.pending,
-    overdue,
-    overdueDays,
+    statusMeta: STATUS_META[fu.followUpStatus] || { ...STATUS_META.pending, label: fu.followUpStatus || 'Pending' },
     completed: fu.followUpStatus === 'completed',
+    canEdit: fu.followUpStatus === 'missed',
   };
 };
 
@@ -119,6 +119,7 @@ export default function FollowUpsScreen({ onBack }) {
   }, [doctor]);
 
   useEffect(() => { loadData(); }, [loadData]);
+  useLiveRefresh(loadData, ['followups:updated'], 30000, 60000);
 
   useDoctorBack(() => {
     if (editing) setEditing(null);
@@ -128,36 +129,23 @@ export default function FollowUpsScreen({ onBack }) {
     return true;
   });
 
-  const handleStatusChange = async (followUp, newStatus) => {
-    const previous = followUps;
-    setBusy(true);
-    setFollowUps((prev) => prev.map((x) => (x.id === followUp.id ? { ...x, followUpStatus: newStatus } : x)));
-    try {
-      await updateFollowUp(doctor.id, followUp, { followUpStatus: newStatus });
-      showToast(`Marked as ${STATUS_LABEL[newStatus]}`);
-      setViewing((v) => (v && v.id === followUp.id ? { ...v, followUpStatus: newStatus } : v));
-    } catch (err) {
-      setFollowUps(previous);
-      Alert.alert('Error', apiErrorMessage(err, 'Failed to update follow-up status'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDelete = (followUp) => {
-    Alert.alert('Delete Follow-up', 'Are you sure you want to delete this follow-up?', [
-      { text: 'No', style: 'cancel' },
+  const handleCancel = (followUp) => {
+    Alert.alert('Cancel Follow-up', 'Are you sure you want to cancel this follow-up?', [
+      { text: 'Keep', style: 'cancel' },
       {
-        text: 'Delete',
+        text: 'Cancel follow-up',
         style: 'destructive',
         onPress: async () => {
+          setBusy(true);
           try {
-            await deleteFollowUp(doctor.id, followUp.id);
-            setFollowUps((prev) => prev.filter((x) => x.id !== followUp.id));
+            await cancelFollowUp(followUp.id);
             setViewing(null);
-            showToast('Follow-up deleted');
+            await loadData();
+            showToast('Follow-up cancelled');
           } catch (err) {
-            Alert.alert('Error', apiErrorMessage(err, 'Failed to delete follow-up'));
+            Alert.alert('Could not cancel', apiErrorMessage(err, 'Failed to cancel follow-up'));
+          } finally {
+            setBusy(false);
           }
         },
       },
@@ -191,8 +179,7 @@ export default function FollowUpsScreen({ onBack }) {
         busy={busy}
         onBack={() => setViewing(null)}
         onEdit={() => setEditing(viewing)}
-        onCheckIn={() => handleStatusChange(viewing, 'completed')}
-        onDelete={() => handleDelete(viewing)}
+        onCancel={() => handleCancel(viewing)}
       />
     );
   }
@@ -211,7 +198,7 @@ export default function FollowUpsScreen({ onBack }) {
   const completedCount = followUps.filter((x) => x.followUpStatus === 'completed').length;
 
   const statusCount = (value) => (value === 'all' ? followUps.length : followUps.filter((x) => x.followUpStatus === value).length);
-  const overdueCount = followUps.filter((x) => toCard(x).overdue).length;
+  const missedCount = followUps.filter((x) => x.followUpStatus === 'missed').length;
 
   return (
     <View style={s.screen}>
@@ -266,7 +253,7 @@ export default function FollowUpsScreen({ onBack }) {
           <View style={s.heroStats}>
             <HeroStat label="Due today" value={dueToday} />
             <HeroStat label="Pending" value={pendingCount} />
-            <HeroStat label="Overdue" value={overdueCount} />
+            <HeroStat label="Missed" value={missedCount} />
             <HeroStat label="Completed" value={completedCount} />
           </View>
         </LinearGradient>
@@ -328,7 +315,7 @@ export default function FollowUpsScreen({ onBack }) {
                 busy={busy}
                 onPress={() => setViewing(fu)}
                 onMore={() => openMore(fu)}
-                onComplete={() => handleStatusChange(fu, 'completed')}
+                onEdit={() => setEditing(fu)}
               />
             );
           })
@@ -357,7 +344,7 @@ export default function FollowUpsScreen({ onBack }) {
                     <Text translate={false} style={s.name} numberOfLines={1}>{card.name}</Text>
                     <View style={s.actionChips}>
                       <View style={[s.actionChip, { backgroundColor: card.statusMeta.bg }]}>
-                        <Text style={[s.actionChipText, { color: card.statusMeta.fg }]}>{card.overdue ? 'Overdue' : card.statusMeta.label}</Text>
+                        <Text style={[s.actionChipText, { color: card.statusMeta.fg }]}>{card.statusMeta.label}</Text>
                       </View>
                       {!!card.typeMeta && (
                         <View style={[s.actionChip, { backgroundColor: card.typeMeta.bg }]}>
@@ -368,36 +355,23 @@ export default function FollowUpsScreen({ onBack }) {
                   </View>
                 </View>
 
-                <Text style={s.actionSection}>Change status</Text>
-                {STATUS_FILTERS
-                  .filter(([value]) => value !== 'all' && value !== actionFor.followUpStatus)
-                  .map(([value]) => {
-                    const meta = STATUS_META[value];
-                    return (
-                      <Pressable key={value} disabled={busy} style={({ pressed }) => [s.actionRow, pressed && s.actionRowPressed]} onPress={fromSheet((fu) => handleStatusChange(fu, value))}>
-                        <View style={[s.actionIcon, { backgroundColor: meta.bg }]}>
-                          <AppIcon name={meta.icon} size={17} color={meta.fg} strokeWidth={2.2} />
-                        </View>
-                        <Text style={s.actionText}>{STATUS_ACTION[value]}</Text>
-                        <AppIcon name="chevron-right" size={16} color="#98A2B3" />
-                      </Pressable>
-                    );
-                  })}
-
-                <View style={s.actionDivider} />
-                <Pressable style={({ pressed }) => [s.actionRow, pressed && s.actionRowPressed]} onPress={fromSheet((fu) => setEditing(fu))}>
-                  <View style={[s.actionIcon, s.actionIconEdit]}>
-                    <AppIcon name="edit" size={17} color="#0D9488" strokeWidth={2.2} />
-                  </View>
-                  <Text style={s.actionText}>Edit follow-up</Text>
-                  <AppIcon name="chevron-right" size={16} color="#98A2B3" />
-                </Pressable>
-                <Pressable style={({ pressed }) => [s.actionRow, pressed && s.actionRowPressed]} onPress={fromSheet(handleDelete)}>
-                  <View style={[s.actionIcon, s.actionIconDanger]}>
-                    <AppIcon name="trash" size={17} color="#DC2626" strokeWidth={2.2} />
-                  </View>
-                  <Text style={[s.actionText, s.actionTextDanger]}>Delete follow-up</Text>
-                </Pressable>
+                {actionFor.followUpStatus === 'missed' && (
+                  <>
+                    <Pressable style={({ pressed }) => [s.actionRow, pressed && s.actionRowPressed]} onPress={fromSheet((fu) => setEditing(fu))}>
+                      <View style={[s.actionIcon, s.actionIconEdit]}>
+                        <AppIcon name="edit" size={17} color="#0D9488" strokeWidth={2.2} />
+                      </View>
+                      <Text style={s.actionText}>Update follow-up</Text>
+                      <AppIcon name="chevron-right" size={16} color="#98A2B3" />
+                    </Pressable>
+                    <Pressable style={({ pressed }) => [s.actionRow, pressed && s.actionRowPressed]} onPress={fromSheet(handleCancel)}>
+                      <View style={[s.actionIcon, s.actionIconDanger]}>
+                        <AppIcon name="x" size={17} color="#DC2626" strokeWidth={2.2} />
+                      </View>
+                      <Text style={[s.actionText, s.actionTextDanger]}>Cancel follow-up</Text>
+                    </Pressable>
+                  </>
+                )}
 
                 <Pressable style={({ pressed }) => [s.actionClose, pressed && s.pressed]} onPress={() => setActionFor(null)}>
                   <Text style={s.actionCloseText}>Close</Text>
@@ -468,10 +442,11 @@ function HeroStat({ label, value }) {
   );
 }
 
-function PatientCard({ card, onPress, onMore, onComplete, busy }) {
+function PatientCard({ card, onPress, onMore, onEdit }) {
   const { statusMeta, typeMeta } = card;
+  const interactive = card.canEdit;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.card, pressed && s.pressed]}>
+    <Pressable disabled={!interactive} onPress={interactive ? onPress : undefined} style={({ pressed }) => [s.card, pressed && s.pressed]}>
       <View style={[s.strip, { backgroundColor: statusMeta.strip }]} />
       <View style={s.cardBody}>
         <View style={s.cardTop}>
@@ -482,9 +457,11 @@ function PatientCard({ card, onPress, onMore, onComplete, busy }) {
             <Text translate={false} style={s.name} numberOfLines={1}>{card.name}</Text>
             <Text translate={false} style={s.subline} numberOfLines={1}>{card.subline}</Text>
           </View>
-          <Pressable onPress={onMore} hitSlop={10} style={s.moreBtn}>
-            <AppIcon name="more" size={18} color="#667085" />
-          </Pressable>
+          {interactive && (
+            <Pressable onPress={onMore} hitSlop={10} style={s.moreBtn}>
+              <AppIcon name="more" size={18} color="#667085" />
+            </Pressable>
+          )}
         </View>
 
         <View style={s.chips}>
@@ -508,18 +485,15 @@ function PatientCard({ card, onPress, onMore, onComplete, busy }) {
         <View style={s.cardFooter}>
           <View style={[s.statusPill, { backgroundColor: statusMeta.bg }]}>
             <AppIcon name={statusMeta.icon} size={11} color={statusMeta.fg} strokeWidth={2.6} />
-            <Text style={[s.statusText, { color: statusMeta.fg }]}>
-              {card.overdue ? `Overdue · ${card.overdueDays}d` : statusMeta.label}
-            </Text>
+            <Text style={[s.statusText, { color: statusMeta.fg }]}>{statusMeta.label}</Text>
           </View>
           <View style={s.footerActions}>
-            {!card.completed && (
-              <Pressable onPress={onComplete} disabled={busy} style={s.doneBtn} hitSlop={4}>
-                <AppIcon name="check-mark" size={12} color="#15803D" strokeWidth={3} />
-                <Text style={s.doneText}>Mark done</Text>
+            {card.canEdit && (
+              <Pressable onPress={onEdit} style={({ pressed }) => [s.updateBtn, pressed && s.pressed]} hitSlop={6}>
+                <AppIcon name="edit" size={12} color="#0D9488" strokeWidth={2.4} />
+                <Text style={s.updateText}>Update</Text>
               </Pressable>
             )}
-            <Text style={s.details}>Details ›</Text>
           </View>
         </View>
       </View>
@@ -618,6 +592,8 @@ const s = createDoctorStyles({
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },
   statusText: { fontSize: 12, fontWeight: '800' },
   footerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  updateBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#99F6E4', backgroundColor: '#F0FDFA', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 },
+  updateText: { fontSize: 12, fontWeight: '800', color: '#0D9488' },
   doneBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#86EFAC', backgroundColor: '#F0FDF4', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 },
   doneText: { fontSize: 12, fontWeight: '800', color: '#15803D' },
   details: { fontSize: 13, fontWeight: '800', color: '#0D9488' },

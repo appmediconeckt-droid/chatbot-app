@@ -1,5 +1,5 @@
-// Patient visit history: the list of this patient's visits, with a date filter
-// (pick one day to see that day's visits) and 10-per-page pagination. Opening a
+// Patient visit history: the list of this patient's visits, with a From/To date
+// filter and 10-per-page pagination. Opening a
 // visit shows its details, where the recorded vitals can be viewed.
 // The patient's profile (name, phone, blood group, age) is on the patient card
 // already, so it is not repeated here.
@@ -8,11 +8,10 @@ import { Pressable, ScrollView, View } from 'react-native';
 import Text from '../../../../components/TranslatedText';
 import AppIcon from '../icons/AppIcon';
 import { createDoctorStyles } from '../theme';
-import DateOfBirthPicker from '../../../../components/common/DateOfBirthPicker';
+import DateCalendarModal from './DateCalendarModal';
 
 const PAGE_SIZE = 10;
 const IST_OFFSET_MS = 330 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The visit's day as YYYY-MM-DD in India time (matches how visits are dated).
 const recordDayKey = (record) => {
@@ -22,40 +21,34 @@ const recordDayKey = (record) => {
 const dayKeyToDate = (key) => new Date(`${key}T12:00:00`);
 const dayKeyLabel = (key) => dayKeyToDate(key).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const todayKey = () => new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
+const dateFilterLabel = (filter) => {
+  if (filter.mode === 'range' && filter.from && filter.to) return `${dayKeyLabel(filter.from)} - ${dayKeyLabel(filter.to)}`;
+  return filter.from ? dayKeyLabel(filter.from) : 'All dates';
+};
 
 export default function PatientDetailScreen({ patient, onBack, onVisitPress }) {
   const [page, setPage] = useState(1);
-  const [dayKey, setDayKey] = useState('');
+  const [dateFilter, setDateFilter] = useState({ mode: 'all', from: '', to: '' });
   const [pickerOpen, setPickerOpen] = useState(false);
   const records = patient?.records || [];
 
   const filtered = useMemo(
-    () => (dayKey ? records.filter((record) => recordDayKey(record) === dayKey) : records),
-    [records, dayKey],
+    () => records.filter((record) => {
+      if (dateFilter.mode === 'all' || !dateFilter.from) return true;
+      const key = recordDayKey(record);
+      if (dateFilter.mode === 'range') return key >= dateFilter.from && key <= dateFilter.to;
+      return key === dateFilter.from;
+    }),
+    [records, dateFilter],
   );
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const first = filtered.length ? (safePage - 1) * PAGE_SIZE : 0;
   const pageRows = filtered.slice(first, first + PAGE_SIZE);
 
-  // The calendar opens on the visit days only: from the earliest visit to
-  // today (or the latest visit, if one is booked ahead).
-  const dayKeys = records.map(recordDayKey).filter(Boolean).sort();
-  const earliestKey = dayKeys[0] || todayKey();
-  const latestKey = [todayKey(), dayKeys[dayKeys.length - 1] || todayKey()].sort().pop();
-  const minimumDate = new Date(`${earliestKey}T00:00:00`);
-  const maximumDate = new Date(`${latestKey}T23:59:59`);
-
-  const changeDay = (key) => {
-    setDayKey(key);
+  const changeDateFilter = (nextFilter) => {
+    setDateFilter(nextFilter);
     setPage(1);
-  };
-
-  const onPickDay = (event, date) => {
-    setPickerOpen(false);
-    if (event?.type !== 'set' || !date) return;
-    const d = new Date(date);
-    changeDay(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
   };
 
   return (
@@ -74,36 +67,36 @@ export default function PatientDetailScreen({ patient, onBack, onVisitPress }) {
           <Text translate={false} style={s.sectionCount}>{records.length}</Text>
         </View>
 
-        {/* Date filter: one calendar day at a time. */}
+        {/* Date range filter */}
         <View style={s.filterRow}>
           <Pressable
             onPress={() => setPickerOpen(true)}
-            style={[s.dateField, !!dayKey && s.dateFieldActive]}
+            style={[s.dateField, dateFilter.mode !== 'all' && s.dateFieldActive]}
             accessibilityRole="button"
-            accessibilityLabel="Filter visits by date"
+            accessibilityLabel="Filter visits by date range"
           >
-            <AppIcon name="calendar" size={15} color={dayKey ? '#0F766E' : '#667085'} />
+            <AppIcon name="calendar" size={15} color={dateFilter.mode !== 'all' ? '#0F766E' : '#667085'} />
             <View style={s.flex}>
-              <Text style={s.dateFieldLabel}>Visit date</Text>
-              <Text translate={false} style={[s.dateFieldValue, !dayKey && s.dateFieldPlaceholder]} numberOfLines={1}>
-                {dayKey ? dayKeyLabel(dayKey) : 'All dates'}
+              <Text style={s.dateFieldLabel}>Visit dates</Text>
+              <Text translate={false} style={[s.dateFieldValue, dateFilter.mode === 'all' && s.dateFieldPlaceholder]} numberOfLines={1}>
+                {dateFilterLabel(dateFilter)}
               </Text>
             </View>
             <AppIcon name="chevron-down" size={15} color="#0D9488" />
           </Pressable>
-          {!!dayKey && (
-            <Pressable onPress={() => changeDay('')} hitSlop={8} style={s.clearBtn} accessibilityRole="button" accessibilityLabel="Show all dates">
+          {dateFilter.mode !== 'all' && (
+            <Pressable onPress={() => changeDateFilter({ mode: 'all', from: '', to: '' })} hitSlop={8} style={s.clearBtn} accessibilityRole="button" accessibilityLabel="Show all dates">
               <AppIcon name="x" size={14} color="#0F766E" strokeWidth={2.4} />
               <Text style={s.clearText}>Clear</Text>
             </Pressable>
           )}
         </View>
 
-        {!!dayKey && (
+        {dateFilter.mode !== 'all' && (
           <Text style={s.resultLine}>
             {filtered.length === 0
-              ? 'No visits on this date'
-              : `${filtered.length} ${filtered.length === 1 ? 'visit' : 'visits'} on ${dayKeyLabel(dayKey)}`}
+              ? 'No visits in this date range'
+              : `${filtered.length} ${filtered.length === 1 ? 'visit' : 'visits'} from ${dateFilterLabel(dateFilter)}`}
           </Text>
         )}
 
@@ -161,13 +154,11 @@ export default function PatientDetailScreen({ patient, onBack, onVisitPress }) {
       </ScrollView>
 
       {pickerOpen && (
-        <DateOfBirthPicker
-          title="Filter visits by date"
-          value={dayKey ? dayKeyToDate(dayKey) : dayKeyToDate(latestKey)}
-          minimumDate={minimumDate}
-          maximumDate={maximumDate}
-          accentColor="#0D9488"
-          onChange={onPickDay}
+        <DateCalendarModal
+          visible={pickerOpen}
+          value={dateFilter}
+          todayKey={todayKey()}
+          onSelect={changeDateFilter}
           onClose={() => setPickerOpen(false)}
         />
       )}

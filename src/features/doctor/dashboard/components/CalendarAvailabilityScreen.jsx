@@ -286,7 +286,7 @@ export default function CalendarAvailabilityScreen() {
   const [selectedClinic, setSelectedClinic] = useState(null);
   const [showClinicDropdown, setShowClinicDropdown] = useState(false);
   const [showNewClinicForm, setShowNewClinicForm] = useState(false);
-  const [newClinic, setNewClinic] = useState({ name: '', phone: '', phoneCountryCode: '+91', location: '', fee: '' });
+  const [newClinic, setNewClinic] = useState({ name: '', phone: '', phoneCountryCode: '+91', location: '', openingTime: '', closingTime: '', fee: '' });
   // Clinic fees are in the doctor's profile currency.
   const [feeCurrency, setFeeCurrency] = useState('INR');
   // Optional clinic photo for "Add a new clinic" ({ uri, type, fileName }).
@@ -964,6 +964,8 @@ export default function CalendarAvailabilityScreen() {
 
   const createNewClinic = async () => {
     if (!newClinic.name.trim() || !newClinic.location.trim()) return showToast('Clinic name and location are required');
+    if (!newClinic.openingTime || !newClinic.closingTime) return showToast('Opening and closing times are required');
+    if (newClinic.openingTime >= newClinic.closingTime) return showToast('Closing time must be later than opening time');
     if (newClinic.phone && !isValidLocalPhoneNumber(newClinic.phone, newClinic.phoneCountryCode)) {
       return showToast(phoneNumberError(newClinic.phone, newClinic.phoneCountryCode, { mobile: false }));
     }
@@ -975,11 +977,13 @@ export default function CalendarAvailabilityScreen() {
         name: newClinic.name.trim(),
         phone: buildInternationalPhoneNumber(newClinic.phoneCountryCode, newClinic.phone),
         location: newClinic.location.trim(),
+        openingTime: newClinic.openingTime,
+        closingTime: newClinic.closingTime,
         fee: newClinic.fee,
         photo: newClinicPhoto,
       });
       const feeDropped = !!entry && entry.fee !== Number(newClinic.fee);
-      setNewClinic({ name: '', phone: '', phoneCountryCode: '+91', location: '', fee: '' });
+      setNewClinic({ name: '', phone: '', phoneCountryCode: '+91', location: '', openingTime: '', closingTime: '', fee: '' });
       setNewClinicPhoto(null);
       if (entry?.photoSkipped) showToast('Clinic saved, but the server did not accept the photo');
       if (feeDropped) showToast('Clinic saved, but the server did not save the clinic fee. Fee support is needed on the backend.');
@@ -1032,6 +1036,10 @@ export default function CalendarAvailabilityScreen() {
     const current = picker;
     setPicker(null);
     if (!current) return;
+    if (current.context === 'clinic') {
+      setNewClinic((clinic) => ({ ...clinic, [current.field]: value }));
+      return;
+    }
     const patch = (range) => {
       const next = { ...range, [current.field]: value };
       if (current.field === 'start' && (!next.end || toMinutes(next.end) <= toMinutes(value))) {
@@ -1049,20 +1057,23 @@ export default function CalendarAvailabilityScreen() {
   };
 
   const pickerRange = (ctx, index) =>
-    (ctx === 'row' ? additionalTimeRows[index] : ctx === 'edit' ? rangeEdit : newRange) || {};
+    (ctx === 'row' ? additionalTimeRows[index] : ctx === 'edit' ? rangeEdit : ctx === 'clinic' ? newClinic : newRange) || {};
 
   const pickerCurrentValue = picker ? pickerRange(picker.context, picker.index)[picker.field] : '';
   // Keep the empty start-time picker on the current meridiem. Once a value
   // exists, pickerCurrentValue remains the source of truth and preserves it.
   const defaultStartTime = new Date().getHours() >= 12 ? '21:00' : '09:00';
-  const pickerFallback = picker?.field === 'end' ? pickerRange(picker.context, picker.index).start : defaultStartTime;
+  const pickerIsEnd = picker?.field === 'end' || picker?.field === 'closingTime';
+  const pickerFallback = pickerIsEnd
+    ? pickerRange(picker.context, picker.index).start || pickerRange(picker.context, picker.index).openingTime
+    : defaultStartTime;
 
   const renderTimePicker = (context) => (
     <TimePickerSheet
       visible={picker?.context === context}
-      title={picker?.field === 'end' ? 'End time' : 'Start time'}
+      title={picker?.context === 'clinic' ? (picker?.field === 'closingTime' ? 'Closing time' : 'Opening time') : (picker?.field === 'end' ? 'End time' : 'Start time')}
       value={pickerCurrentValue}
-      fallback={pickerFallback ? addMinutes(pickerFallback, picker?.field === 'end' ? 60 : 0) : '09:00'}
+      fallback={pickerFallback ? addMinutes(pickerFallback, pickerIsEnd ? 60 : 0) : '09:00'}
       onCancel={() => setPicker(null)}
       onConfirm={applyPickedTime}
     />
@@ -1513,6 +1524,11 @@ export default function CalendarAvailabilityScreen() {
                 <TextInput style={s.input} placeholder="Clinic name" placeholderTextColor="#94A3B8" value={newClinic.name} onChangeText={(v) => setNewClinic((p) => ({ ...p, name: v }))} />
                 <CountryPhoneInput mobile={false} placeholder="Phone" value={newClinic.phone} countryCode={newClinic.phoneCountryCode} onChangePhoneNumber={(phone) => setNewClinic((p) => ({ ...p, phone }))} onChangeCountryCode={(phoneCountryCode) => setNewClinic((p) => ({ ...p, phoneCountryCode }))} accentColor="#0D9488" />
                 <TextInput style={s.input} placeholder="Address / location" placeholderTextColor="#94A3B8" value={newClinic.location} onChangeText={(v) => setNewClinic((p) => ({ ...p, location: v }))} />
+                <View style={s.timeFields}>
+                  <TimeField label="Opening time" value={newClinic.openingTime} onPress={() => setPicker({ context: 'clinic', field: 'openingTime' })} />
+                  <Text style={s.timeArrow}>→</Text>
+                  <TimeField label="Closing time" value={newClinic.closingTime} onPress={() => setPicker({ context: 'clinic', field: 'closingTime' })} />
+                </View>
                 <TextInput
                   style={s.input}
                   placeholder={`Consultation fee (${currencySymbol(feeCurrency)})`}
@@ -1542,6 +1558,7 @@ export default function CalendarAvailabilityScreen() {
                     {savingClinic ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.solidBtnText}>Save Clinic</Text>}
                   </Pressable>
                 </View>
+                {renderTimePicker('clinic')}
               </View>
             ) : (
               <Pressable style={s.addClinicBtn} onPress={() => setShowNewClinicForm(true)}>

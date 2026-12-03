@@ -66,6 +66,8 @@ import {
 import { useToast } from "../../../../../components/common/ToastProvider";
 import ChatInterface from "../Tab/chatbot/ChatInterface";
 import CounselorTable from "../Tab/Appointment/BookAppointment";
+import { ProviderFollowUpsCard } from "../Tab/Appointment/MyFollowUps";
+import { fetchMyFollowUps, followUpTab } from '../../../../../services/followUps';
 import WalletDashboard from "../Tab/Wallet/WalletDashboard";
 import CallHistory from "../Tab/Callls/CallHistory";
 import PatientProfile from "../../PatientProfile/PatientProfile";
@@ -1551,6 +1553,9 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [appointments, setAppointments] = useState([]);
   const [loadingAppointments, setLoadingAppointments] = useState(true);
+  const [myFollowUps, setMyFollowUps] = useState([]);
+  const [loadingFollowUps, setLoadingFollowUps] = useState(true);
+  const [followUpsError, setFollowUpsError] = useState('');
   const [activeTab, setActiveTab] = useState("All");
   const [appointmentSearch, setAppointmentSearch] = useState("");
   const [selectedApt, setSelectedApt] = useState(null);
@@ -1756,6 +1761,18 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     }
   }, []);
 
+  const loadMyFollowUps = useCallback(async () => {
+    try {
+      const rows = await fetchMyFollowUps();
+      setMyFollowUps(rows);
+      setFollowUpsError('');
+    } catch (error) {
+      setFollowUpsError(error?.response?.data?.message || error?.message || t('Follow-ups could not be loaded.'));
+    } finally {
+      setLoadingFollowUps(false);
+    }
+  }, [t]);
+
   const cancelAppointment = async (appointment) => {
     const appointmentId = getAppointmentIdentity(appointment);
     if (actionLoading || !appointmentId || !canCancelUserAppointment(appointment)) return;
@@ -1811,7 +1828,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   fetchAppointmentsRef.current = fetchAppointments;
   // Pull down on the list to reload it.
   const { refreshControl: appointmentsRefreshControl } = usePullToRefresh(
-    () => fetchAppointments(true),
+    () => Promise.all([fetchAppointments(true), loadMyFollowUps()]),
     { color: PATIENT.primary },
   );
   useEffect(() => onWalkinBooked(() => {
@@ -1822,6 +1839,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   useLiveRefresh(() => fetchAppointments(true), [
     'queueUpdated', 'appointment-updated', 'appointment-status-changed', 'appointment-cancelled',
   ]);
+  useLiveRefresh(loadMyFollowUps, ['followups:updated'], 30000, 60000);
 
   useEffect(() => {
     const connectSocket = async () => {
@@ -1918,14 +1936,61 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     })
     : periodApts;
 
-  const providerGroups = Object.values(displayApts.reduce((groups, appointment) => {
+  const appointmentProviderGroups = Object.values(displayApts.reduce((groups, appointment) => {
     const key = getProviderIdentity(appointment);
     if (!groups[key]) groups[key] = { key, latest: appointment, appointments: [] };
     groups[key].appointments.push(appointment);
     return groups;
   }, {}));
-  const selectedProvider = providerGroups.find((group) => group.key === selectedProviderKey) || null;
-  const selectedProviderAppointmentsAll = selectedProvider?.appointments || [];
+  const allProviderGroups = Object.values(appointments.reduce((groups, appointment) => {
+    const key = getProviderIdentity(appointment);
+    if (!groups[key]) groups[key] = { key, latest: appointment, appointments: [] };
+    groups[key].appointments.push(appointment);
+    return groups;
+  }, {}));
+  // A due/missed follow-up is itself relevant to Upcoming/Past. Keep that
+  // doctor's card visible even when there is no appointment row in the tab.
+  const providerGroups = [...appointmentProviderGroups];
+  if (!normalizedAppointmentSearch && activeTab !== 'All') {
+    const followUpDoctorIds = new Set(myFollowUps
+      .filter((followUp) => followUpTab(followUp) === activeTab)
+      .map((followUp) => String(followUp.doctorId || ''))
+      .filter(Boolean));
+    allProviderGroups.forEach((group) => {
+      const sample = group.latest;
+      const providerId = sample?.counselor?._id || sample?.counselor?.id
+        || sample?.counselorId || sample?.doctorId;
+      if (!followUpDoctorIds.has(String(providerId || ''))
+        || providerGroups.some((current) => current.key === group.key)) return;
+      providerGroups.push({
+        ...group,
+        appointments: [],
+        totalAppointments: group.appointments.length,
+      });
+    });
+  }
+  // Keep the opened doctor available while switching All / Upcoming / Past,
+  // even if that doctor has no appointment row in the newly selected tab.
+  const selectedProviderForCurrentTab = providerGroups.find((group) => group.key === selectedProviderKey);
+  const selectedProviderFallback = allProviderGroups.find((group) => group.key === selectedProviderKey);
+  const selectedProvider = selectedProviderForCurrentTab || selectedProviderFallback || null;
+  const selectedProviderExists = Boolean(selectedProvider);
+  const selectedProviderSample = selectedProvider?.latest;
+  const selectedProviderId = selectedProviderSample?.counselor?._id
+    || selectedProviderSample?.counselor?.id
+    || selectedProviderSample?.counselorId
+    || selectedProviderSample?.doctorId;
+  const selectedProviderName = selectedProviderSample?.counselor?.fullName
+    || selectedProviderSample?.doctor?.fullName
+    || '';
+  const selectedProviderFollowUps = myFollowUps.filter((followUp) => {
+    const sameDoctor = selectedProviderId
+      ? String(followUp.doctorId || '') === String(selectedProviderId)
+      : String(followUp.doctorName || '').trim().toLowerCase() === String(selectedProviderName).trim().toLowerCase();
+    if (!sameDoctor) return false;
+    return activeTab === 'All' || followUpTab(followUp) === activeTab;
+  });
+  const selectedProviderAppointmentsAll = selectedProviderForCurrentTab?.appointments || [];
   const selectedProviderAppointments = selectedProviderAppointmentsAll.filter((appointment) => {
     const key = getAppointmentDateKey(appointment);
     if (providerDate && key !== providerDate) return false;
@@ -2074,8 +2139,8 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   };
 
   useEffect(() => {
-    if (selectedProviderKey && !selectedProvider) setSelectedProviderKey(null);
-  }, [selectedProviderKey, selectedProvider]);
+    if (selectedProviderKey && !selectedProviderExists) setSelectedProviderKey(null);
+  }, [selectedProviderKey, selectedProviderExists]);
 
   const isCanceledStatus = (status) => status === "canceled" || status === "cancelled";
 
@@ -2294,30 +2359,49 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                   </Text>
                 </View>
               </View>
+              {isDoctorAppointment(selectedProvider.latest, doctorIds) && (
+                <ProviderFollowUpsCard
+                  doctor={selectedProvider.latest?.counselor || selectedProvider.latest?.doctor}
+                  items={selectedProviderFollowUps}
+                  loading={loadingFollowUps}
+                  error={followUpsError}
+                  period={activeTab}
+                  onRetry={loadMyFollowUps}
+                  onAppointmentBooked={() => Promise.all([fetchAppointments(true), loadMyFollowUps()])}
+                />
+              )}
             </View>
           )}
           {!selectedProviderKey ? providerGroups.map((provider) => {
             const sample = provider.latest;
             const name = sample?.counselor?.fullName || t('Provider unavailable');
             const completed = provider.appointments.filter((appointment) => String(appointment.status).toLowerCase() === 'completed').length;
+            const appointmentCount = provider.totalAppointments ?? provider.appointments.length;
+            const providerIsDoctor = isDoctorAppointment(sample, doctorIds);
             return (
-              <TouchableOpacity key={provider.key} style={styles.providerCard} onPress={() => { setAppointmentSearch(''); clearProviderDateFilter(); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); setSelectedProviderKey(provider.key); }} activeOpacity={0.85}>
-                {renderTappableAvatar(sample, styles.providerCardAvatar)}
-                <View style={styles.providerCardBody}>
-                  <View style={styles.providerNameRow}>
-                    <Text style={[styles.providerCardName, styles.providerNameText]} numberOfLines={1}>{name}</Text>
-                    {!!sample?.counselor && <RoleBadge doctor={isDoctorAppointment(sample, doctorIds)} t={t} />}
+              <View key={provider.key} style={styles.providerCard}>
+                <TouchableOpacity
+                  style={styles.providerCardMain}
+                  onPress={() => { setAppointmentSearch(''); clearProviderDateFilter(); setProviderStatus('all'); setProviderStatusOpen(false); setProviderDatePicker(false); setSelectedProviderKey(provider.key); }}
+                  activeOpacity={0.85}
+                >
+                  {renderTappableAvatar(sample, styles.providerCardAvatar)}
+                  <View style={styles.providerCardBody}>
+                    <View style={styles.providerNameRow}>
+                      <Text style={[styles.providerCardName, styles.providerNameText]} numberOfLines={1}>{name}</Text>
+                      {!!sample?.counselor && <RoleBadge doctor={providerIsDoctor} t={t} />}
+                    </View>
+                    <Text style={styles.providerCardSpec} numberOfLines={1}>
+                      {getSpecializationList(sample?.counselor?.specialization).join(', ') || t('Medical specialist')}
+                    </Text>
+                    <View style={styles.providerCardStats}>
+                      <Text style={styles.providerCardStat}>{appointmentCount} {appointmentCount === 1 ? t('appointment') : t('appointments')}</Text>
+                      <Text style={styles.providerCardStat}>{completed} {t('completed')}</Text>
+                    </View>
                   </View>
-                  <Text style={styles.providerCardSpec} numberOfLines={1}>
-                    {getSpecializationList(sample?.counselor?.specialization).join(', ') || t('Medical specialist')}
-                  </Text>
-                  <View style={styles.providerCardStats}>
-                    <Text style={styles.providerCardStat}>{provider.appointments.length} {provider.appointments.length === 1 ? t('appointment') : t('appointments')}</Text>
-                    <Text style={styles.providerCardStat}>{completed} {t('completed')}</Text>
-                  </View>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={PATIENT.primary} />
-              </TouchableOpacity>
+                  <Ionicons name="chevron-forward" size={20} color={PATIENT.primary} />
+                </TouchableOpacity>
+              </View>
             );
           }) : (
             <>
@@ -6302,20 +6386,23 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   providerCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    minHeight: 92,
-    padding: 14,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: "#D8EEE0",
     backgroundColor: PATIENT.surface,
+    overflow: 'hidden',
     shadowColor: "#0B3B1F",
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 2,
+  },
+  providerCardMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 92,
+    padding: 14,
   },
   providerCardAvatar: {
     width: 54,

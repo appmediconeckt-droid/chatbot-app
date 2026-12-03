@@ -11,8 +11,8 @@
 // payment → 3 success with the token number. A card / UPI booking reaches the
 // success step only after Razorpay checkout is paid and verified; a wallet
 // booking once the server has debited the wallet.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
@@ -26,6 +26,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { feeCurrencyOf, formatFee } from '../../../../../../utils/consultationCurrency';
 import { isOnlinePayment, isWalletPayment, methodRefused, paymentDisplayMethodsForBooking, paymentMethodGroups, paymentMethodsForBooking, payForAppointment, SLOT_RELEASED, useProviderPaymentOptions, useWalletBalance } from '../../../../../../utils/providerPayments';
 import displayLocale from '../../../../../../utils/displayLocale';
+import {
+  fetchMyFollowUps,
+  followUpStatusLabel,
+  formatFollowUpDate,
+  isBookableFollowUp,
+  isFollowUpFor,
+} from '../../../../../../services/followUps';
 
 // How many days ahead the date strip offers.
 const BOOKING_DAYS = 7;
@@ -35,6 +42,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const BOOK_FAILED = "Couldn't Book Appointment";
 const PAY_FAILED = 'Payment Not Completed';
 const PAYMENT_OPTIONS_REFRESH_MS = 10000;
+const AVAILABILITY_REFRESH_MS = 30000;
 
 // A doctor is booked in the clinic or by video only (no voice consultation).
 const MODES = [
@@ -151,7 +159,15 @@ const unwrapList = (data) => {
 
 // onAddMoney: opens the patient's Wallet (Add Money) when the balance is too
 // low to pay from the wallet; the button is hidden without it.
-export default function DoctorBookingModal({ visible, doctorData, onClose, onBooked, onAddMoney }) {
+export default function DoctorBookingModal({
+  visible,
+  doctorData,
+  initialClinicId,
+  initialFollowUp,
+  onClose,
+  onBooked,
+  onAddMoney,
+}) {
   const incoming = doctorData || {};
   const doctorId = pickFirst(incoming.id, incoming._id);
   const doctor = {
@@ -174,6 +190,9 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
   const [selectedDate, setSelectedDate] = useState(null);
   const [selectedTime, setSelectedTime] = useState(null);
   const [selectedClinicId, setSelectedClinicId] = useState(null);
+  const [followUps, setFollowUps] = useState([]);
+  const [selectedFollowUpId, setSelectedFollowUpId] = useState(null);
+  const isFollowUpBooking = Boolean(initialFollowUp?.id);
   const [selectedModeId, setSelectedModeId] = useState('in-clinic');
   const [clinicOpen, setClinicOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
@@ -183,6 +202,8 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
   const [ranges, setRanges] = useState([]);
   const [unavailableDates, setUnavailableDates] = useState([]);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [availabilityRefreshToken, setAvailabilityRefreshToken] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState('');
   // The booked appointment still waiting for its card / UPI payment.
   const [requestId, setRequestId] = useState(null);
@@ -221,6 +242,7 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
     setSelectedDate(null);
     setSelectedTime(null);
     setSelectedModeId('in-clinic');
+    setSelectedFollowUpId(initialFollowUp?.id || null);
     setClinicOpen(false);
     setModeOpen(false);
     setLocation(incoming.location || '');
@@ -228,8 +250,10 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
     setRequestId(null);
     setBookAlert(null);
     setToken(null);
+    setRefreshing(false);
+    setAvailabilityRefreshToken(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, doctorId]);
+  }, [visible, doctorId, initialFollowUp?.id]);
 
   // Patient info
   useEffect(() => {
@@ -259,18 +283,60 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
         if (cancelled) return;
         const list = unwrapList(res.data);
         setApiClinics(list);
-        setSelectedClinicId(list.length ? pickFirst(list[0]._id, list[0].id) : null);
+        const requestedClinicId = initialClinicId || initialFollowUp?.clinicId;
+        const requested = list.find((clinic) => String(pickFirst(clinic._id, clinic.id)) === String(requestedClinicId || ''));
+        setSelectedClinicId(requested ? pickFirst(requested._id, requested.id) : (list.length ? pickFirst(list[0]._id, list[0].id) : null));
       })
       .catch(() => { if (!cancelled) setApiClinics([]); })
       .finally(() => { if (!cancelled) setClinicsLoading(false); });
     return () => { cancelled = true; };
-  }, [visible, doctorId]);
+  }, [visible, doctorId, initialClinicId, initialFollowUp?.clinicId]);
+
+  // Refresh the selected plan when its booking sheet opens. The card snapshot
+  // remains the immediate fallback while the request is in flight.
+  useEffect(() => {
+    if (!visible || !doctorId || !isFollowUpBooking) return undefined;
+    let cancelled = false;
+    fetchMyFollowUps()
+      .then((rows) => {
+        if (cancelled) return;
+        const withInitial = initialFollowUp?.id && !rows.some((row) => String(row.id) === String(initialFollowUp.id))
+          ? [initialFollowUp, ...rows]
+          : rows;
+        setFollowUps(withInitial);
+      })
+      .catch(() => {
+        if (!cancelled) setFollowUps(initialFollowUp ? [initialFollowUp] : []);
+      });
+    return () => { cancelled = true; };
+  }, [visible, doctorId, initialFollowUp, isFollowUpBooking]);
+
+  const refreshAvailability = useCallback(() => {
+    if (!visible || !doctorId || refreshing) return;
+    setRefreshing(true);
+    setAvailabilityRefreshToken((value) => value + 1);
+  }, [visible, doctorId, refreshing]);
+
+  // Refresh slots periodically while the booking sheet is open. The resume
+  // refresh is important when a doctor changes availability in another app.
+  useEffect(() => {
+    if (!visible || !doctorId || step !== 'select') return undefined;
+    const refresh = () => setAvailabilityRefreshToken((value) => value + 1);
+    const timer = setInterval(refresh, AVAILABILITY_REFRESH_MS);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refresh();
+    });
+    return () => {
+      clearInterval(timer);
+      appStateSub.remove();
+    };
+  }, [visible, doctorId, step]);
 
   // Availability
   useEffect(() => {
     if (!visible || !doctorId) return undefined;
     let cancelled = false;
-    setAvailabilityLoading(true);
+    setAvailabilityLoading(availabilityRefreshToken === 0);
     const params = { doctor_id: doctorId };
     api.get('/api/availability/available', { params })
       .then((res) => {
@@ -285,6 +351,7 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
           if (cancelled) return;
           setRanges(res2.data?.existingRanges || res2.data?.availableRanges || res2.data?.data || []);
           setUnavailableDates(res2.data?.unavailableDates || []);
+          setServerBooked(bookedSlotKeys(res2.data?.bookedSlots, null));
         })
         .catch(() => {
           if (!cancelled) {
@@ -292,9 +359,14 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
             setUnavailableDates([]);
           }
         }))
-      .finally(() => { if (!cancelled) setAvailabilityLoading(false); });
+      .finally(() => {
+        if (!cancelled) {
+          setAvailabilityLoading(false);
+          setRefreshing(false);
+        }
+      });
     return () => { cancelled = true; };
-  }, [visible, doctorId]);
+  }, [visible, doctorId, availabilityRefreshToken]);
 
   // Times this patient already has an active booking with this doctor. The
   // server refuses a second one ("This patient already has a booking with this
@@ -319,7 +391,7 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
       })
       .catch(() => { /* server still guards against a duplicate */ });
     return () => { cancelled = true; };
-  }, [visible, doctorId]);
+  }, [visible, doctorId, availabilityRefreshToken]);
 
   useEffect(() => { setSelectedTime(null); }, [selectedClinicId]);
 
@@ -441,6 +513,12 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
     : [{ id: null, name: 'No clinic available', address: incoming.location || '', days: '—', timings: '—', fee: doctor.consultationFee }];
   const hasClinics = apiClinics.length > 0;
   const selectedClinic = clinics.find((c) => c.id === selectedClinicId) || clinics[0];
+  const availableFollowUps = useMemo(() => followUps.filter((followUp) =>
+    isBookableFollowUp(followUp) && isFollowUpFor(followUp, doctorId, selectedClinicId)),
+  [followUps, doctorId, selectedClinicId]);
+  const followUpChoices = isFollowUpBooking
+    ? [followUps.find((row) => String(row.id) === String(initialFollowUp.id)) || initialFollowUp]
+    : availableFollowUps;
   const modes = MODES;
   const selectedMode = modes.find((m) => m.id === selectedModeId) || modes[0];
   const totalFee = Number(selectedClinic?.fee) || 0;
@@ -455,10 +533,23 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedClinic?.id]);
 
+  useEffect(() => {
+    if (isFollowUpBooking) {
+      if (String(selectedFollowUpId || '') !== String(initialFollowUp.id)) {
+        setSelectedFollowUpId(initialFollowUp.id);
+      }
+      return;
+    }
+    if (selectedFollowUpId && !availableFollowUps.some((row) => String(row.id) === String(selectedFollowUpId))) {
+      setSelectedFollowUpId(null);
+    }
+  }, [availableFollowUps, initialFollowUp?.id, isFollowUpBooking, selectedFollowUpId]);
+
   const pt = patientInfo || {};
   const patientName = pickFirst(pt.full_name, pt.fullName, pt.name, 'You');
   const dateStr = selectedDate ? `${selectedDate.day}, ${selectedDate.label}` : '';
-  const canContinue = !!selectedDate && !!selectedTime && hasClinics && hasConfiguredFee && !!location.trim();
+  const canContinue = !!selectedDate && !!selectedTime && hasClinics && hasConfiguredFee
+    && (!isFollowUpBooking || !!selectedFollowUpId);
 
   // Card / UPI: Razorpay checkout, where the patient enters their details.
   // Wallet: the server debits the wallet, no checkout.
@@ -643,6 +734,7 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
         notes: `Consultation: ${selectedMode.name} at ${selectedClinic.name}. Location: ${location.trim()}`,
         booking_source: 'online',
         priority: 'normal',
+        ...(selectedFollowUpId ? { follow_up_id: selectedFollowUpId } : {}),
       };
     let res;
     try {
@@ -937,7 +1029,18 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
   const renderSelect = () => (
     <View style={s.screen}>
       {header('Book Appointment')}
-      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={s.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={(
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refreshAvailability}
+            colors={[PATIENT.primary]}
+            tintColor={PATIENT.primary}
+          />
+        )}
+      >
         {/* Doctor card */}
         <View style={s.card}>
           <View style={s.doctorTop}>
@@ -1004,6 +1107,34 @@ export default function DoctorBookingModal({ visible, doctorData, onClose, onBoo
             </Pressable>
           ))}
         </Selector>
+
+        {/* A follow-up opened from My Follow-ups stays selected and cannot be
+            silently changed into a normal appointment. */}
+        {isFollowUpBooking && <View style={s.card}>
+          <Text style={s.cardTitle}>Appointment Type</Text>
+          <Text style={s.followUpHelp}>This appointment will be linked to the selected follow-up.</Text>
+          {followUpChoices.map((followUp) => {
+            const active = String(selectedFollowUpId) === String(followUp.id);
+            return (
+              <Pressable
+                key={String(followUp.id)}
+                style={[s.followUpChoice, active && s.followUpChoiceActive]}
+                onPress={() => !isFollowUpBooking && setSelectedFollowUpId(followUp.id)}
+                disabled={isFollowUpBooking}
+              >
+                <View style={s.followUpChoiceIcon}><Ionicons name="refresh-outline" size={17} color={PATIENT.primary} /></View>
+                <View style={s.flex}>
+                  <Text style={s.followUpChoiceTitle}>{followUp.reason}</Text>
+                  <Text style={s.followUpChoiceSub}>{formatFollowUpDate(followUp.followUpDate)} · {followUpStatusLabel(followUp.status)}</Text>
+                </View>
+                <Ionicons name={active ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={active ? PATIENT.primary : '#CBD5E1'} />
+              </Pressable>
+            );
+          })}
+          {!followUpChoices.length && (
+            <Text style={s.followUpNone}>No available follow-up for this doctor and clinic.</Text>
+          )}
+        </View>}
 
         {/* Mode selector */}
         {/* Consultation mode */}
@@ -1263,6 +1394,14 @@ const s = StyleSheet.create({
   optionName: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
   optionSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
   optionFee: { fontSize: 12, fontWeight: '700', color: PATIENT.primary, marginTop: 3 },
+  followUpHelp: { marginTop: -3, marginBottom: 9, fontSize: 12, lineHeight: 17, color: '#64748B' },
+  followUpChoice: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 56, padding: 10, marginTop: 7, borderWidth: 1.5, borderColor: '#E2E8F0', borderRadius: 12 },
+  followUpChoiceActive: { borderColor: PATIENT.primary, backgroundColor: '#F0FDF4' },
+  followUpChoiceIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#ECFDF3', alignItems: 'center', justifyContent: 'center' },
+  followUpChoiceTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+  followUpChoiceSub: { marginTop: 2, fontSize: 11.5, color: '#64748B' },
+  followUpLoading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12 },
+  followUpNone: { marginTop: 10, fontSize: 11.5, color: '#94A3B8' },
   modeIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#ECFDF3', alignItems: 'center', justifyContent: 'center' },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 6 },
   tag: { fontSize: 11, fontWeight: '700', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, overflow: 'hidden', maxWidth: '100%' },

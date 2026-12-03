@@ -7,7 +7,7 @@ import AppIcon from '../icons/AppIcon';
 import { colors, createDoctorStyles, typography } from '../theme';
 import axiosInstance, { API_BASE_URL } from '../../../../axiosConfig';
 import { getStoredDoctorUser, pickFirst } from '../api/doctorAppointments';
-import { clinicFeeOf, deleteDoctorClinic, unwrapApiArray } from '../api/doctorClinics';
+import { clinicFeeOf, deleteDoctorClinic, normalizeClinic as normalizeClinicTimes, unwrapApiArray } from '../api/doctorClinics';
 import { useDoctorBack } from '../useDoctorBack';
 import DoctorClinicSettingsScreen from './DoctorClinicSettingsScreen';
 import DeleteClinicModal from './DeleteClinicModal';
@@ -394,14 +394,19 @@ export default function ClinicPageScreen({ onBack }) {
   }
   if (addingClinic) return <DoctorClinicSettingsScreen onBack={closeAddClinic} />;
 
-  const openEditClinic = () => setEditingClinic({
-    id: activeClinicId,
-    name: clinic.name,
-    phone: clinic.phone,
-    location: clinic.address,
-    photoUrl: clinic.image !== DEFAULT_CLINIC_IMAGE ? clinic.image : '',
-    fee: clinicFeeOf(clinic.raw),
-  });
+  const openEditClinic = () => {
+    const savedClinic = normalizeClinicTimes(clinic.raw);
+    setEditingClinic({
+      id: activeClinicId,
+      name: clinic.name,
+      phone: clinic.phone,
+      location: clinic.address,
+      openingTime: savedClinic.openingTime,
+      closingTime: savedClinic.closingTime,
+      photoUrl: clinic.image !== DEFAULT_CLINIC_IMAGE ? clinic.image : '',
+      fee: clinicFeeOf(clinic.raw),
+    });
+  };
 
   const renderScreenHeader = () => (
     <View style={s.header}>

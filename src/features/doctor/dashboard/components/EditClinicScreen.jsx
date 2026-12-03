@@ -21,6 +21,7 @@ import CountryPhoneInput from '../../../../components/common/CountryPhoneInput';
 import { buildInternationalPhoneNumber, isValidLocalPhoneNumber, phoneNumberError, splitInternationalPhoneNumber } from '../../../../utils/countryCodes';
 import ClinicFeeField, { cleanClinicFee, isValidClinicFee, profileFeeOf } from './ClinicFeeField';
 import { DEFAULT_COUNTRY, findCountry } from '../../../../utils/consultationCurrency';
+import TimePickerSheet from './TimePickerSheet';
 
 const errorText = (err, fallback) => {
   const data = err?.response?.data;
@@ -29,6 +30,12 @@ const errorText = (err, fallback) => {
     return match ? match[1].trim() : fallback;
   }
   return data?.message || data?.error || err?.message || fallback;
+};
+
+const formatTime = (value) => {
+  const [hour, minute] = String(value || '').split(':').map(Number);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return '';
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
 };
 
 // clinic: { id, name, phone, location, photoUrl, fee } — fee is the clinic's
@@ -54,6 +61,9 @@ export default function EditClinicScreen({ clinic, onBack, onSaved }) {
   const [phone, setPhone] = useState(initialPhone.phoneNumber);
   const [phoneCountryCode, setPhoneCountryCode] = useState(initialPhone.countryCode);
   const [location, setLocation] = useState(initialLocation);
+  const [openingTime, setOpeningTime] = useState(clinic?.openingTime || '');
+  const [closingTime, setClosingTime] = useState(clinic?.closingTime || '');
+  const [timePickerField, setTimePickerField] = useState(null);
   const [fee, setFee] = useState(clinic?.fee != null ? String(clinic.fee) : '');
   // The doctor's fee currency as loaded, and the country picked here.
   const [feeState, setFeeState] = useState(null);
@@ -100,6 +110,8 @@ export default function EditClinicScreen({ clinic, onBack, onSaved }) {
     if (!name.trim()) missing.push('Clinic Name');
     if (!phone.trim()) missing.push('Phone');
     if (!location.trim()) missing.push('Address');
+    if (!openingTime) missing.push('Opening Time');
+    if (!closingTime) missing.push('Closing Time');
     if (fee === '') missing.push('Consultation Fee');
     if (missing.length) {
       setError(`Missing: ${missing.join(', ')}`);
@@ -111,6 +123,10 @@ export default function EditClinicScreen({ clinic, onBack, onSaved }) {
     }
     if (!isValidClinicFee(fee, currency)) {
       setError(`Enter a valid consultation fee in ${currency}`);
+      return;
+    }
+    if (openingTime >= closingTime) {
+      setError('Closing time must be later than opening time.');
       return;
     }
     try {
@@ -125,6 +141,8 @@ export default function EditClinicScreen({ clinic, onBack, onSaved }) {
         name: name.trim(),
         phone: buildInternationalPhoneNumber(phoneCountryCode, phone),
         location: location.trim(),
+        openingTime,
+        closingTime,
         fee,
         photo,
       });
@@ -191,6 +209,10 @@ export default function EditClinicScreen({ clinic, onBack, onSaved }) {
             <CountryPhoneInput mobile={false} value={phone} countryCode={phoneCountryCode} onChangePhoneNumber={setPhone} onChangeCountryCode={setPhoneCountryCode} onFocus={kbFocus} accentColor="#0D9488" />
           </View>
           <LocationPicker value={location} onChange={setLocation} label="Clinic Address" />
+          <View style={s.timeRow}>
+            <TimeField label="Opening Time" value={openingTime} onPress={() => setTimePickerField('opening')} />
+            <TimeField label="Closing Time" value={closingTime} onPress={() => setTimePickerField('closing')} />
+          </View>
         </Section>
 
         <Section icon="briefcase" label="Consultation Fee">
@@ -206,6 +228,19 @@ export default function EditClinicScreen({ clinic, onBack, onSaved }) {
           {!!error && <Text translate={false} style={s.error}>{error}</Text>}
         </Section>
       </ScrollView>
+
+      <TimePickerSheet
+        visible={Boolean(timePickerField)}
+        title={timePickerField === 'opening' ? 'Select opening time' : 'Select closing time'}
+        value={timePickerField === 'opening' ? openingTime : closingTime}
+        fallback={timePickerField === 'opening' ? '09:00' : '17:00'}
+        onCancel={() => setTimePickerField(null)}
+        onConfirm={(value) => {
+          if (timePickerField === 'opening') setOpeningTime(value);
+          if (timePickerField === 'closing') setClosingTime(value);
+          setTimePickerField(null);
+        }}
+      />
 
       <View style={s.footer}>
         <Pressable onPress={onBack} style={s.cancelBtn} disabled={saving}>
@@ -252,6 +287,18 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, icon }) 
   );
 }
 
+function TimeField({ label, value, onPress }) {
+  return (
+    <View style={s.timeField}>
+      <Text style={[s.fieldLabel, s.timeLabel]}>{label} *</Text>
+      <Pressable style={s.timeInput} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
+        <AppIcon name="clock" size={16} color="#0D9488" strokeWidth={1.9} />
+        <Text translate={false} style={[s.timeText, !value && s.timePlaceholder]}>{value ? formatTime(value) : 'Select time'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const s = createDoctorStyles({
   screen: { flex: 1, backgroundColor: '#FFFFFF' },
   header: { minHeight: 62, backgroundColor: '#FFF', borderBottomWidth: 1, borderBottomColor: '#D8DFE9', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, paddingVertical: 10 },
@@ -273,6 +320,12 @@ const s = createDoctorStyles({
   photoBadgeText: { fontSize: 12, fontWeight: '700', color: '#FFFFFF' },
   hint: { fontSize: 12, color: '#667085', marginTop: 8 },
   field: { marginBottom: 14 },
+  timeRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  timeField: { flex: 1, marginBottom: 14 },
+  timeLabel: { marginLeft: 6 },
+  timeInput: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, paddingHorizontal: 12 },
+  timeText: { fontSize: 13.5, color: '#17243A', fontWeight: '600' },
+  timePlaceholder: { color: '#94A3B8', fontWeight: '400' },
   fieldLabel: { fontSize: 12.5, fontWeight: '700', color: '#344054', marginBottom: 6 },
   fieldInputWrap: { flexDirection: 'row', alignItems: 'center', minHeight: 44, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, paddingHorizontal: 12, gap: 8 },
   fieldInput: { flex: 1, fontSize: 13.5, color: '#17243A', paddingVertical: 0 },

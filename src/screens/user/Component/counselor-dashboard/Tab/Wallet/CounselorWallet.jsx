@@ -295,8 +295,7 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
   const [ifsc, setIfsc] = useState('');
   const [bankName, setBankName] = useState('');
 
-  // Applied filter drives the request; the draft only moves when Apply is hit,
-  // matching the web form's behaviour.
+ 
   const [draftRange, setDraftRange] = useState({ from: null, to: null });
   const [dateFilter, setDateFilter] = useState({ from: '', to: '' });
   const [picker, setPicker] = useState(null); // 'from' | 'to' | null
@@ -305,7 +304,7 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
   const [earningsPage, setEarningsPage] = useState(1);
   const [withdrawalsPage, setWithdrawalsPage] = useState(1);
 
-  // Keeps the polling effect from re-subscribing on every state change.
+
   const filterRef = useRef(dateFilter);
   filterRef.current = dateFilter;
 
@@ -356,9 +355,7 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
     };
   }, [loadEarnings, dateFilter.from, dateFilter.to]);
 
-  // Billing emits this event only after both the user's debit and the
-  // consultant's credit have been persisted, so the earning appears without
-  // waiting for the 60-second fallback poll or a manual refresh.
+
   useEffect(() => {
     let unsubscribe;
     let mounted = true;
