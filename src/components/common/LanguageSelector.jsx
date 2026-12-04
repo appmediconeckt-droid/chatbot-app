@@ -32,7 +32,7 @@ const LANG_ACCENT = {
 
 // `brand` (optional): when set, the whole sheet uses this single accent instead
 // of the per-language rainbow — used by the patient/user side (green palette).
-export default function LanguageSelector({ iconColor, iconSize, userId, role, iconName, brand, triggerStyle, children }) {
+export default function LanguageSelector({ iconColor, iconSize, userId, role, iconName, brand, triggerStyle, children, centered = true }) {
   // Blend the brand toward white so the soft fills always belong to whatever
   // accent was passed in - previously these were hardcoded green.
   const mixWithWhite = (hex, amount) => {
@@ -182,8 +182,9 @@ export default function LanguageSelector({ iconColor, iconSize, userId, role, ic
         onClose={close}
         anchorRef={triggerRef}
         minWidth={320}
-        maxHeight={360}
+        maxHeight={440}
         contentStyle={styles.dropdownSurface}
+        centered={centered}
       >
         <View style={styles.sheet}>
           {/* Header */}

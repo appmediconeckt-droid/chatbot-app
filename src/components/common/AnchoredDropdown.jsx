@@ -40,6 +40,7 @@ export default function AnchoredDropdown({
   minWidth = 240,
   contentStyle,
   boundaryRef: boundaryRefProp,
+  centered = false,
 }) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -182,9 +183,27 @@ export default function AnchoredDropdown({
       onRequestClose={onClose}
       onShow={measure}
     >
-      <View style={styles.root}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close dropdown" />
-        {placement ? (
+      <View style={[styles.root, centered && styles.centeredRoot]}>
+        <Pressable
+          style={[StyleSheet.absoluteFill, centered && styles.centeredBackdrop]}
+          onPress={onClose}
+          accessibilityLabel="Close dropdown"
+        />
+        {centered ? (
+          <View
+            style={[
+              styles.dropdown,
+              styles.centeredDropdown,
+              {
+                width: Math.min(380, screenWidth - (SCREEN_GUTTER * 2)),
+                maxHeight: Math.min(maxHeight, screenHeight - insets.top - insets.bottom - (SCREEN_GUTTER * 2)),
+              },
+              contentStyle,
+            ]}
+          >
+            {children}
+          </View>
+        ) : placement ? (
           <View
             style={[
               styles.dropdown,
@@ -205,6 +224,13 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  centeredRoot: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  centeredBackdrop: {
+    backgroundColor: 'rgba(15, 23, 42, 0.42)',
+  },
   dropdown: {
     position: 'absolute',
     overflow: 'hidden',
@@ -218,6 +244,17 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.14,
     shadowRadius: 14,
     elevation: 10,
+  },
+  centeredDropdown: {
+    position: 'relative',
+    width: '100%',
+    borderRadius: 20,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    elevation: 18,
   },
   attachedAbove: {
     borderBottomLeftRadius: 4,

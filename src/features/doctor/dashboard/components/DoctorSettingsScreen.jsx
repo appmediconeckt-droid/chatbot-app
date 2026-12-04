@@ -155,6 +155,7 @@ export default function DoctorSettingsScreen({ onBack, onLogout, onForceLogout, 
       userId={doctorId}
       role="doctor"
       brand={CLINICIAN.primary}
+      centered
       triggerStyle={[s.row, index === rows.length - 1 && s.rowLast]}
     >
       <View style={s.rowIcon}>

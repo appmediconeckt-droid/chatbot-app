@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Linking, NativeModules, Platform, Pressable, ScrollView, Share, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import RNFS from 'react-native-fs';
-import saveQrImage from '../../../../utils/saveQrImage';
+import { saveQrCard } from '../../../../utils/saveQrImage';
 import Text from '../../../../components/TranslatedText';
 import AppIcon from '../icons/AppIcon';
 import QrCardPreview from './QrCardPreview';
@@ -163,7 +163,17 @@ export default function DoctorProfileCardQrScreen({ onBack }) {
     if (!String(qrSrc || '').includes(',')) return;
     const safeName = String(profile?.name || 'doctor').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     try {
-      await saveQrImage(qrSrc, `${safeName}-profile-qr`);
+      await saveQrCard(qrSrc, `${safeName}-profile-qr`, {
+        brand: 'Humaeli',
+        clinicName: profile?.name || 'Doctor Profile',
+        doctorName: profile?.speciality || '',
+        caption: PROFILE_QR_CARD_TEXT.caption,
+        hint: PROFILE_QR_CARD_TEXT.hint,
+        footer: PROFILE_QR_CARD_TEXT.footer,
+        gradientFrom: CLINICIAN_GRADIENT[0],
+        gradientTo: CLINICIAN_GRADIENT[1],
+        message: profileShareMessage(),
+      });
       showToast(Platform.OS === 'android' ? 'QR saved to Downloads' : 'QR saved');
     } catch (err) {
       showToast('Could not save QR. Please share the link instead.');

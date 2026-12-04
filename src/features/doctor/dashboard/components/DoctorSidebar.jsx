@@ -207,6 +207,7 @@ export default function DoctorSidebar({
               userId={doctorId}
               role="doctor"
               brand={CLINICIAN.primary}
+              centered
               triggerStyle={[styles.item, styles.languageItem]}
             >
               <View style={styles.languageIconBox}>

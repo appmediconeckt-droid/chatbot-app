@@ -1,6 +1,7 @@
 package com.chatbots
 
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
@@ -15,6 +16,8 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -98,6 +101,40 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
+  // Saves a PNG directly into the public Downloads collection. MediaStore is
+  // required on Android 10+; writing RNFS.DownloadDirectoryPath directly is
+  // rejected by scoped storage on some devices, including newer ColorOS builds.
+  @ReactMethod
+  fun saveImageToDownloads(base64: String, fileName: String, promise: Promise) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      promise.reject("DOWNLOAD_UNSUPPORTED", "Use the legacy storage path on this Android version.")
+      return
+    }
+
+    var uri: android.net.Uri? = null
+    try {
+      val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "-").ifBlank { "qr-code.png" }
+      val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+        put(MediaStore.Downloads.MIME_TYPE, "image/png")
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+      val resolver = reactContext.contentResolver
+      uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("Could not create a Downloads file.")
+      val bytes = Base64.decode(base64, Base64.DEFAULT)
+      resolver.openOutputStream(uri)?.use { it.write(bytes) }
+        ?: throw IllegalStateException("Could not open the Downloads file.")
+      val ready = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+      resolver.update(uri, ready, null, null)
+      promise.resolve(uri.toString())
+    } catch (error: Exception) {
+      uri?.let { reactContext.contentResolver.delete(it, null, null) }
+      promise.reject("DOWNLOAD_SAVE_FAILED", error.message, error)
+    }
+  }
+
   private fun opt(map: ReadableMap, key: String): String =
     if (map.hasKey(key) && !map.isNull(key)) map.getString(key) ?: "" else ""
 
@@ -119,19 +156,11 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
     return layout.height.toFloat()
   }
 
-  // Clinic walk-in QR as a ready-to-scan card (like a payment QR card):
-  // brand + clinic header, the QR in a framed box, "scan" caption and footer.
-  // Renders a PNG into the cache and opens the share sheet with the image and
-  // `message` as its caption (WhatsApp sends both together).
-  @ReactMethod
-  fun shareQrCard(options: ReadableMap, promise: Promise) {
+  private fun createQrCardFile(options: ReadableMap): File {
+    val qrFile = File(opt(options, "qrPath").removePrefix("file://"))
+    val qr = BitmapFactory.decodeFile(qrFile.absolutePath)
+    if (qr == null) throw IllegalStateException("The QR image could not be read.")
     try {
-      val qrFile = File(opt(options, "qrPath").removePrefix("file://"))
-      val qr = BitmapFactory.decodeFile(qrFile.absolutePath)
-      if (qr == null) {
-        promise.reject("QR_NOT_FOUND", "The QR image could not be read.")
-        return
-      }
       val from = parseColor(opt(options, "gradientFrom"), Color.parseColor("#0F766E"))
       val to = parseColor(opt(options, "gradientTo"), Color.parseColor("#14B8A6"))
       val accent = from
@@ -220,6 +249,27 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
       if (scaled !== qr) scaled.recycle()
       qr.recycle()
       bitmap.recycle()
+
+      return out
+    } catch (error: Exception) {
+      qr.recycle()
+      throw error
+    }
+  }
+
+  @ReactMethod
+  fun createQrCard(options: ReadableMap, promise: Promise) {
+    try {
+      promise.resolve(createQrCardFile(options).absolutePath)
+    } catch (error: Exception) {
+      promise.reject("QR_CARD_FAILED", error.message, error)
+    }
+  }
+
+  @ReactMethod
+  fun shareQrCard(options: ReadableMap, promise: Promise) {
+    try {
+      val out = createQrCardFile(options)
 
       val uri = FileProvider.getUriForFile(reactContext, "${reactContext.packageName}.fileprovider", out)
       val send = Intent(Intent.ACTION_SEND).apply {

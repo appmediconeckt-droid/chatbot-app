@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '../../../../components/TranslatedText';
 import RNFS from 'react-native-fs';
 import LinearGradient from 'react-native-linear-gradient';
-import saveQrImage from '../../../../utils/saveQrImage';
+import { saveQrCard } from '../../../../utils/saveQrImage';
 import AppIcon from '../icons/AppIcon';
 import ShareTargetSheet from './ShareTargetSheet';
 import QrCardPreview from './QrCardPreview';
@@ -161,7 +161,19 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
     if (!String(selected?.walkinQrCode || '').includes(',')) return;
     const safeName = String(selected.clinic?.name || 'clinic').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     try {
-      await saveQrImage(selected.walkinQrCode, `${safeName}-walkin-qr`);
+      const { clinicName, link } = shareMessage();
+      await saveQrCard(selected.walkinQrCode, `${safeName}-walkin-qr`, {
+        brand: 'Humaeli',
+        clinicName,
+        doctorName: selected.doctor?.name || '',
+        room: selected.clinic?.room ? String(selected.clinic.room) : '',
+        caption: QR_CARD_TEXT.caption,
+        hint: QR_CARD_TEXT.hint,
+        footer: QR_CARD_TEXT.footer,
+        gradientFrom: CLINICIAN_GRADIENT[0],
+        gradientTo: CLINICIAN_GRADIENT[1],
+        message: `Scan this QR to book your walk-in token at ${clinicName}.${link ? `\nOr open: ${link}` : ''}`,
+      });
       showToast(Platform.OS === 'android' ? 'QR saved to Downloads' : 'QR saved');
     } catch (err) {
       console.warn('Clinic QR download error:', err?.message);
