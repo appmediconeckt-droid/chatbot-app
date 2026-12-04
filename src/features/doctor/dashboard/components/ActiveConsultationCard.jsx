@@ -47,6 +47,7 @@ export default function ActiveConsultationCard({ session, onPause, onReconnectVi
   const onBreak = session.status === 'break';
   const disabled = onBreak || busy;
   const mode = getConsultationModeInfo(patient);
+  const isVideoConsultation = mode.key === 'video';
   const modeLabel = mode.label.replace(/\s+Consultation$/i, '');
   const modeStyle = MODE_STYLES[mode.key];
   const vitals = canonicalVitals(patient.vitals);
@@ -136,7 +137,7 @@ export default function ActiveConsultationCard({ session, onPause, onReconnectVi
         </Pressable>
       </View>
 
-      {!!onReconnectVideo && (
+      {!!onReconnectVideo && isVideoConsultation && (
         <Pressable style={[s.reconnectButton, disabled && s.disabled]} onPress={onReconnectVideo} disabled={disabled}>
           <AppIcon name="video" size={15} strokeWidth={2.2} color={colors.navy} />
           <Text style={s.outlineText}>{reconnectVideoLabel}</Text>

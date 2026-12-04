@@ -62,6 +62,7 @@ import {
   getAppointmentSource,
   getDoctorIdFromUser,
   getQueueSlotInfo,
+  getRemoteConsultationMode,
   getSkipPayload,
   getStatusUpdatePayload,
   getStoredDoctorUser,
@@ -1199,9 +1200,10 @@ export default function DoctorDashboard({ navigation, route }) {
 
   const activeAppointmentId = activeSession?.appt?.id;
   const activePatientId = activeSession?.appt?.patientId;
+  const activeIsVideoConsultation = getRemoteConsultationMode(activeSession?.appt) === 'video';
 
   useEffect(() => {
-    if (!doctorId || !activePatientId || activeCall) {
+    if (!activeIsVideoConsultation || !doctorId || !activePatientId || activeCall) {
       setVideoCallAction('start');
       return undefined;
     }
@@ -1216,7 +1218,7 @@ export default function DoctorDashboard({ navigation, route }) {
       });
 
     return () => { cancelled = true; };
-  }, [doctorId, activeAppointmentId, activePatientId, activeCall]);
+  }, [activeIsVideoConsultation, doctorId, activeAppointmentId, activePatientId, activeCall]);
 
   // While the patient's phone rings, follow the call's server status every
   // 1.5s, as the web call screen does: declined / missed / cancelled closes
@@ -1283,6 +1285,9 @@ export default function DoctorDashboard({ navigation, route }) {
   };
 
   const handleCall = async (appt, mode) => {
+    if (getRemoteConsultationMode(appt) !== 'video') {
+      return Alert.alert('In-clinic appointment', 'Video calling is not available for an in-clinic appointment.');
+    }
     if (!appt?.patientId) return Alert.alert('Call', 'Patient account not found for this appointment.');
     if (needsCallNext(appt)) return Alert.alert('Patient did not answer', 'Two call attempts were not answered. Use Next to continue the queue.');
     if (callStarting || activeCall) return undefined;
@@ -1313,6 +1318,7 @@ export default function DoctorDashboard({ navigation, route }) {
   const handleReconnectVideo = async () => {
     const appointment = activeSession?.appt;
     if (!appointment || actionBusy || callStarting || activeCall) return;
+    if (getRemoteConsultationMode(appointment) !== 'video') return;
     if (!appointment.patientId) {
       Alert.alert('Reconnect video', 'Patient account not found for this consultation.');
       return;
@@ -1347,6 +1353,7 @@ export default function DoctorDashboard({ navigation, route }) {
   };
 
   const handleActiveConsultationVideo = () => {
+    if (!activeIsVideoConsultation) return undefined;
     if (videoCallAction === 'reconnect') return handleReconnectVideo();
     return handleCall(activeSession?.appt, 'video');
   };
@@ -1912,7 +1919,7 @@ export default function DoctorDashboard({ navigation, route }) {
               session={activeSession}
               busy={actionBusy}
               onPause={handlePause}
-              onReconnectVideo={handleActiveConsultationVideo}
+              onReconnectVideo={activeIsVideoConsultation ? handleActiveConsultationVideo : undefined}
               reconnectVideoLabel={videoCallAction === 'reconnect' ? 'Reconnect Video' : 'Start Video Call'}
               onChecked={handleChecked}
               onComplete={handleCompleteNow}

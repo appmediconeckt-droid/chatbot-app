@@ -7,6 +7,8 @@ import {
   StatusBar,
   Switch,
   Alert,
+  Modal,
+  Pressable,
 } from 'react-native';
 import Text from '../../../../../components/TranslatedText';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +25,45 @@ const PIN_STORAGE_KEY = 'appLockPin';
 const BIOMETRIC_ENABLED_KEY = 'appLockBiometricEnabled';
 const BIOMETRIC_PENDING_ENABLE_KEY = 'appLockBiometricPendingEnable';
 
+const PinRequiredModal = ({ visible, palette, onClose, onSetPin, t }) => (
+  <Modal
+    visible={visible}
+    transparent
+    animationType="fade"
+    statusBarTranslucent
+    onRequestClose={onClose}
+  >
+    <View style={s.pinModalOverlay}>
+      <Pressable style={s.pinModalBackdrop} onPress={onClose} />
+      <View style={s.pinModalCard}>
+        <View style={[s.pinModalIcon, { backgroundColor: `${palette.primary}16` }]}>
+          <MaterialCommunityIcons name="shield-lock-outline" size={28} color={palette.primary} />
+        </View>
+        <Text style={s.pinModalTitle}>{t('PIN Required')}</Text>
+        <Text style={s.pinModalMessage}>
+          {t('Please set a 4-digit PIN before enabling biometric unlock. Your PIN keeps the app protected if biometric unlock is unavailable.')}
+        </Text>
+        <View style={s.pinModalActions}>
+          <TouchableOpacity style={s.pinModalCancel} onPress={onClose} activeOpacity={0.8}>
+            <Text style={s.pinModalCancelText}>{t('Cancel')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={s.pinModalSetWrap} onPress={onSetPin} activeOpacity={0.88}>
+            <LinearGradient
+              colors={[palette.gradientFrom, palette.gradientTo]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={s.pinModalSet}
+            >
+              <MaterialCommunityIcons name="lock-plus-outline" size={17} color="#FFFFFF" />
+              <Text style={s.pinModalSetText}>{t('Set PIN')}</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  </Modal>
+);
+
 const AppLockSettings = ({ navigation }) => {
   const { t } = useLanguageRender();
   const [hasPIN, setHasPIN] = useState(false);
@@ -30,6 +71,7 @@ const AppLockSettings = ({ navigation }) => {
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometryType, setBiometryType] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [pinRequiredVisible, setPinRequiredVisible] = useState(false);
   const completingPendingBiometricRef = useRef(false);
   // Role → palette (see theme/rolePalette).
   const [C, setC] = useState(PATIENT);
@@ -104,24 +146,7 @@ const AppLockSettings = ({ navigation }) => {
 
   const handleToggleBiometric = async (value) => {
     if (value && !hasPIN) {
-      Alert.alert(
-        t('PIN Required'),
-        t('Please set a PIN first. Fingerprint unlock will become active after the PIN is set.'),
-        [
-          {
-            text: t('Cancel'),
-            style: 'cancel',
-            onPress: () => AsyncStorage.removeItem(BIOMETRIC_PENDING_ENABLE_KEY),
-          },
-          {
-            text: t('Set PIN'),
-            onPress: async () => {
-              await AsyncStorage.setItem(BIOMETRIC_PENDING_ENABLE_KEY, 'true');
-              navigation.navigate('PinSetup', { forced: false });
-            },
-          },
-        ],
-      );
+      setPinRequiredVisible(true);
       return;
     }
 
@@ -149,6 +174,17 @@ const AppLockSettings = ({ navigation }) => {
       setBiometricEnabled(false);
       Alert.alert(t('Disabled'), t('Biometric unlock has been disabled.'));
     }
+  };
+
+  const closePinRequiredModal = () => {
+    setPinRequiredVisible(false);
+    AsyncStorage.removeItem(BIOMETRIC_PENDING_ENABLE_KEY);
+  };
+
+  const openPinSetup = async () => {
+    setPinRequiredVisible(false);
+    await AsyncStorage.setItem(BIOMETRIC_PENDING_ENABLE_KEY, 'true');
+    navigation.navigate('PinSetup', { forced: false });
   };
 
   const handleChangePIN = () => {
@@ -200,6 +236,13 @@ const AppLockSettings = ({ navigation }) => {
   return (
     <SafeAreaView style={[s.container, { backgroundColor: C.backgroundTint }]} edges={['top', 'bottom']}>
       <StatusBar barStyle="dark-content" backgroundColor={C.backgroundTint} />
+      <PinRequiredModal
+        visible={pinRequiredVisible}
+        palette={C}
+        onClose={closePinRequiredModal}
+        onSetPin={openPinSetup}
+        t={t}
+      />
 
       {/* Header */}
       <View style={s.header}>
@@ -395,6 +438,19 @@ const s = StyleSheet.create({
 
   disabledInfo: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fef3c7', borderRadius: 10, padding: 12, marginTop: 12 },
   disabledInfoText: { fontSize: 12, fontWeight: '600', color: '#b45309', flex: 1 },
+
+  pinModalOverlay: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 },
+  pinModalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15, 23, 42, 0.58)' },
+  pinModalCard: { width: '100%', maxWidth: 390, backgroundColor: '#FFFFFF', borderRadius: 22, padding: 22, shadowColor: '#0F172A', shadowOpacity: 0.2, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 12 },
+  pinModalIcon: { width: 58, height: 58, borderRadius: 18, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 14 },
+  pinModalTitle: { fontSize: 20, fontWeight: '800', color: '#0F172A', textAlign: 'center' },
+  pinModalMessage: { fontSize: 13.5, lineHeight: 21, fontWeight: '500', color: '#64748B', textAlign: 'center', marginTop: 9 },
+  pinModalActions: { flexDirection: 'row', gap: 10, marginTop: 22 },
+  pinModalCancel: { flex: 1, height: 46, borderRadius: 11, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8FAFC' },
+  pinModalCancelText: { fontSize: 14, fontWeight: '800', color: '#475569' },
+  pinModalSetWrap: { flex: 1, height: 46, borderRadius: 11, overflow: 'hidden' },
+  pinModalSet: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  pinModalSetText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
 
   tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   tipText: { fontSize: 13, fontWeight: '500', color: '#64748b', flex: 1 },
