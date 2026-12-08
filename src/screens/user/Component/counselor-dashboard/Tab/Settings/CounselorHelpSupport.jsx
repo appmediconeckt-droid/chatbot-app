@@ -30,28 +30,14 @@ import {
   PLAY_STORE_URL,
 } from '../../../../../../constants/appInfo';
 
-// India's unified emergency number (police / ambulance / fire).
+
 const EMERGENCY_PHONE = '112';
-// Government of India's 24x7 mental-health helpline.
+
 const KIRAN_HELPLINE = '9152987821';
-// Region-aware directory of verified crisis lines. Deliberately not a hardcoded
-// list of numbers - a wrong helpline number is worse than none.
+
 const HELPLINE_DIRECTORY = 'https://findahelpline.com';
 
-/**
- * Help & Support for the counselor side.
- *
- * s were being shown the *user* help screen, which answers questions
- * they never ask ("How do I book an appointment?", "How do I add funds to my
- * Wallet?") and offers an AI wellness assistant. This covers what a practitioner
- * actually needs instead: getting paid, receiving requests, running sessions,
- * verification, and what to do when a client is at risk.
- *
- * Props (all optional - every action has a working fallback):
- *   onClose         () => void
- *   onOpenEarnings  () => void   opens the Earnings & Payouts screen
- *   onOpenProfile   () => void   opens Profile & verification
- */
+
 const CounselorHelpSupport = ({ onClose, onOpenEarnings, onOpenProfile }) => {
   const { t } = useLanguageRender();
   const [openFaq, setOpenFaq] = useState(null);

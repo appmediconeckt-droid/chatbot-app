@@ -3,11 +3,10 @@
 // The layout keeps the receptionist's account and the shared dashboard feed
 // (GET /api/staff/receptionist/dashboard, every 10s for the assigned clinic);
 // each menu entry is one section of the same screen.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, Image, Modal, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { alertNewBookings } from '../../services/newBookingAlerts';
 import { alertShiftChange, rememberStaffProfile } from '../../services/shiftChangeAlerts';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Text from '../../components/TranslatedText';
@@ -29,6 +28,11 @@ import LanguageSelector from '../../components/common/LanguageSelector';
 import { LANGUAGES, loadUserLanguage } from '../../i18n';
 import { useLanguageContext } from '../../contexts/LanguageContext';
 import { translatePhrase } from '../../hooks/useSmartT';
+import axiosInstance from '../../axiosConfig';
+import NotificationPreviewCard from '../../components/common/NotificationPreviewCard';
+import NotificationsScreen from '../doctor/dashboard/components/NotificationsScreen';
+import { fetchNotificationList, subscribeToNewNotifications, toDoctorNotifications } from '../doctor/dashboard/api/doctorNotifications';
+import { isLocalNotificationId, markLocalNotificationRead } from '../../services/localNotifications';
 
 // `tab`: shown in the bottom bar (the everyday sections); the rest stay
 // in the side menu.
@@ -44,6 +48,7 @@ const MENU = [
 ];
 const POLL_MS = 10000;
 const SHIFT_CHECK_MS = 30000;
+const NOTIFICATION_POLL_MS = 60000;
 
 export default function ReceptionistPortal({ initialProfile, onLogout, loggingOut, onPasswordChanged }) {
   const insets = useSafeAreaInsets();
@@ -69,6 +74,40 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState(null);
   const [editingVitals, setEditingVitals] = useState(false);
+  const [contentScrollRevision, setContentScrollRevision] = useState(0);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notificationPreviewVisible, setNotificationPreviewVisible] = useState(false);
+  const [notificationPageVisible, setNotificationPageVisible] = useState(false);
+  const [notificationLoading, setNotificationLoading] = useState(false);
+  const notificationRequestRef = useRef(0);
+
+  const loadNotifications = useCallback(async (showLoading = false) => {
+    const requestId = notificationRequestRef.current + 1;
+    notificationRequestRef.current = requestId;
+    if (showLoading) setNotificationLoading(true);
+    try {
+      const items = toDoctorNotifications(await fetchNotificationList());
+      if (requestId !== notificationRequestRef.current) return;
+      setNotifications(items);
+      setUnreadNotifications(items.filter((item) => !item.read).length);
+    } catch (_) {
+      // The badge keeps its last successful value when notifications are temporarily unavailable.
+    } finally {
+      if (showLoading && requestId === notificationRequestRef.current) setNotificationLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!profile) return undefined;
+    loadNotifications();
+    const timer = setInterval(loadNotifications, NOTIFICATION_POLL_MS);
+    const unsubscribe = subscribeToNewNotifications(() => loadNotifications());
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, [profile, loadNotifications]);
 
   // The account (fresh from the server; the stored copy shows meanwhile).
   // Read again on pull-to-refresh and whenever Profile / Settings opens, so a
@@ -134,15 +173,6 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
         if (cancelled) return;
         setData(result);
         writeScreenCache('receptionist-dashboard', result);
-        // Local alert (with sound) for appointments booked since the last poll.
-        alertNewBookings({
-          role: 'receptionist',
-          userId: String(profile?._id || profile?.id || clinic || 'desk'),
-          items: (Array.isArray(result?.appointments) ? result.appointments : []).map((row) => ({
-            id: row?._id || row?.id || row?.appointment_id || row?.appointmentId,
-            body: 'A new appointment was booked for today. Open the Dashboard to see it.',
-          })),
-        }).catch((error) => console.warn('[Alerts] new booking check failed:', error?.message));
         const rows = result?.clinics || [];
         setClinics(rows);
         setError('');
@@ -188,6 +218,46 @@ export default function ReceptionistPortal({ initialProfile, onLogout, loggingOu
     setSection(key);
     setMenuOpen(false);
   }, []);
+
+  const openNotificationPreview = useCallback(() => {
+    setNotificationPreviewVisible(true);
+    loadNotifications(true);
+  }, [loadNotifications]);
+
+  const openNotificationPage = useCallback(() => {
+    setNotificationPreviewVisible(false);
+    setNotificationPageVisible(true);
+  }, []);
+
+  const closeNotificationPage = useCallback(() => {
+    setNotificationPageVisible(false);
+    loadNotifications();
+  }, [loadNotifications]);
+
+  const openNotification = useCallback(async (item) => {
+    const id = String(item?._id || item?.id || '');
+    const isRead = Boolean(item?.isRead ?? item?.read);
+    setNotificationPreviewVisible(false);
+    if (id && !isRead) {
+      setNotifications((current) => current.map((notification) => (
+        notification.id === id ? { ...notification, read: true } : notification
+      )));
+      setUnreadNotifications((count) => Math.max(0, count - 1));
+      try {
+        if (isLocalNotificationId(id)) await markLocalNotificationRead(id);
+        else await axiosInstance.patch(`/api/notifications/${id}/read`);
+      } catch (_) {
+        // Opening the related section should still work if marking read fails.
+      }
+    }
+    navigateTo(item?.target === 'appointment' ? 'appointments' : 'dashboard');
+  }, [navigateTo]);
+
+  const openNotificationTarget = useCallback((target) => {
+    setNotificationPageVisible(false);
+    loadNotifications();
+    navigateTo(target === 'appointment' ? 'appointments' : 'dashboard');
+  }, [loadNotifications, navigateTo]);
 
   // After Edit profile: show the new name / phone / photo everywhere (header,
   // sidebar, profile) and keep the stored account in step for the next launch.
@@ -266,7 +336,7 @@ ${row.patientName}`, [
       case 'appointments': return <AppointmentsSection clinicId={clinic} canCancel refreshKey={refresh} />;
       case 'live-queue': return <LiveQueueSection {...common} />;
       case 'led-display': return <LedDisplaySection profile={profile} clinic={clinic} onNavigate={navigateTo} />;
-      case 'patients': return <PatientsSection refreshKey={refresh} />;
+      case 'patients': return <PatientsSection refreshKey={refresh} scrollRevision={contentScrollRevision} />;
       case 'doctor': return <DoctorSection {...common} />;
       case 'profile': return <ProfileSection profile={accountProfile} onProfileUpdated={applyProfileUpdate} onNavigate={navigateTo} />;
       case 'settings':
@@ -293,6 +363,20 @@ ${row.patientName}`, [
         <View style={s.breadcrumb}>
           <Text style={s.breadcrumbStrong} numberOfLines={1}>Receptionist</Text>
         </View>
+        <Pressable
+          onPress={openNotificationPreview}
+          style={s.notificationButton}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={unreadNotifications ? `Notifications, ${unreadNotifications} unread` : 'Notifications'}
+        >
+          <Ionicons name="notifications-outline" size={22} color={REC.ink} />
+          {unreadNotifications > 0 && (
+            <View style={s.notificationBadge}>
+              <Text translate={false} style={s.notificationBadgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
+            </View>
+          )}
+        </Pressable>
         <Pressable onPress={() => navigateTo('profile')} hitSlop={6}>
           <Avatar photo={profilePhotoOf(profile || {})} name={profile?.fullName} size={36} />
         </Pressable>
@@ -304,6 +388,8 @@ ${row.patientName}`, [
         onScroll={kbOnScroll}
         onLayout={kbOnLayout}
         onFocusCapture={kbFocus}
+        onScrollBeginDrag={() => setContentScrollRevision((value) => value + 1)}
+        onMomentumScrollBegin={() => setContentScrollRevision((value) => value + 1)}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="always"
         keyboardDismissMode="none"
@@ -339,6 +425,29 @@ ${row.patientName}`, [
       </View>
 
       <PatientDetailsSheet patient={selectedPatient} editVitals={editingVitals} clinics={clinics} doctorName={doctorName} onClose={() => setSelected(null)} onCancel={cancelAppointment} cancelBusy={cancelBusy} />
+
+      <NotificationPreviewCard
+        visible={notificationPreviewVisible}
+        onClose={() => setNotificationPreviewVisible(false)}
+        items={notifications}
+        loading={notificationLoading}
+        accentColor={REC.primary}
+        onItemPress={openNotification}
+        onViewAll={openNotificationPage}
+      />
+
+      <Modal
+        visible={notificationPageVisible}
+        animationType="slide"
+        statusBarTranslucent
+        navigationBarTranslucent
+        onRequestClose={() => setNotificationPageVisible(false)}
+      >
+        <NotificationsScreen
+          onBack={closeNotificationPage}
+          onOpen={openNotificationTarget}
+        />
+      </Modal>
 
       <Modal visible={menuOpen} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setMenuOpen(false)}>
         <View style={s.drawerRoot}>
@@ -423,6 +532,9 @@ const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: REC.bg },
   topbar: { height: 60, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: REC.line },
   iconButton: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F2F5F7' },
+  notificationButton: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F2F5F7', position: 'relative' },
+  notificationBadge: { position: 'absolute', top: -3, right: -3, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#C62828', borderWidth: 2, borderColor: '#FFFFFF' },
+  notificationBadgeText: { color: '#FFFFFF', fontSize: 8.5, lineHeight: 11, fontWeight: '800' },
   breadcrumb: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
   breadcrumbStrong: { flexShrink: 1, fontSize: 14, fontWeight: '700', color: REC.ink },
   content: { paddingTop: 12, paddingBottom: 24 },

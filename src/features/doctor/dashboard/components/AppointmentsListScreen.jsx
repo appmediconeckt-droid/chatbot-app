@@ -1,6 +1,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Alert, Modal, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../../components/TranslatedText';
 import TextInput from '../../../../components/TranslatedTextInput';
@@ -18,6 +18,7 @@ import {
   loadDoctorAppointmentFeed,
   pickFirst,
 } from '../api/doctorAppointments';
+import { loadDoctorClinics } from '../api/doctorClinics';
 import displayLocale from '../../../../utils/displayLocale';
 
 const STATUS_META = {
@@ -49,6 +50,7 @@ const TABS = [
 
 // In visit order: not seen yet → being seen → done (or cancelled).
 const STATUS_FILTERS = ['All', 'Pending', 'In Consultation', 'Completed', 'Cancelled'];
+const PAGE_SIZE = 10;
 
 // Patient-booked QR walk-ins are stored as appointments (booking_source 'qr'),
 // so they count as walk-ins too.
@@ -59,9 +61,30 @@ const getVisitType = (appt, raw) => {
     : 'online';
 };
 
-const mapAppointment = (raw) => {
+const mapAppointment = (raw, clinics = []) => {
   const appt = formatAppointment(raw);
   const patient = raw?.patient && typeof raw.patient === 'object' ? raw.patient : {};
+  const clinic = [raw?.clinic, raw?.clinic_id, raw?.clinicId, raw?.hospital, raw?.hospital_id, raw?.hospitalId]
+    .find((value) => value && typeof value === 'object') || {};
+  const clinicValue = pickFirst(raw?.clinic_id, raw?.clinicId, raw?.clinic, raw?.hospital_id, raw?.hospitalId, raw?.hospital);
+  const clinicId = pickFirst(
+    clinic._id,
+    clinic.id,
+    clinic.clinic_id,
+    clinic.clinicId,
+    typeof clinicValue === 'object' ? '' : clinicValue,
+  );
+  const clinicName = pickFirst(
+    raw?.clinic_name,
+    raw?.clinicName,
+    raw?.hospital_name,
+    raw?.hospitalName,
+    clinic.clinic_name,
+    clinic.clinicName,
+    clinic.name,
+    clinics.find((entry) => clinicId && String(entry.id) === String(clinicId))?.name,
+    '',
+  );
   const mode = appt.consultationMode;
   // QR / walk-in bookings put the real patient in the notes
   // ("Patient: Name | Phone: … | Gender: male") — the account that booked can
@@ -77,6 +100,8 @@ const mapAppointment = (raw) => {
     rawId: String(pickFirst(raw?._id, raw?.id, '') || ''),
     apiPath: getAppointmentApiPath(appt),
     doctorId: pickFirst(raw?.doctor_id, raw?.doctorId, raw?.doctor?.id, raw?.doctor?._id),
+    clinicId: clinicId ? String(clinicId) : '',
+    clinicName: String(clinicName || 'Not assigned').trim(),
     name,
     age: pickFirst(raw?.age, raw?.patient_age, raw?.patientAge, patient?.age),
     gender: /not specified/i.test(gender) ? '' : gender,
@@ -103,7 +128,7 @@ const formatDateLabel = (key) =>
 const formatFilterDateLabel = (key) => {
   const [year, month, day] = String(key || '').split('-');
   if (!year || !month || !day) return '';
-  return `${day}-${month}-${year.slice(-2)}`;
+  return `${day}-${month}-${year}`;
 };
 
 // Same day: by token; otherwise keep the API order.
@@ -128,11 +153,15 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [clinicFilter, setClinicFilter] = useState('All');
+  const [clinicPickerOpen, setClinicPickerOpen] = useState(false);
   // Show the complete history by default; the calendar can narrow it to one
   // date or to an inclusive From-To range.
   const [dateFilter, setDateFilter] = useState({ mode: 'all', from: '', to: '' });
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [appointments, setAppointments] = useState([]);
+  const [clinics, setClinics] = useState([]);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -146,10 +175,14 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
         setLoadError('Doctor id not found. Please login again.');
         return;
       }
-      const rows = await loadDoctorAppointmentFeed(doctorId);
+      const [rows, clinicList] = await Promise.all([
+        loadDoctorAppointmentFeed(doctorId),
+        loadDoctorClinics(doctorId).catch(() => []),
+      ]);
+      setClinics(clinicList);
       setAppointments(
         rows
-          .map(mapAppointment)
+          .map((row) => mapAppointment(row, clinicList))
           .filter((apt) => !apt.doctorId || String(apt.doctorId) === String(doctorId))
           // Open emergencies on top (oldest request first), then by token.
           .map((apt, index) => ({ apt, index }))
@@ -173,6 +206,9 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
   }, []);
 
   useEffect(() => { fetchAppointments(); }, [fetchAppointments]);
+  useEffect(() => {
+    setPage(1);
+  }, [query, tab, statusFilter, clinicFilter, dateFilter.mode, dateFilter.from, dateFilter.to]);
 
   // Opened from a notification whose appointment is gone (deleted/cancelled
   // and removed): say so once instead of silently showing the full list.
@@ -236,16 +272,26 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
     if (tab !== 'all' && item.type !== tab) return false;
     if (q && !item.name.toLowerCase().includes(q) && item.token.toLowerCase() !== q) return false;
     if (statusFilter !== 'All' && item.status !== statusFilter) return false;
+    if (clinicFilter !== 'All' && item.clinicName !== clinicFilter) return false;
     return true;
   });
-  const hasActiveFilters = dateFilter.mode !== 'all' || tab !== 'all' || statusFilter !== 'All' || Boolean(query.trim());
+  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const first = visible.length ? (safePage - 1) * PAGE_SIZE : 0;
+  const pageRows = visible.slice(first, first + PAGE_SIZE);
+  const hasActiveFilters = dateFilter.mode !== 'all' || tab !== 'all' || statusFilter !== 'All' || clinicFilter !== 'All' || Boolean(query.trim());
   const clearFilters = () => {
     setDateFilter({ mode: 'all', from: '', to: '' });
     setTab('all');
     setStatusFilter('All');
+    setClinicFilter('All');
     setQuery('');
   };
 
+  const clinicOptions = ['All', ...new Set([
+    ...clinics.map((clinic) => clinic.name),
+    ...appointments.map((appointment) => appointment.clinicName || 'Not assigned'),
+  ].map((name) => String(name || '').trim()).filter(Boolean))];
   const datePillLabel = dateFilter.mode === 'all'
     ? 'All dates'
     : dateFilter.mode === 'single'
@@ -316,17 +362,6 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
             <View style={s.resultCount}>
               <Text translate={false} style={s.resultCountText}>{visible.length}</Text>
             </View>
-            {hasActiveFilters && (
-              <Pressable
-                style={s.clearFilter}
-                onPress={clearFilters}
-                accessibilityRole="button"
-                accessibilityLabel="Clear appointment filters"
-              >
-                <AppIcon name="x" size={12} color="#0F766E" strokeWidth={2.2} />
-                <Text style={s.clearFilterText}>Clear filters</Text>
-              </Pressable>
-            )}
           </View>
           <View style={s.toolbar}>
             <View style={s.search}>
@@ -342,6 +377,26 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
               <AppIcon name="filter" size={18} color={dateFilter.mode !== 'all' ? '#FFFFFF' : '#0F766E'} strokeWidth={2} />
               {dateFilter.mode !== 'all' && <View style={s.filterActiveDot} />}
             </Pressable>
+            <Pressable
+              style={[s.clinicFilterButton, clinicFilter !== 'All' && s.clinicFilterButtonActive]}
+              onPress={() => setClinicPickerOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open clinic filter"
+            >
+              <AppIcon name="home" size={17} color="#0F766E" strokeWidth={2.1} />
+              {clinicFilter !== 'All' && <View style={s.filterActiveDot} />}
+            </Pressable>
+            {hasActiveFilters && (
+              <Pressable
+                style={s.toolbarClearButton}
+                onPress={clearFilters}
+                accessibilityRole="button"
+                accessibilityLabel="Clear appointment filters"
+              >
+                <AppIcon name="x" size={13} color="#0F766E" strokeWidth={2.2} />
+                <Text style={s.clearFilterText}>Clear</Text>
+              </Pressable>
+            )}
           </View>
 
           {dateFilter.mode !== 'all' && (
@@ -387,17 +442,55 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
             </Text>
           </View>
         ) : (
-          visible.map((item) => (
-            <AppointmentListCard
-              key={item.key}
-              item={item}
-              highlighted={isFocused(item)}
-              onLayout={(e) => onCardLayout(item, e.nativeEvent.layout.y)}
-              onDelete={deleteAppointment}
-            />
-          ))
+          <>
+            {pageRows.map((item) => (
+              <AppointmentListCard
+                key={item.key}
+                item={item}
+                highlighted={isFocused(item)}
+                onLayout={(e) => onCardLayout(item, e.nativeEvent.layout.y)}
+                onDelete={deleteAppointment}
+              />
+            ))}
+            <View style={s.pagination}>
+              <Text style={s.pageInfo}>Showing {first + 1} to {Math.min(first + PAGE_SIZE, visible.length)} of {visible.length} appointments</Text>
+              <View style={s.pageBtns}>
+                <Pressable disabled={safePage === 1} onPress={() => setPage(safePage - 1)} style={[s.pageBtn, safePage === 1 && s.pageBtnDisabled]}>
+                  <AppIcon name="chevron-left" size={15} color="#0D9488" strokeWidth={2.6} />
+                </Pressable>
+                <Text translate={false} style={s.pageNow}>{safePage} / {totalPages}</Text>
+                <Pressable disabled={safePage === totalPages} onPress={() => setPage(safePage + 1)} style={[s.pageBtn, safePage === totalPages && s.pageBtnDisabled]}>
+                  <AppIcon name="chevron-right" size={15} color="#0D9488" strokeWidth={2.6} />
+                </Pressable>
+              </View>
+            </View>
+          </>
         )}
       </ScrollView>
+      <Modal visible={clinicPickerOpen} transparent animationType="fade" onRequestClose={() => setClinicPickerOpen(false)}>
+        <Pressable style={s.overlay} onPress={() => setClinicPickerOpen(false)}>
+          <View style={s.sheet}>
+            <View style={s.handle} />
+            <Text style={s.sheetTitle}>Clinic</Text>
+            {clinicOptions.map((option) => {
+              const active = clinicFilter === option;
+              return (
+                <Pressable
+                  key={option}
+                  style={s.sheetOption}
+                  onPress={() => {
+                    setClinicFilter(option);
+                    setClinicPickerOpen(false);
+                  }}
+                >
+                  <Text translate={false} style={[s.sheetOptionText, active && s.sheetOptionTextActive]}>{option}</Text>
+                  {active && <AppIcon name="check-mark" size={16} color="#0F766E" strokeWidth={2.6} />}
+                </Pressable>
+              );
+            })}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -462,7 +555,17 @@ function AppointmentListCard({ item, highlighted, onLayout, onDelete }) {
         </View>
       </View>
 
-      {!!item.reason && <Text translate={false} style={s.reasonText} numberOfLines={2}>{item.reason}</Text>}
+      {(item.reason || (item.clinicName && item.clinicName !== 'Not assigned')) && (
+        <View style={s.reasonRow}>
+          {!!item.reason && <Text translate={false} style={s.reasonText} numberOfLines={1}>{item.reason}</Text>}
+          {!!item.clinicName && item.clinicName !== 'Not assigned' && (
+            <View style={s.clinicBadge} accessibilityLabel={`Clinic: ${item.clinicName}`}>
+              <AppIcon name="home" size={11} color="#0F766E" strokeWidth={2.2} />
+              <Text translate={false} style={s.clinicBadgeText} numberOfLines={1}>{item.clinicName}</Text>
+            </View>
+          )}
+        </View>
+      )}
 
       <View style={s.cardBottom}>
         <AppIcon name="clock" size={13} color="#64748B" strokeWidth={2} />
@@ -515,13 +618,15 @@ const s = createDoctorStyles({
   listTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
   resultCount: { minWidth: 25, height: 25, borderRadius: 13, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E6F7F5' },
   resultCountText: { fontSize: 11.5, fontWeight: '800', color: '#0F766E' },
-  clearFilter: { marginLeft: 'auto', minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 9, backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4' },
   clearFilterText: { fontSize: 11.5, fontWeight: '700', color: '#0F766E' },
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   search: { flex: 1, height: 40, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 11, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11 },
   searchInput: { flex: 1, fontSize: 13, color: '#0F172A', paddingVertical: 0, marginLeft: 7 },
   filterButton: { width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4' },
-  filterButtonActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  filterButtonActive: { backgroundColor: '#E6F6F3', borderColor: '#0D9488' },
+  clinicFilterButton: { width: 40, height: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4' },
+  clinicFilterButtonActive: { backgroundColor: '#E6F6F3', borderColor: '#0D9488' },
+  toolbarClearButton: { height: 40, flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, borderRadius: 11, backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4' },
   filterActiveDot: { position: 'absolute', top: 7, right: 7, width: 6, height: 6, borderRadius: 3, backgroundColor: '#FDE68A', borderWidth: 1, borderColor: '#FFFFFF' },
   dateIndicator: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 12, backgroundColor: '#F8FFFD', borderWidth: 1, borderColor: '#BFE8E1' },
   dateIndicatorIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E6F7F5' },
@@ -535,6 +640,20 @@ const s = createDoctorStyles({
   segmentItemActive: { backgroundColor: '#F0FDFA', borderColor: '#5EEAD4' },
   segmentLabel: { fontSize: 12.5, fontWeight: '600', color: '#475569' },
   segmentLabelActive: { color: '#0F766E', fontWeight: '700' },
+
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.28)' },
+  sheet: { maxHeight: '78%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 28 },
+  handle: { alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', marginBottom: 14 },
+  sheetTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A', marginBottom: 8 },
+  sheetOption: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  sheetOptionText: { fontSize: 14, color: '#334155' },
+  sheetOptionTextActive: { color: '#0F766E', fontWeight: '800' },
+  pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, marginBottom: 8 },
+  pageInfo: { flex: 1, fontSize: 12, color: '#667085' },
+  pageBtns: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  pageBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CDE7E3', alignItems: 'center', justifyContent: 'center' },
+  pageBtnDisabled: { opacity: 0.4 },
+  pageNow: { fontSize: 12.5, fontWeight: '700', color: '#344054' },
 
   card: { backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CCFBF1', borderRadius: 14, padding: 12, marginBottom: 10, ...shadow },
   cardEmergency: { borderColor: '#FECACA' },
@@ -555,7 +674,10 @@ const s = createDoctorStyles({
   metaLine: { fontSize: 12, color: '#64748B', marginTop: 2 },
   typeBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 },
   typeText: { fontSize: 12, fontWeight: '700' },
-  reasonText: { fontSize: 13, lineHeight: 18, color: '#334155', marginTop: 9, marginLeft: 44 },
+  reasonRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 9, marginLeft: 44, minWidth: 0 },
+  reasonText: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: '#334155' },
+  clinicBadge: { maxWidth: '46%', minHeight: 27, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 14, backgroundColor: '#E6F7F5', borderWidth: 1, borderColor: '#B7EDE5' },
+  clinicBadgeText: { flexShrink: 1, fontSize: 11, lineHeight: 14, fontWeight: '800', color: '#0F766E' },
   cardBottom: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   timeText: { flex: 1, fontSize: 12, color: '#64748B' },
   statusPill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },

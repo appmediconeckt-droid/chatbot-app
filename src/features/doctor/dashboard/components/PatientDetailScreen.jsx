@@ -26,11 +26,20 @@ const dateFilterLabel = (filter) => {
   return filter.from ? dayKeyLabel(filter.from) : 'All dates';
 };
 
-export default function PatientDetailScreen({ patient, onBack, onVisitPress }) {
+export default function PatientDetailScreen({ patient, clinicFilter = 'All', onBack, onVisitPress }) {
   const [page, setPage] = useState(1);
   const [dateFilter, setDateFilter] = useState({ mode: 'all', from: '', to: '' });
   const [pickerOpen, setPickerOpen] = useState(false);
-  const records = patient?.records || [];
+  const allRecords = patient?.records;
+  const records = useMemo(
+    () => {
+      const source = allRecords || [];
+      return clinicFilter === 'All'
+        ? source
+        : source.filter((record) => String(record.clinicName || '').trim() === String(clinicFilter).trim());
+    },
+    [allRecords, clinicFilter],
+  );
 
   const filtered = useMemo(
     () => records.filter((record) => {
@@ -119,7 +128,15 @@ export default function PatientDetailScreen({ patient, onBack, onVisitPress }) {
                     <Text style={s.timeText}>{record.time}</Text>
                   </View>
                 </View>
-                <Text translate={false} style={s.problem} numberOfLines={2}>{record.problem}</Text>
+                <View style={s.problemRow}>
+                  <Text translate={false} style={s.problem} numberOfLines={2}>{record.problem}</Text>
+                  {!!record.clinicName && (
+                    <View style={s.clinicBadge} accessibilityLabel={`Clinic: ${record.clinicName}`}>
+                      <AppIcon name="home" size={12} color="#0F766E" strokeWidth={2.1} />
+                      <Text translate={false} style={s.clinicBadgeText} numberOfLines={1}>{record.clinicName}</Text>
+                    </View>
+                  )}
+                </View>
                 {/* One compact footer row: token on the left; on the right the
                     follow-up (only when one is booked) and a short Details link. */}
                 <View style={s.footer}>
@@ -200,7 +217,10 @@ const s = createDoctorStyles({
   timeText: { fontSize: 12.5, color: '#667085' },
   visit: { backgroundColor: '#FFF', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8, borderWidth: 1, borderColor: '#E3EEEC' },
   visitTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  problem: { fontSize: 13.5, fontWeight: '700', color: '#17243A', marginTop: 6 },
+  problemRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  problem: { flex: 1, fontSize: 13.5, fontWeight: '700', color: '#17243A' },
+  clinicBadge: { flexShrink: 1, maxWidth: '43%', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 999, backgroundColor: '#E6FBF8' },
+  clinicBadgeText: { fontSize: 11, fontWeight: '800', color: '#0F766E' },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8 },
   footerLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   footerRight: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },

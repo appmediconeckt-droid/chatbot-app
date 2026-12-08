@@ -19,6 +19,7 @@ import { apiError, fetchDisplayQueue, fetchDoctorDisplays } from '../receptionis
 import { assignedClinicId, assignedDoctorId, clinicDisplayUrl, displayTime, selectDisplayClinic, statusLabel } from '../receptionistUtils';
 import { translatePhrase } from '../../../hooks/useSmartT';
 import ShareTargetSheet from '../../doctor/dashboard/components/ShareTargetSheet';
+import { formatWaitMinutes } from '../../../utils/waitTime';
 
 const clinicLabel = (row) => `${row.clinic?.name}${row.clinic?.room ? ` - Room ${row.clinic.room}` : ''}`;
 
@@ -133,7 +134,9 @@ export default function LedDisplaySection({ profile, clinic, onNavigate }) {
   };
 
   const doctorName = queue?.doctor?.name || selected?.doctor?.name || profile.assignedDoctorName;
-  const wait = queue?.estimatedWaitLabel || (queue?.estimatedWaitMinutes != null ? `${queue.estimatedWaitMinutes} min` : '--');
+  const wait = queue?.estimatedWaitMinutes != null
+    ? formatWaitMinutes(queue.estimatedWaitMinutes)
+    : queue?.estimatedWaitLabel || '--';
   const statusLine = queue?.breakInfo?.headline || statusLabel(queue?.doctorStatus || 'Live queue');
   const nextTokens = (queue?.nextTokens || []).slice(0, 5);
   const reload = () => setRefresh((value) => value + 1);

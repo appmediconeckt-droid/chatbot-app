@@ -109,6 +109,7 @@ export default function FollowUpDetailsScreen({ followUp, onBack, onEdit, onCanc
         <View style={s.card}>
           <SectionLabel icon="pulse" text="CLINICAL CONTEXT" />
           <Context icon={typeMeta.icon} label="Follow-up Type" value={typeMeta.label} />
+          {!!followUp.clinicName && <Context icon="home" label="Clinic" value={followUp.clinicName} />}
           <Context icon="user" label="Assigned Doctor" value={followUp.doctor || 'N/A'} />
           <Context icon="calendar" label="Last Visit" value={lastVisit ? lastVisit.toLocaleDateString(displayLocale('en-US'), { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A'} last />
         </View>

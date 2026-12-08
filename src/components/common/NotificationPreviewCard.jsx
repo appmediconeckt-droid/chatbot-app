@@ -10,6 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '../TranslatedText';
 
 const relativeTime = (value) => {
@@ -56,6 +57,7 @@ export default function NotificationPreviewCard({
   title = 'Notifications',
 }) {
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const preview = items.slice(0, 4).map(normalize);
   const cardWidth = Math.min(390, Math.max(280, width - 24));
 
@@ -68,7 +70,7 @@ export default function NotificationPreviewCard({
       navigationBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { paddingTop: Math.max(insets.top + 16, 76) }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close notifications preview" />
         <View style={[styles.card, { width: cardWidth, borderTopColor: accentColor }]}>
           <View style={styles.header}>

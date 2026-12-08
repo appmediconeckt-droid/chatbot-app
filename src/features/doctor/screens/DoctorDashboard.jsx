@@ -634,6 +634,9 @@ export default function DoctorDashboard({ navigation, route }) {
   const [activeScreen, setActiveScreen] = useState('dashboard');
   const [selectedListPatient, setSelectedListPatient] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [patientFilters, setPatientFilters] = useState({
+    search: '', clinicFilter: 'All', gender: 'All', bloodGroup: 'All', sort: 'Newest First',
+  });
   const [selectedPatient, setSelectedPatient] = useState(null);
   const [isCreateStaffOpen, setIsCreateStaffOpen] = useState(false);
   const [isStaffProfileOpen, setIsStaffProfileOpen] = useState(false);
@@ -1690,6 +1693,7 @@ export default function DoctorDashboard({ navigation, route }) {
         <SafeAreaView style={styles.safeArea}>
           <PatientDetailScreen
             patient={selectedListPatient}
+            clinicFilter={patientFilters.clinicFilter}
             onBack={goBack}
             onVisitPress={(record) => { setSelectedRecord(record); openScreen('visitDetail'); }}
           />
@@ -1709,7 +1713,11 @@ export default function DoctorDashboard({ navigation, route }) {
       return (
         <SafeAreaView style={styles.safeArea} edges={NAV_SCREEN_EDGES}>
           <DoctorHeader onMenuPress={() => setSidebarVisible(true)} onProfilePress={onProfilePress} onNotificationsPress={openNotifications} onNotificationOpen={openFromNotification} onSettingsPress={() => openScreen('settings')} />
-          <PatientsScreen onPatientPress={(patient) => { setSelectedListPatient(patient); openScreen('patientDetail'); }} />
+          <PatientsScreen
+            filterState={patientFilters}
+            onFilterStateChange={setPatientFilters}
+            onPatientPress={(patient) => { setSelectedListPatient(patient); openScreen('patientDetail'); }}
+          />
           <DoctorBottomNavigation
             active="Patients"
             onChange={(label) => {

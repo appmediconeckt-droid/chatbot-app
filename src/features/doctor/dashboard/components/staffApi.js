@@ -9,7 +9,7 @@
 // camelCase shape (firstName/lastName) failed with "Staff name is required".
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axiosInstance, { API_BASE_URL } from '../../../../axiosConfig';
-import { getDoctorIdFromUser, getStoredDoctorUser } from '../api/doctorAppointments';
+import { getDoctorIdFromUser, getStoredDoctorUser, pickFirst } from '../api/doctorAppointments';
 import { loadDoctorClinics } from '../api/doctorClinics';
 import { clearStaffDocuments } from './staffDocuments';
 import { formatPhoneNumber } from '../../../../utils/countryCodes';
@@ -174,13 +174,31 @@ const getNestedArray = (payload) => {
 const avatarFor = (name) => `https://ui-avatars.com/api/?background=0D9488&color=fff&name=${encodeURIComponent(name || 'Staff')}`;
 
 // Web normalizeStaffRow, returning the fields the app's staff screens read.
-export function normalizeStaff(doc = {}) {
+export function normalizeStaff(doc = {}, clinicDirectory = {}) {
   const first = doc.first_name || doc.firstName || '';
   const last = doc.last_name || doc.lastName || '';
   const name = doc.full_name || doc.fullName || doc.name || [first, last].filter(Boolean).join(' ') || 'Staff Member';
   const [firstName, ...rest] = name.split(/\s+/);
   const rawId = doc.id || doc._id || doc.user_id || doc.staff_id;
   const roleKey = roleLabelToKey(String(doc.role || doc.user_role || doc.staff_role || doc.designation || '').toLowerCase()) || '';
+  const clinicObject = [doc.clinic, doc.hospital, doc.clinic_id, doc.clinicId, doc.hospital_id]
+    .find((value) => value && typeof value === 'object');
+  const clinicIdValue = typeof doc.clinic_id === 'object'
+    ? pickFirst(doc.clinic_id?._id, doc.clinic_id?.id, doc.clinic_id?.clinic_id)
+    : pickFirst(doc.clinic_id, doc.clinicId, doc.hospital_id, doc.hospitalId, clinicObject?._id, clinicObject?.id);
+  const clinicId = clinicIdValue ? String(clinicIdValue) : '';
+  const directoryClinic = clinicDirectory[clinicId] || {};
+  const clinicName = pickFirst(
+    doc.clinic_name,
+    doc.clinicName,
+    typeof doc.clinic === 'string' ? doc.clinic : undefined,
+    typeof doc.hospital === 'string' ? doc.hospital : undefined,
+    clinicObject?.clinic_name,
+    clinicObject?.clinicName,
+    clinicObject?.name,
+    directoryClinic.name,
+    '',
+  );
   // Older builds could cache a non-string photo; only a valid uri is used.
   const cached = rawId ? photoUri(photoCache?.[rawId]) : '';
   return {
@@ -195,8 +213,8 @@ export function normalizeStaff(doc = {}) {
     department: toTitleCase(doc.department || doc.department_name || 'General'),
     role: roleKeyToLabel(roleKey),
     roleKey,
-    clinicId: String(doc.clinic_id || doc.clinicId || ''),
-    clinicName: doc.clinic_name || doc.clinicName || '',
+    clinicId,
+    clinicName: String(clinicName || ''),
     shift: toTitleCase(doc.shift || doc.shift_preference || 'Morning'),
     // Exact shift timings (web: shift_start_time / shift_end_time / shift_time).
     shiftStartTime: doc.shift_start_time || doc.shiftStartTime
@@ -225,13 +243,17 @@ const pickRecord = (data) => data?.user || data?.data || data?.staff || data;
 export const fetchStaff = async () => {
   await loadPhotoCache();
   const doctorId = await getDoctorId();
-  const { data } = await axiosInstance.get('/api/staff', { params: { doctor_id: doctorId || undefined } });
+  const [{ data }, clinics] = await Promise.all([
+    axiosInstance.get('/api/staff', { params: { doctor_id: doctorId || undefined } }),
+    doctorId ? loadDoctorClinics(String(doctorId)).catch(() => []) : Promise.resolve([]),
+  ]);
+  const clinicDirectory = Object.fromEntries(clinics.map((clinic) => [String(clinic.id), clinic]));
   return getNestedArray(data)
     .filter((doc) => {
       const role = String(doc.role || doc.user_role || doc.staff_role || doc.designation || '').toLowerCase();
       return !role || STAFF_ROLE_VALUES.includes(role) || ROLE_LABELS[role];
     })
-    .map(normalizeStaff);
+    .map((doc) => normalizeStaff(doc, clinicDirectory));
 };
 
 // Same loader as Clinic Settings, so a clinic saved there always shows up here.
@@ -271,13 +293,13 @@ export const createStaff = async (form, photo = null) => {
   };
   const { data } = await axiosInstance.post('/api/staff', body);
   const record = pickRecord(data) || {};
-  const created = normalizeStaff({ ...body, ...record });
+  const created = normalizeStaff({ ...body, ...record, clinic_name: record.clinic_name || form.clinicName });
   if (photo) await rememberPhoto(created.rawId, serverPhoto(record) || photo);
   // The server emails the login details to the new staff member. If it says
   // the email failed, the screen falls back to showing / sharing them.
   const emailFlag = [data?.emailSent, data?.mailSent, data?.credentialsSent, data?.email_sent, data?.data?.emailSent]
     .find((value) => value !== undefined && value !== null);
-  return { ...normalizeStaff({ ...body, ...record }), credentialsEmailed: emailFlag === undefined ? null : Boolean(emailFlag) };
+  return { ...normalizeStaff({ ...body, ...record, clinic_name: record.clinic_name || form.clinicName }), credentialsEmailed: emailFlag === undefined ? null : Boolean(emailFlag) };
 };
 
 // `changes`: { fullName, clinicId, email, phone, department, role, shift,
@@ -291,7 +313,7 @@ export const updateStaff = async (rawId, changes, photo) => {
     email: changes.email,
     contact_number: changes.phone,
     department: changes.department,
-    role: roleLabelToKey(changes.role),
+    ...(changes.role ? { role: roleLabelToKey(changes.role) } : {}),
     shift: changes.shift,
     shift_start_time: changes.shiftStartTime || undefined,
     shift_end_time: changes.shiftEndTime || undefined,

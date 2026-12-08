@@ -30,9 +30,6 @@ export const TUNNEL_HEADERS = API_BASE_URL.includes('devtunnels.ms')
 Object.assign(axios.defaults.headers.common, TUNNEL_HEADERS);
 const PUBLIC_AUTH_PATHS = [
   '/api/auth/login',
-  // NOT '/api/auth/logout': the backend route is behind authMiddleware, so it needs the
-  // Bearer token. Listing it here stripped the header and made every logout 401.
-  // logout-other-devices is public on the backend, so keep it listed explicitly.
   '/api/auth/logout-other-devices',
   '/api/auth/refresh-token',
   '/api/auth/google',

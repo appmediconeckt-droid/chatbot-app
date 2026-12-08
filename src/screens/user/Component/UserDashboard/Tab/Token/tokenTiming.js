@@ -1,3 +1,5 @@
+import { formatWaitMinutes } from '../../../../../../utils/waitTime';
+
 export const getTokenDisplayTime = (value) => {
   if (value == null || value === '') return null;
   const timestamp = new Date(value).getTime();
@@ -16,7 +18,7 @@ export const formatWaitLabel = (seconds) => {
   if (seconds == null || !Number.isFinite(seconds)) return '--';
   const value = Math.max(0, Math.ceil(seconds));
   if (value < 60) return '< 1 min';
-  return `${Math.ceil(value / 60)} min`;
+  return formatWaitMinutes(value / 60);
 };
 
 export const getLiveTokenTiming = (current = {}, queue = {}, now = Date.now()) => {

@@ -21,8 +21,8 @@ const parseKey = (key) => {
 };
 const formatSelectedDate = (key) => {
   const [year, month, day] = String(key || '').split('-');
-  if (!year || !month || !day) return 'DD-MM-YY';
-  return `${day}-${month}-${year.slice(-2)}`;
+  if (!year || !month || !day) return 'DD-MM-YYYY';
+  return `${day}-${month}-${year}`;
 };
 
 const monthLabel = (m, style) =>

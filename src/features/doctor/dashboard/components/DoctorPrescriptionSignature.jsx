@@ -85,6 +85,7 @@ export default function DoctorPrescriptionSignature({ profile, loading, onSaved 
         </Pressable>
       </View>
       {drawing && <SignaturePad visible title={drawLabel} signerName={profile?.fullName || profile?.name}
+        primaryColor={colors.blue}
         onCancel={() => setDrawing(false)} onDone={asset => { setDrawing(false); selectFile(asset); }} />}
     </View>
   );

@@ -9,6 +9,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import AppIcon from '../icons/AppIcon';
 import TimePickerSheet from './TimePickerSheet';
 import ClearAvailabilityModal from './ClearAvailabilityModal';
+import DeleteTimeRangeModal from './DeleteTimeRangeModal';
 import { KeyboardSheet, KeyboardSheetOverlay, KeyboardSheetScroll } from '../../../../components/common/KeyboardSheet';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { colors, createDoctorStyles, doctorGradient, gradientDirection } from '../theme';
@@ -299,6 +300,7 @@ export default function CalendarAvailabilityScreen() {
   const [clearAllOpen, setClearAllOpen] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
   const [clearAllError, setClearAllError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
   // { context: 'row' | 'newRange', index?, field: 'start' | 'end' }
   const [picker, setPicker] = useState(null);
 
@@ -642,14 +644,13 @@ export default function CalendarAvailabilityScreen() {
     const list = type === 'date' ? availabilityDateMap[key]?.ranges || [] : availabilityWeekdayMap[key] || [];
     const range = list[index];
     if (!range) return;
-    Alert.alert(
-      'Delete time range',
-      `Delete ${formatTime12h(range.start)} – ${formatTime12h(range.end)} for ${type === 'date' ? key : `every ${DAYS[key]}`}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => deleteSavedRange(type, key, index) },
-      ],
-    );
+    setDeleteTarget({
+      type,
+      key,
+      index,
+      timeLabel: `${formatTime12h(range.start)} – ${formatTime12h(range.end)}`,
+      targetLabel: type === 'date' ? key : `Every ${DAYS[key]}`,
+    });
   };
 
   // ---- edit a saved range -------------------------------------------------
@@ -894,7 +895,7 @@ export default function CalendarAvailabilityScreen() {
       setSlotPreview([]);
       Alert.alert(
         'Add a time range first',
-        `No time range is set for ${selectedClinic.name || 'this clinic'} yet. Select the date(s), add a Start Time, End Time and Slot Duration, then tap Generate Slots.`,
+        `No time range is set for ${selectedClinic.name || 'this clinic'} yet. Select the date or dates, add a Start Time, End Time and Slot Duration, then tap Generate Slots.`,
       );
       return;
     }
@@ -1479,6 +1480,19 @@ export default function CalendarAvailabilityScreen() {
         error={clearAllError}
         onCancel={() => setClearAllOpen(false)}
         onConfirm={confirmClearAll}
+      />
+      <DeleteTimeRangeModal
+        visible={Boolean(deleteTarget)}
+        timeLabel={deleteTarget?.timeLabel}
+        targetLabel={deleteTarget?.targetLabel}
+        deleting={busy}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          deleteSavedRange(target.type, target.key, target.index);
+        }}
       />
 
       {/* Edit panel opened from the main screen (Time Ranges card / Recurring

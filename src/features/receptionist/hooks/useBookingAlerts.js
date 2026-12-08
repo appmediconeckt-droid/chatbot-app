@@ -5,6 +5,7 @@
 // replay the whole day.
 import { useEffect, useRef } from 'react';
 import { displaySystemNotification } from '../../../services/notificationService';
+import { addLocalNotification } from '../../../services/localNotifications';
 import { clockLabel, dedupeRows, indiaToday, patientKey } from '../receptionistUtils';
 import { translatePhrase } from '../../../hooks/useSmartT';
 
@@ -37,6 +38,13 @@ const notify = (title, body) => displaySystemNotification({
   data: { type: 'APPOINTMENT', source: 'receptionist-feed' },
 }).catch(() => {});
 
+const saveNotification = (row, title, body) => addLocalNotification({
+  title,
+  message: body,
+  type: 'appointment',
+  appointmentId: row?.id,
+}).catch(() => {});
+
 export default function useBookingAlerts(data, clinic) {
   const seen = useRef(null);
 
@@ -58,11 +66,24 @@ export default function useBookingAlerts(data, clinic) {
 
     const emergencies = fresh.filter((row) => row.emergency);
     if (fresh.length <= MAX_SINGLE_ALERTS) {
-      fresh.forEach((row) => { const { title, body } = describe(row); notify(title, body); });
+      fresh.forEach((row) => {
+        const { title, body } = describe(row);
+        saveNotification(row, title, body);
+        notify(title, body);
+      });
       return;
     }
-    emergencies.forEach((row) => { const { title, body } = describe(row); notify(title, body); });
+    emergencies.forEach((row) => {
+      const { title, body } = describe(row);
+      saveNotification(row, title, body);
+      notify(title, body);
+    });
     const others = fresh.length - emergencies.length;
-    if (others > 0) notify(`${others} new patients in today’s queue`, 'Open the receptionist app to see the latest bookings.');
+    if (others > 0) {
+      const title = `${others} new patients in today’s queue`;
+      const body = 'Open the receptionist app to see the latest bookings.';
+      saveNotification(null, title, body);
+      notify(title, body);
+    }
   }, [data]);
 }

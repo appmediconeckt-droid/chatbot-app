@@ -9,6 +9,7 @@ import { appointmentToDocument } from '../../../../../../utils/consultationPresc
 import {
   ActivityIndicator,
   Alert,
+  Image,
   RefreshControl,
   ScrollView,
   StatusBar,
@@ -23,6 +24,7 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import LinearGradient from 'react-native-linear-gradient';
 import Text from '../../../../../../components/TranslatedText';
+import DateOfBirthPicker from '../../../../../../components/common/DateOfBirthPicker';
 import axiosInstance, {
   API_BASE_URL,
   TUNNEL_HEADERS,
@@ -85,9 +87,9 @@ const chatPrescriptionKind = (item, issuers) => {
 
 // A chat prescription written by a doctor → the same compact doctor card and
 // Rx-pad view as a doctor's appointment prescription (grouped with them).
-const chatToDoctorPrescription = item => {
+const chatToDoctorPrescription = (item, issuerProfile = {}) => {
   const id = String(getId(item) || '');
-  const issuer = item?.psychiatrist || {};
+  const issuer = { ...issuerProfile, ...(item?.psychiatrist || {}) };
   const rawName = issuer.fullName || issuer.name || item?.doctorName || 'Doctor';
   const doctorId = String(issuer.id || issuer._id || item?.psychiatristId || '');
   const specialization = Array.isArray(issuer.specialization)
@@ -100,6 +102,8 @@ const chatToDoctorPrescription = item => {
     doctorKey: doctorId || rawName,
     doctorId,
     clinicId: '',
+    doctorProfile: issuer,
+    profilePhoto: profilePhotoUri(issuer),
     rxNumber: id ? `RX-${id.slice(-6).toUpperCase()}` : '',
     doctorName: /^dr\.?\s/i.test(rawName) ? rawName : `Dr. ${rawName}`,
     specialization: specialization || 'Consulting Doctor',
@@ -119,6 +123,38 @@ const chatToDoctorPrescription = item => {
     tests: [],
     additionalNotes: '',
     followUpDate: '',
+  };
+};
+
+// Keep psychiatrist chat prescriptions in the same visit-record shape as
+// doctor prescriptions. The original item is retained for the psychiatrist
+// preview because it also carries photo verification and signature metadata.
+const chatToPsychiatristPrescription = item => {
+  const id = String(getId(item) || '');
+  const issuer = item?.psychiatrist || item?.consultant || item?.doctor || {};
+  const rawName = issuer.fullName || issuer.name || item?.doctorName || 'Psychiatrist';
+  const specialization = Array.isArray(issuer.specialization)
+    ? issuer.specialization.filter(Boolean).join(', ')
+    : issuer.specialization;
+  return {
+    kind: 'psychiatrist',
+    sourceItem: item,
+    id: `chat-${id}`,
+    doctorKey: String(issuer.id || issuer._id || item?.psychiatristId || rawName),
+    doctorId: String(issuer.id || issuer._id || item?.psychiatristId || ''),
+    doctorProfile: issuer,
+    profilePhoto: profilePhotoUri(issuer),
+    doctorName: /^dr\.?\s/i.test(rawName) ? rawName : `Dr. ${rawName}`,
+    specialization: specialization || 'Psychiatrist',
+    date: item?.issuedAt || item?.createdAt,
+    diagnosis: item?.problem || item?.patientProblem || item?.diagnosis || '',
+    complaint: item?.problem || item?.patientProblem || '',
+    medicines: getMedicines(item),
+    advice: item?.instructions || '',
+    tests: [],
+    followUpDate: '',
+    verificationStatus: item?.verificationStatus || (hasPrescriptionPatientPhoto(item) ? 'pending' : 'photo_required'),
+    hasPatientPhoto: Boolean(item?.hasPatientPhoto),
   };
 };
 
@@ -146,6 +182,8 @@ const recordToDoctorPrescription = item => {
     doctorKey: doctorId || rawName,
     doctorId,
     clinicId: '',
+    doctorProfile: issuer,
+    profilePhoto: profilePhotoUri(issuer),
     rxNumber: apiId ? `RX-${apiId.slice(-6).toUpperCase()}` : '',
     doctorName: /^dr\.?\s/i.test(rawName) ? rawName : `Dr. ${rawName}`,
     specialization: specialization || 'Consulting Doctor',
@@ -184,6 +222,10 @@ const getMedicines = item => {
   const medicines = item?.medicines || item?.medicine || item?.drugs || [];
   return Array.isArray(medicines) ? medicines : [];
 };
+
+const hasPrescriptionPatientPhoto = item => Boolean(
+  item?.hasPatientPhoto || item?.patientPhotoUrl || item?.photoUrl || item?.patientPhoto,
+);
 
 // Who wrote the prescription — shown as a badge so the patient can tell a
 // psychiatrist's prescription from a doctor's consultation prescription.
@@ -271,6 +313,8 @@ const toDoctorPrescription = (rawAppt, issuers) => {
     id: `appointment-${apiId}`,
     doctorKey: String(doctorId || rawName),
     doctorId: doctorId ? String(doctorId) : '',
+    doctorProfile: doctor,
+    profilePhoto: profilePhotoUri(doctor) || profilePhotoUri(issuer),
     clinicId: String(appt.clinic_id?._id || appt.clinic_id || ''),
     rxNumber: apiId ? `RX-${apiId.slice(-6).toUpperCase()}` : '',
     doctorName:
@@ -394,6 +438,51 @@ const getDoctorInitials = (name = '') =>
     .join('')
     .toUpperCase() || 'DR';
 
+const profilePhotoUri = person => {
+  const photo = person?.profilePhoto || person?.profile_photo || person?.photo || person?.avatar || person?.image;
+  const value = typeof photo === 'object' ? photo?.url || photo?.uri : photo;
+  if (!value) return '';
+  if (/^(https?:|file:|content:|data:)/i.test(String(value))) return String(value);
+  return `${API_BASE_URL}${String(value).startsWith('/') ? '' : '/'}${value}`;
+};
+
+const dateKey = value => {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return String(value);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+};
+
+const dateFromKey = key => {
+  const [year, month, day] = String(key || '').split('-').map(Number);
+  return year && month && day ? new Date(year, month - 1, day) : new Date();
+};
+
+const formatRangeDateKey = key => {
+  const [year, month, day] = String(key || '').split('-');
+  return year && month && day ? `${day}-${month}-${year}` : '';
+};
+
+const getDiagnosisReason = record => {
+  const sourceItem = record?.sourceItem;
+  const value = [
+    record?.diagnosis,
+    record?.reason,
+    record?.visitReason,
+    record?.complaint,
+    record?.issue,
+    record?.document?.diagnosis,
+    sourceItem?.reason,
+    sourceItem?.visitReason,
+    sourceItem?.diagnosis,
+    sourceItem?.complaint,
+    sourceItem?.issue,
+    sourceItem?.problem,
+    sourceItem?.patientProblem,
+  ].find(item => String(item || '').trim());
+  return value || 'Consultation';
+};
+
 const SourceBadge = ({ kind }) => {
   const badge = SOURCE_BADGES[kind] || SOURCE_BADGES.doctor;
   return (
@@ -402,6 +491,27 @@ const SourceBadge = ({ kind }) => {
       <Text style={[styles.sourceBadgeText, { color: badge.text }]}>
         {badge.label}
       </Text>
+    </View>
+  );
+};
+
+const ProviderAvatar = ({ group, badge }) => {
+  const [failed, setFailed] = useState(false);
+  const photo = group.profilePhoto || profilePhotoUri(group.doctorProfile);
+  return (
+    <View style={[styles.doctorAvatar, { backgroundColor: badge.bg }]}>
+      {!!photo && !failed ? (
+        <Image
+          source={{ uri: photo }}
+          style={styles.doctorAvatarImage}
+          onError={() => setFailed(true)}
+          accessibilityLabel={`${group.doctorName} profile photo`}
+        />
+      ) : (
+        <Text translate={false} style={[styles.doctorAvatarText, { color: badge.text }]}>
+          {getDoctorInitials(group.doctorName)}
+        </Text>
+      )}
     </View>
   );
 };
@@ -428,6 +538,14 @@ const PrescriptionScreen = () => {
   const [previewItem, setPreviewItem] = useState(null);
   // Doctor / Psychiatrist switch (null = pick the side that has prescriptions).
   const [sourceTab, setSourceTab] = useState(null);
+  const [openProviderRx, setOpenProviderRx] = useState(null);
+  const [visitDateFilter, setVisitDateFilter] = useState('all');
+  const [visitDateFrom, setVisitDateFrom] = useState('');
+  const [visitDateTo, setVisitDateTo] = useState('');
+  const [dateFilterMenuOpen, setDateFilterMenuOpen] = useState(false);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [datePickerTarget, setDatePickerTarget] = useState('single');
+  const datePickerChainRef = useRef(false);
   const [openDoctorRx, setOpenDoctorRx] = useState(null);
 
   // The full-screen prescriptions have a green header under the status bar.
@@ -482,7 +600,10 @@ const PrescriptionScreen = () => {
     const appointmentRecords = myList.filter(isAppointmentRecord);
     const chatList = myList.filter(item => !isAppointmentRecord(item));
     const isDoctorChat = item => chatPrescriptionKind(item, issuerMap) === 'doctor';
-    const doctorChatList = chatList.filter(isDoctorChat).map(item => chatToDoctorPrescription(item, 'doctor'));
+    const doctorChatList = chatList.filter(isDoctorChat).map(item => {
+      const issuerId = String(item?.psychiatrist?.id || item?.psychiatrist?._id || item?.psychiatristId || '');
+      return chatToDoctorPrescription(item, issuerMap.get(issuerId));
+    });
 
     // What this load produced, saved for the next open (WhatsApp-style).
     const saved = { chat: null, doctor: null };
@@ -492,7 +613,11 @@ const PrescriptionScreen = () => {
 
     if (psychiatristResult.status === 'fulfilled') {
       setLoadError('');
-      saved.chat = chatList.filter(item => !isDoctorChat(item));
+      saved.chat = chatList.filter(item => !isDoctorChat(item)).map(item => {
+        const issuerId = String(item?.psychiatrist?.id || item?.psychiatrist?._id || item?.psychiatristId || '');
+        const issuer = issuerMap.get(issuerId);
+        return issuer ? { ...item, psychiatrist: { ...issuer, ...(item?.psychiatrist || {}) } } : item;
+      });
       setPrescriptions(saved.chat);
     } else {
       const error = psychiatristResult.reason;
@@ -573,7 +698,7 @@ const PrescriptionScreen = () => {
 
   const viewPrescription = async item => {
     const id = getId(item);
-    if (!item?.hasPatientPhoto) {
+    if (!hasPrescriptionPatientPhoto(item)) {
       setActionError(
         'Please upload your photo first to view this prescription.',
       );
@@ -668,193 +793,319 @@ const PrescriptionScreen = () => {
     );
   };
 
-  // Psychiatrist (chat) prescription — the same compact two-row card as a
-  // doctor's: who wrote it and when, then the medicine count, the photo
-  // check and the actions. The full prescription opens with View (it needs
-  // the patient's photo first).
-  const renderPrescription = (item, kind = 'psychiatrist') => {
-    const id = getId(item);
-    const badge = SOURCE_BADGES[kind] || SOURCE_BADGES.psychiatrist;
-    const medicines = getMedicines(item);
-    const medicineCount = `${medicines.length} medicine${medicines.length === 1 ? '' : 's'}`;
-    const hasPhoto = Boolean(
-      item?.hasPatientPhoto || item?.patientPhotoUrl || item?.photoUrl || item?.patientPhoto,
-    );
-    const verificationStatus =
-      item?.verificationStatus || (item?.hasPatientPhoto ? 'pending' : 'photo_required');
-    const status = PHOTO_STATUS[verificationStatus] || PHOTO_STATUS.photo_required;
-    const doctorName =
-      item?.psychiatrist?.fullName ||
-      item?.psychiatrist?.name ||
-      item?.consultant?.fullName ||
-      item?.consultant?.name ||
-      item?.doctorName ||
-      (kind === 'psychiatrist' ? 'Psychiatrist' : 'Doctor');
-    const problem = item?.patientProblem || item?.problem || item?.diagnosis || '';
-    const viewing = viewingId === id;
-    const uploading = uploadingId === id;
-    // The prescription opens only once a photo is uploaded: until then the
-    // card's one action is "Upload photo" (where a doctor card has View). A
-    // rejected photo can be replaced; one under review or verified can't.
-    const needsPhoto = !item?.hasPatientPhoto || verificationStatus === 'photo_required';
-    const canReupload = !needsPhoto && verificationStatus === 'rejected';
-
+  // Provider cards are intentionally summary-only. A card opens the complete
+  // visit table; it never opens a prescription or exposes medicine details.
+  const renderProviderCard = group => {
+    const badge = SOURCE_BADGES[group.kind] || SOURCE_BADGES.doctor;
+    const visits = group.visits?.length ? group.visits : [group];
     return (
       <TouchableOpacity
-        key={id || item.createdAt}
-        activeOpacity={0.85}
-        onPress={() => (needsPhoto ? uploadPhoto(item) : viewPrescription(item))}
-        disabled={viewing || uploading}
-        style={[
-          styles.card,
-          styles.cardCompact,
-          kind === 'psychiatrist' ? styles.cardPsychiatrist : styles.cardDoctor,
-        ]}
+        key={group.id}
+        activeOpacity={0.86}
+        onPress={() => { setOpenProviderRx(group); setVisitDateFilter('all'); setVisitDateFrom(''); setVisitDateTo(''); setDateFilterMenuOpen(false); setDatePickerOpen(false); }}
+        style={[styles.card, styles.cardCompact, styles.providerCard]}
+        accessibilityRole="button"
+        accessibilityLabel={`View ${group.doctorName} visit records`}
       >
         <View style={styles.cardHeader}>
-          <View style={[styles.doctorAvatar, { backgroundColor: badge.bg }]}>
-            <Text translate={false} style={[styles.doctorAvatarText, { color: badge.text }]}>
-              {getDoctorInitials(doctorName)}
-            </Text>
-          </View>
+          <ProviderAvatar group={group} badge={badge} />
           <View style={styles.cardTitleWrap}>
             <Text translate={false} style={[styles.cardTitle, styles.doctorNameText]} numberOfLines={1}>
-              {doctorName}
+              {group.doctorName}
             </Text>
             <Text translate={false} style={styles.cardMeta} numberOfLines={1}>
-              {formatDate(item?.createdAt || item?.issuedAt)}
-              {problem ? ` • ${problem}` : ''}
+              {group.specialization || badge.label}
             </Text>
           </View>
-          <SourceBadge kind={kind} />
+          <SourceBadge kind={group.kind} />
+        </View>
+        <View style={styles.providerCardFooter}>
+          <View style={styles.providerCardMeta}>
+            <View style={styles.providerMetaItem}>
+              <View style={styles.providerMetaText}>
+                <Text style={styles.providerCardLabel}>Latest visit</Text>
+                <Text style={styles.providerCardValue} numberOfLines={1}>{formatDate(group.date)}</Text>
+              </View>
+            </View>
+            <View style={styles.providerMetaDivider} />
+            <View style={styles.providerMetaItem}>
+              <View style={styles.providerMetaText}>
+                <Text style={styles.providerCardLabel}>Records</Text>
+                <Text style={styles.providerCardValue}>{visits.length} {visits.length === 1 ? 'record' : 'records'}</Text>
+              </View>
+            </View>
+          </View>
+          <View style={styles.viewLink}>
+            <Text style={styles.viewLinkText}>View Records</Text>
+            <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  // The table is the only place where a specific visit can be opened. This
+  // removes the old Visit 1 / Visit 2 switcher from the prescription page.
+  const renderProviderRecords = group => {
+    const visits = group.visits?.length ? group.visits : [group];
+    const visitDateOptions = [...new Set(visits.map(record => dateKey(record.date)).filter(Boolean))].sort();
+    const pickerToday = new Date();
+    const pickerFirstVisit = visitDateOptions.length
+      ? dateFromKey(visitDateOptions[0])
+      : pickerToday;
+    const pickerLastVisit = visitDateOptions.length
+      ? dateFromKey(visitDateOptions[visitDateOptions.length - 1])
+      : pickerToday;
+    // Keep the same comfortable browsing window as Appointments: five years
+    // before the first record through the end of the year after the latest.
+    const pickerMinDate = new Date(
+      Math.min(pickerFirstVisit.getFullYear(), pickerToday.getFullYear()) - 5,
+      0,
+      1,
+    );
+    const pickerMaxDate = new Date(
+      Math.max(pickerLastVisit.getFullYear(), pickerToday.getFullYear()) + 1,
+      11,
+      31,
+    );
+    const hasDateRange = Boolean(visitDateFrom || visitDateTo);
+    const hasSingleDate = visitDateFilter !== 'all';
+    const filteredVisits = !hasSingleDate && !hasDateRange
+      ? visits
+      : visits.filter(record => {
+        const recordDate = dateKey(record.date);
+        if (hasSingleDate && recordDate !== visitDateFilter) return false;
+        if (visitDateFrom && recordDate < visitDateFrom) return false;
+        if (visitDateTo && recordDate > visitDateTo) return false;
+        return true;
+      });
+    const badge = SOURCE_BADGES[group.kind] || SOURCE_BADGES.doctor;
+    const openVisitDatePicker = target => {
+      datePickerChainRef.current = target === 'from';
+      setDatePickerTarget(target);
+      setDateFilterMenuOpen(false);
+      setDatePickerOpen(true);
+    };
+    const handleVisitDatePicked = (event, selectedDate) => {
+      if (event?.type !== 'set' || !selectedDate) {
+        datePickerChainRef.current = false;
+        return;
+      }
+      const selectedKey = dateKey(selectedDate);
+      if (datePickerTarget === 'from') {
+        setVisitDateFilter('all');
+        setVisitDateFrom(selectedKey);
+        if (visitDateTo && selectedKey > visitDateTo) setVisitDateTo('');
+      } else if (datePickerTarget === 'to') {
+        setVisitDateFilter('all');
+        setVisitDateTo(selectedKey);
+      } else {
+        setVisitDateFrom('');
+        setVisitDateTo('');
+        setVisitDateFilter(selectedKey);
+      }
+    };
+    const closeVisitDatePicker = () => {
+      if (datePickerTarget === 'from' && datePickerChainRef.current) {
+        datePickerChainRef.current = false;
+        setDatePickerTarget('to');
+        setDatePickerOpen(true);
+        return;
+      }
+      datePickerChainRef.current = false;
+      setDatePickerOpen(false);
+    };
+    const pickerValue = datePickerTarget === 'from'
+      ? (visitDateFrom ? dateFromKey(visitDateFrom) : pickerFirstVisit)
+      : datePickerTarget === 'to'
+        ? (visitDateTo ? dateFromKey(visitDateTo) : pickerLastVisit)
+        : (hasSingleDate ? dateFromKey(visitDateFilter) : pickerLastVisit);
+    const pickerMinimumDate = datePickerTarget === 'to' && visitDateFrom
+      ? dateFromKey(visitDateFrom)
+      : pickerMinDate;
+    return (
+      <View style={styles.recordsPanel}>
+        <View style={styles.recordsHeader}>
+          <TouchableOpacity onPress={() => { setOpenProviderRx(null); setDateFilterMenuOpen(false); setDatePickerOpen(false); }} style={styles.recordsBack} hitSlop={8}>
+            <Ionicons name="arrow-back" size={18} color="#006B2C" />
+            <Text style={styles.recordsBackText}>All providers</Text>
+          </TouchableOpacity>
+          <View style={styles.recordsIdentity}>
+            <ProviderAvatar group={group} badge={badge} />
+            <View style={styles.cardTitleWrap}>
+              <Text translate={false} style={styles.recordsTitle}>{group.doctorName}</Text>
+              <Text translate={false} style={styles.cardMeta}>{visits.length} visit record{visits.length === 1 ? '' : 's'}</Text>
+            </View>
+            <SourceBadge kind={group.kind} />
+          </View>
         </View>
 
-        {verificationStatus === 'rejected' && !!item?.rejectionReason && (
-          <Text style={styles.rejectionText} numberOfLines={2}>
-            Photo rejected: {item.rejectionReason}
-          </Text>
+        <View style={styles.recordsToolbar}>
+          <View style={styles.recordsSectionCopy}>
+            <Text style={styles.recordsSectionTitle}>Visit history</Text>
+            <Text style={styles.recordsSectionSub}>
+              {filteredVisits.length} of {visits.length} record{visits.length === 1 ? '' : 's'}
+            </Text>
+          </View>
+          <View style={styles.dateFilterActions}>
+            {(hasSingleDate || hasDateRange) && (
+              <TouchableOpacity
+                onPress={() => { setVisitDateFilter('all'); setVisitDateFrom(''); setVisitDateTo(''); setDateFilterMenuOpen(false); setDatePickerOpen(false); }}
+                style={styles.dateFilterClearButton}
+                accessibilityRole="button"
+                accessibilityLabel="Clear date filters"
+                hitSlop={5}
+              >
+                <Ionicons name="close-circle-outline" size={15} color="#B42318" />
+                <Text style={styles.dateFilterClearButtonText}>Clear</Text>
+              </TouchableOpacity>
+            )}
+            <View style={styles.dateFilterWrap}>
+              <TouchableOpacity
+                onPress={() => setDateFilterMenuOpen(open => !open)}
+                style={[styles.dateFilterIconButton, (hasSingleDate || hasDateRange) && styles.dateFilterButtonActive]}
+                accessibilityRole="button"
+                accessibilityLabel="Filter visit dates"
+                hitSlop={6}
+              >
+                <Ionicons name="filter-outline" size={17} color={(hasSingleDate || hasDateRange) ? '#006B2C' : '#475569'} />
+                {(hasSingleDate || hasDateRange) && <View style={styles.dateFilterActiveDot} />}
+              </TouchableOpacity>
+              {dateFilterMenuOpen && (
+                <View style={styles.dateFilterMenu}>
+                <Text style={styles.dateFilterMenuTitle}>Filter visits</Text>
+                <TouchableOpacity
+                  onPress={() => openVisitDatePicker('single')}
+                  style={styles.dateFilterMenuItem}
+                >
+                  <Ionicons name="calendar-number-outline" size={16} color="#006B2C" />
+                  <View style={styles.dateFilterMenuDateCopy}>
+                    <Text style={styles.dateFilterMenuText}>Select date</Text>
+                    <Text style={styles.dateFilterMenuValue}>{hasSingleDate ? formatRangeDateKey(visitDateFilter) : 'dd-mm-yyyy'}</Text>
+                  </View>
+                  {hasSingleDate && <Ionicons name="checkmark" size={17} color="#006B2C" />}
+                </TouchableOpacity>
+                <View style={styles.dateFilterDivider} />
+                <Text style={styles.dateFilterSectionLabel}>Date range</Text>
+                <View style={styles.dateRangeRow}>
+                  <TouchableOpacity
+                    style={[styles.dateRangeField, !!visitDateFrom && styles.dateRangeFieldActive]}
+                    onPress={() => { setVisitDateFilter('all'); openVisitDatePicker('from'); }}
+                    accessibilityRole="button"
+                    accessibilityLabel="From date"
+                  >
+                    <Text style={styles.dateRangeFieldLabel}>From</Text>
+                    <Text translate={false} style={[styles.dateRangeFieldValue, !visitDateFrom && styles.dateRangeFieldPlaceholder]} numberOfLines={1}>
+                      {visitDateFrom ? formatRangeDateKey(visitDateFrom) : 'dd-mm-yyyy'}
+                    </Text>
+                  </TouchableOpacity>
+                  <Ionicons name="arrow-forward" size={14} color="#64748B" />
+                  <TouchableOpacity
+                    style={[styles.dateRangeField, !!visitDateTo && styles.dateRangeFieldActive]}
+                    onPress={() => { setVisitDateFilter('all'); openVisitDatePicker('to'); }}
+                    accessibilityRole="button"
+                    accessibilityLabel="To date"
+                  >
+                    <Text style={styles.dateRangeFieldLabel}>To</Text>
+                    <Text translate={false} style={[styles.dateRangeFieldValue, !visitDateTo && styles.dateRangeFieldPlaceholder]} numberOfLines={1}>
+                      {visitDateTo ? formatRangeDateKey(visitDateTo) : 'dd-mm-yyyy'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+        {datePickerOpen && (
+          <DateOfBirthPicker
+            key={datePickerTarget}
+            title={datePickerTarget === 'from' ? 'From date' : datePickerTarget === 'to' ? 'To date' : 'Select date'}
+            value={pickerValue}
+            minimumDate={pickerMinimumDate}
+            maximumDate={pickerMaxDate}
+            accentColor="#006B2C"
+            onChange={handleVisitDatePicked}
+            onClose={closeVisitDatePicker}
+          />
         )}
-
-        <View style={styles.doctorFooter}>
-          <View style={styles.footerInfo}>
-            <View style={styles.medCountWrap}>
-              <Ionicons name="medical-outline" size={13} color="#64748B" />
-              <Text style={styles.medCount}>{medicineCount}</Text>
-            </View>
-            <View style={[styles.statusChip, { backgroundColor: status.bg }]}>
-              <Ionicons name={status.icon} size={12} color={status.text} />
-              <Text style={[styles.statusChipText, { color: status.text }]}>{status.label}</Text>
-            </View>
-          </View>
-          {(needsPhoto || canReupload) && (
-            <TouchableOpacity
-              onPress={() => uploadPhoto(item)}
-              disabled={uploading}
-              hitSlop={6}
-              style={[styles.photoBtn, needsPhoto && { backgroundColor: badge.bg, borderColor: badge.bg }]}
-              accessibilityLabel={hasPhoto ? 'Re-upload photo' : 'Upload photo'}
-            >
-              {uploading ? (
-                <ActivityIndicator size="small" color="#006B2C" />
-              ) : (
-                <Ionicons name="camera-outline" size={15} color="#006B2C" />
-              )}
-              <Text style={styles.photoBtnText}>{needsPhoto ? 'Upload photo' : 'Re-upload'}</Text>
-            </TouchableOpacity>
-          )}
-          {!needsPhoto && (
-            <View style={[styles.viewLink, { backgroundColor: badge.bg }]}>
-              {viewing ? (
-                <ActivityIndicator size="small" color={badge.text} />
-              ) : (
-                <>
-                  <Text style={[styles.viewLinkText, { color: badge.text }]}>View</Text>
-                  <Ionicons name="chevron-forward" size={14} color={badge.text} />
-                </>
-              )}
-            </View>
-          )}
+        <View style={styles.visitTable}>
+            {filteredVisits.map((record, index) => {
+              const sourceItem = record.sourceItem;
+              const diagnosisText = getDiagnosisReason(record);
+              const hasPhoto = sourceItem ? hasPrescriptionPatientPhoto(sourceItem) : true;
+              const verificationStatus = record.verificationStatus || (hasPhoto ? 'pending' : 'photo_required');
+              const needsPhoto = record.kind === 'psychiatrist' && sourceItem && !hasPhoto;
+                const status = record.kind === 'psychiatrist'
+                  ? (PHOTO_STATUS[verificationStatus] || PHOTO_STATUS.photo_required)
+                  : { label: 'Completed', text: '#166534', bg: '#DCFCE7' };
+              return (
+                <View key={record.id} style={[styles.visitRecord, index > 0 && styles.visitRecordDivider]}>
+                  <View style={styles.visitRecordTop}>
+                    <View>
+                      <Text style={styles.visitRecordLabel}>Visit date</Text>
+                      <Text style={styles.visitDateText}>{formatDate(record.date)}</Text>
+                    </View>
+                    <View style={styles.visitStatusInline}>
+                      <View style={[styles.visitStatusDot, { backgroundColor: status.text }]} />
+                      <Text style={[styles.visitStatusText, { color: status.text }]}>{status.label}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.visitRecordBottom}>
+                    <View style={styles.visitRecordReason}>
+                      <Text style={styles.visitRecordLabel}>Diagnosis / reason</Text>
+                      <Text translate={false} style={styles.visitRecordReasonText} numberOfLines={2} ellipsizeMode="tail">
+                        {diagnosisText}
+                      </Text>
+                    </View>
+                    {needsPhoto ? (
+                      <TouchableOpacity
+                        onPress={() => uploadPhoto(sourceItem)}
+                        disabled={uploadingId === getId(sourceItem)}
+                        style={styles.tableActionSecondary}
+                      >
+                        {uploadingId === getId(sourceItem) ? <ActivityIndicator size="small" color="#006B2C" /> : <Ionicons name="camera-outline" size={15} color="#006B2C" />}
+                        <Text style={styles.tableActionSecondaryText}>Upload photo</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        onPress={() => sourceItem ? viewPrescription(sourceItem) : openDoctorPrescription(record)}
+                        disabled={viewingId === getId(sourceItem)}
+                        style={styles.tableActionTouch}
+                      >
+                        <View style={styles.tableAction}>
+                          {viewingId === getId(sourceItem) ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.tableActionText}>View</Text>}
+                          <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
+                        </View>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+            {!filteredVisits.length && (
+              <View style={styles.noDateRow}>
+                <Ionicons name="calendar-clear-outline" size={17} color="#94A3B8" />
+                <Text style={styles.noDateText}>No visit found for this date.</Text>
+              </View>
+            )}
         </View>
-      </TouchableOpacity>
+      </View>
     );
   };
 
-  // Doctor prescription — written in the Complete Appointment form when the
-  // doctor finishes a consultation. The card is a two-row summary; tapping it
-  // opens the full Rx-pad view (DoctorPrescriptionView).
-  const renderDoctorPrescription = rx => {
-    const badge = SOURCE_BADGES[rx.kind] || SOURCE_BADGES.doctor;
-    const medicineCount = `${rx.medicines.length} medicine${rx.medicines.length === 1 ? '' : 's'}`;
-    return (
-      <TouchableOpacity
-        key={rx.id}
-        activeOpacity={0.85}
-        onPress={() => openDoctorPrescription(rx)}
-        style={[
-          styles.card,
-          styles.cardCompact,
-          rx.kind === 'psychiatrist' ? styles.cardPsychiatrist : styles.cardDoctor,
-        ]}
-      >
-        <View style={styles.cardHeader}>
-          <View style={[styles.doctorAvatar, { backgroundColor: badge.bg }]}>
-            <Text translate={false} style={[styles.doctorAvatarText, { color: badge.text }]}>
-              {getDoctorInitials(rx.doctorName)}
-            </Text>
-          </View>
-          <View style={styles.cardTitleWrap}>
-            <Text translate={false} style={[styles.cardTitle, styles.doctorNameText]} numberOfLines={1}>
-              {rx.doctorName}
-            </Text>
-            <Text translate={false} style={styles.cardMeta} numberOfLines={1}>
-              {formatDate(rx.date)}
-              {rx.diagnosis ? ` • ${rx.diagnosis}` : ''}
-            </Text>
-          </View>
-          <SourceBadge kind={rx.kind} />
-        </View>
-
-        {/* Chips wrap onto a second line when the row runs out of room, and
-            View never shrinks — they used to run into each other on narrow
-            phones once a follow-up date was shown. */}
-        <View style={styles.doctorFooter}>
-          <View style={styles.footerInfo}>
-            {rx.visits?.length > 1 && (
-              <View style={styles.visitsChip}>
-                <Ionicons name="layers-outline" size={12} color="#FFFFFF" />
-                <Text style={styles.visitsChipText}>{rx.visits.length} visits</Text>
-              </View>
-            )}
-            <View style={styles.medCountWrap}>
-              <Ionicons name="medical-outline" size={13} color="#64748B" />
-              <Text style={styles.medCount}>{medicineCount}</Text>
-            </View>
-            {!!rx.followUpDate && (
-              <View style={styles.followUpChip}>
-                <Ionicons name="calendar-outline" size={12} color="#006B2C" />
-                <Text style={styles.followUpChipText}>
-                  Follow-up · {formatDate(rx.followUpDate)}
-                </Text>
-              </View>
-            )}
-          </View>
-          <View style={[styles.viewLink, { backgroundColor: badge.bg }]}>
-            <Text style={[styles.viewLinkText, { color: badge.text }]}>View</Text>
-            <Ionicons name="chevron-forward" size={14} color={badge.text} />
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
-  };
-
-  const allPrescriptions = [
-    ...prescriptions.map(item => ({ kind: 'psychiatrist', chat: true, item })),
-    ...doctorPrescriptions,
-  ].sort((a, b) => getSortTime(b) - getSortTime(a));
+  const psychiatristRecords = prescriptions.map(chatToPsychiatristPrescription);
+  const doctorRecords = doctorPrescriptions.flatMap(group => group.visits?.length ? group.visits : [group]);
+  const allPrescriptions = groupByDoctor([...doctorRecords, ...psychiatristRecords])
+    .sort((a, b) => getSortTime(b) - getSortTime(a));
+  const visitCount = kind => allPrescriptions
+    .filter(entry => entry.kind === kind)
+    .reduce((total, entry) => total + (entry.visits?.length || 1), 0);
   const tabCounts = {
-    doctor: allPrescriptions.filter(entry => entry.kind === 'doctor').length,
-    psychiatrist: allPrescriptions.filter(entry => entry.kind === 'psychiatrist').length,
+    doctor: visitCount('doctor'),
+    psychiatrist: visitCount('psychiatrist'),
   };
+  const totalVisitCount = tabCounts.doctor + tabCounts.psychiatrist;
   const activeSource =
     sourceTab || (tabCounts.doctor || !tabCounts.psychiatrist ? 'doctor' : 'psychiatrist');
   const visiblePrescriptions = allPrescriptions.filter(entry => entry.kind === activeSource);
@@ -889,14 +1140,14 @@ const PrescriptionScreen = () => {
           </Text>
         </View>
         <View style={styles.headerCount}>
-          <Text style={styles.headerCountValue}>{allPrescriptions.length}</Text>
+          <Text style={styles.headerCountValue}>{totalVisitCount}</Text>
           <Text style={styles.headerCountLabel}>
-            {allPrescriptions.length === 1 ? 'record' : 'records'}
+            {totalVisitCount === 1 ? 'record' : 'records'}
           </Text>
         </View>
       </LinearGradient>
 
-      {/* Doctor | Psychiatrist segmented switch — colours match the card badges. */}
+      {/* Doctor | Psychiatrist source filter. It only changes the provider list. */}
       <View style={styles.switchWrap}>
         <View style={styles.switchTrack}>
           {['doctor', 'psychiatrist'].map(key => {
@@ -906,7 +1157,7 @@ const PrescriptionScreen = () => {
               <TouchableOpacity
                 key={key}
                 activeOpacity={0.85}
-                onPress={() => setSourceTab(key)}
+                onPress={() => { setSourceTab(key); setOpenProviderRx(null); setVisitDateFilter('all'); setVisitDateFrom(''); setVisitDateTo(''); setDateFilterMenuOpen(false); setDatePickerOpen(false); }}
                 style={[styles.switchItem, active && styles.switchItemActive]}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
@@ -970,12 +1221,10 @@ const PrescriptionScreen = () => {
                 : 'Prescriptions from your psychiatrist will appear here.'}
             </Text>
           </View>
+        ) : openProviderRx ? (
+          renderProviderRecords(openProviderRx)
         ) : (
-          visiblePrescriptions.map(entry =>
-            entry.chat
-              ? renderPrescription(entry.item, entry.kind)
-              : renderDoctorPrescription(entry),
-          )
+          visiblePrescriptions.map(renderProviderCard)
         )}
       </ScrollView>
       {!!previewItem && (
@@ -1110,6 +1359,42 @@ const styles = StyleSheet.create({
   headerCountLabel: { color: '#4B7A5C', fontSize: 10, fontWeight: '700' },
   // A little room between the Doctor / Psychiatrist switch and the first card.
   content: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 120 },
+  listMetaTable: {
+    flexDirection: 'row',
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#F8FAFC',
+  },
+  listMetaCell: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    borderRightWidth: 1,
+    borderRightColor: '#E2E8F0',
+  },
+  listMetaCellLast: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+  },
+  listMetaLabel: {
+    color: '#94A3B8',
+    fontSize: 9.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.35,
+  },
+  listMetaValue: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 2,
+  },
   statusChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1158,6 +1443,15 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   cardCompact: { paddingVertical: 11, paddingHorizontal: 12, marginBottom: 10 },
+  providerCard: {
+    paddingBottom: 13,
+    borderRadius: 16,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
   doctorAvatar: {
     width: 36,
     height: 36,
@@ -1165,8 +1459,118 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  doctorAvatarImage: { width: '100%', height: '100%', borderRadius: 18 },
   doctorAvatarText: { fontSize: 13, fontWeight: '900' },
   doctorNameText: { fontSize: 15 },
+  providerCardFooter: {
+    gap: 12,
+    marginTop: 16,
+    paddingTop: 13,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  providerCardMeta: { flexDirection: 'row', alignItems: 'stretch', minWidth: 0 },
+  providerMetaItem: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  providerMetaDivider: { width: 1, marginHorizontal: 14, backgroundColor: '#E2E8F0' },
+  providerMetaText: { flex: 1, minWidth: 0 },
+  providerCardLabel: {
+    color: '#94A3B8',
+    fontSize: 9,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.35,
+  },
+  providerCardValue: { color: '#0F172A', fontSize: 13, fontWeight: '800', marginTop: 3 },
+  recordsPanel: {
+    marginBottom: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCEFE3',
+  },
+  recordsHeader: { gap: 12 },
+  recordsBack: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start' },
+  recordsBackText: { color: '#006B2C', fontSize: 12.5, fontWeight: '900' },
+  recordsIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  recordsTitle: { color: '#0F172A', fontSize: 16, fontWeight: '900' },
+  recordsToolbar: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10, marginTop: 18, marginBottom: 10, zIndex: 10 },
+  recordsSectionCopy: { flex: 1 },
+  recordsSectionTitle: { color: '#0F172A', fontSize: 15, fontWeight: '900' },
+  recordsSectionSub: { color: '#94A3B8', fontSize: 11.5, fontWeight: '600', marginTop: 3 },
+  dateFilters: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dateFilterActions: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  dateFilterClearButton: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 9, borderWidth: 1, borderColor: '#F2C5C2', backgroundColor: '#FFF8F7' },
+  dateFilterClearButtonText: { color: '#B42318', fontSize: 11.5, fontWeight: '900' },
+  dateFilterButton: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, borderRadius: 9, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+  dateFilterButtonActive: { borderColor: '#B7E4C7', backgroundColor: '#F0FDF4' },
+  dateFilterText: { color: '#64748B', fontSize: 11.5, fontWeight: '800' },
+  dateFilterTextActive: { color: '#006B2C' },
+  dateFilterWrap: { position: 'relative', zIndex: 30 },
+  dateFilterIconButton: {
+    width: 38,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#DCE5E0',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#14532D',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  dateFilterActiveDot: { position: 'absolute', top: 7, right: 7, width: 6, height: 6, borderRadius: 3, backgroundColor: '#01CE54' },
+  dateFilterMenu: {
+    position: 'absolute',
+    top: 42,
+    right: 0,
+    width: 270,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DCEFE3',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#14532D',
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  dateFilterMenuTitle: { paddingHorizontal: 12, paddingVertical: 7, color: '#94A3B8', fontSize: 10, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
+  dateFilterMenuItem: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12 },
+  dateFilterMenuText: { flex: 1, color: '#334155', fontSize: 12, fontWeight: '800' },
+  dateFilterMenuDateCopy: { flex: 1, minWidth: 0 },
+  dateFilterMenuValue: { marginTop: 2, color: '#006B2C', fontSize: 12, fontWeight: '800' },
+  dateFilterDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 6 },
+  dateFilterSectionLabel: { paddingHorizontal: 12, paddingVertical: 4, color: '#64748B', fontSize: 10.5, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.35 },
+  dateRangeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingTop: 4, paddingBottom: 6 },
+  dateRangeField: { flex: 1, minHeight: 46, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F8FAFC' },
+  dateRangeFieldActive: { borderColor: '#006B2C', backgroundColor: '#F0FDF4' },
+  dateRangeFieldLabel: { color: '#64748B', fontSize: 10.5, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.3 },
+  dateRangeFieldValue: { marginTop: 2, color: '#006B2C', fontSize: 12.5, fontWeight: '700' },
+  dateRangeFieldPlaceholder: { color: '#94A3B8' },
+  visitTable: { width: '100%', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, overflow: 'hidden' },
+  visitRecord: { padding: 12, backgroundColor: '#FFFFFF' },
+  visitRecordDivider: { borderTopWidth: 1, borderTopColor: '#EEF2F6' },
+  visitRecordTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  visitRecordLabel: { color: '#94A3B8', fontSize: 9.5, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.35 },
+  visitDateText: { color: '#0F172A', fontWeight: '800', lineHeight: 16 },
+  visitStatusInline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  visitStatusDot: { width: 7, height: 7, borderRadius: 4 },
+  visitStatusText: { fontSize: 10.5, fontWeight: '800', textAlign: 'center' },
+  visitRecordBottom: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, marginTop: 13 },
+  visitRecordReason: { flex: 1, minWidth: 0 },
+  visitRecordReasonText: { color: '#334155', fontSize: 12.5, lineHeight: 18, fontWeight: '600', marginTop: 3 },
+  noDateRow: { minHeight: 92, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: '#FFFFFF' },
+  noDateText: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+  tableActionTouch: { flexShrink: 0, borderRadius: 9, overflow: 'hidden' },
+  tableAction: { minHeight: 34, minWidth: 70, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 12, borderRadius: 9, backgroundColor: '#006B2C', borderWidth: 1, borderColor: '#005A25' },
+  tableActionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  tableActionSecondary: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 9, borderWidth: 1, borderColor: '#B7E4C7', backgroundColor: '#F0FDF4' },
+  tableActionSecondaryText: { color: '#006B2C', fontSize: 11.5, fontWeight: '900' },
   doctorFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1200,18 +1604,8 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   visitsChipText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
-  viewLink: {
-    flexShrink: 0,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingLeft: 12,
-    paddingRight: 8,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  viewLinkText: { fontSize: 13, fontWeight: '900' },
+  viewLink: { width: '100%', minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#006B2C' },
+  viewLinkText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '900', letterSpacing: 0.15 },
   cardTitleWrap: { flex: 1 },
   cardTitle: { color: '#0F172A', fontSize: 16, fontWeight: '900' },
   cardMeta: { color: '#64748B', fontSize: 12, fontWeight: '600', marginTop: 2 },

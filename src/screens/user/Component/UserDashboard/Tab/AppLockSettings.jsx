@@ -64,6 +64,38 @@ const PinRequiredModal = ({ visible, palette, onClose, onSetPin, t }) => (
   </Modal>
 );
 
+const RemovePinModal = ({ visible, onClose, onRemove, t }) => (
+  <Modal
+    visible={visible}
+    transparent
+    animationType="fade"
+    statusBarTranslucent
+    onRequestClose={onClose}
+  >
+    <View style={s.pinModalOverlay}>
+      <Pressable style={s.pinModalBackdrop} onPress={onClose} />
+      <View style={s.pinModalCard}>
+        <View style={s.removePinModalIcon}>
+          <MaterialCommunityIcons name="shield-off-outline" size={28} color="#DC2626" />
+        </View>
+        <Text style={s.pinModalTitle}>{t('Remove PIN Protection')}</Text>
+        <Text style={s.pinModalMessage}>
+          {t('Are you sure you want to remove PIN protection? Your app will be less secure without it.')}
+        </Text>
+        <View style={s.pinModalActions}>
+          <TouchableOpacity style={s.pinModalCancel} onPress={onClose} activeOpacity={0.8}>
+            <Text style={s.pinModalCancelText}>{t('Cancel')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={s.removePinConfirm} onPress={onRemove} activeOpacity={0.88}>
+            <MaterialCommunityIcons name="trash-can-outline" size={17} color="#FFFFFF" />
+            <Text style={s.removePinConfirmText}>{t('Remove PIN')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  </Modal>
+);
+
 const AppLockSettings = ({ navigation }) => {
   const { t } = useLanguageRender();
   const [hasPIN, setHasPIN] = useState(false);
@@ -72,6 +104,7 @@ const AppLockSettings = ({ navigation }) => {
   const [biometryType, setBiometryType] = useState(null);
   const [loading, setLoading] = useState(true);
   const [pinRequiredVisible, setPinRequiredVisible] = useState(false);
+  const [removePinVisible, setRemovePinVisible] = useState(false);
   const completingPendingBiometricRef = useRef(false);
   // Role → palette (see theme/rolePalette).
   const [C, setC] = useState(PATIENT);
@@ -212,25 +245,16 @@ const AppLockSettings = ({ navigation }) => {
 
   const handleRemovePIN = () => {
     if (!hasPIN) return;
-    Alert.alert(
-      t('Remove PIN Protection'),
-      t('Are you sure you want to remove PIN protection? Your app will be less secure.'),
-      [
-        { text: t('Cancel'), style: 'cancel' },
-        {
-          text: t('Remove'),
-          style: 'destructive',
-          onPress: async () => {
-            await AsyncStorage.removeItem(PIN_STORAGE_KEY);
-            await AsyncStorage.removeItem(BIOMETRIC_ENABLED_KEY);
-            await AsyncStorage.removeItem(BIOMETRIC_PENDING_ENABLE_KEY);
-            setHasPIN(false);
-            setBiometricEnabled(false);
-            Alert.alert(t('PIN Removed'), t('App lock has been disabled.'));
-          },
-        },
-      ]
-    );
+    setRemovePinVisible(true);
+  };
+
+  const confirmRemovePIN = async () => {
+    await AsyncStorage.removeItem(PIN_STORAGE_KEY);
+    await AsyncStorage.removeItem(BIOMETRIC_ENABLED_KEY);
+    await AsyncStorage.removeItem(BIOMETRIC_PENDING_ENABLE_KEY);
+    setRemovePinVisible(false);
+    setHasPIN(false);
+    setBiometricEnabled(false);
   };
 
   return (
@@ -241,6 +265,12 @@ const AppLockSettings = ({ navigation }) => {
         palette={C}
         onClose={closePinRequiredModal}
         onSetPin={openPinSetup}
+        t={t}
+      />
+      <RemovePinModal
+        visible={removePinVisible}
+        onClose={() => setRemovePinVisible(false)}
+        onRemove={confirmRemovePIN}
         t={t}
       />
 
@@ -451,6 +481,9 @@ const s = StyleSheet.create({
   pinModalSetWrap: { flex: 1, height: 46, borderRadius: 11, overflow: 'hidden' },
   pinModalSet: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   pinModalSetText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  removePinModalIcon: { width: 58, height: 58, borderRadius: 18, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 14, backgroundColor: '#FEF2F2' },
+  removePinConfirm: { flex: 1, height: 46, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, backgroundColor: '#DC2626' },
+  removePinConfirmText: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
 
   tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   tipText: { fontSize: 13, fontWeight: '500', color: '#64748b', flex: 1 },

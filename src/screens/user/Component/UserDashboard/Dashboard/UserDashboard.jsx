@@ -64,6 +64,7 @@ import {
   mergeWithLocalNotifications,
 } from "../../../../../services/localNotifications";
 import { useToast } from "../../../../../components/common/ToastProvider";
+import { formatWaitMinutes } from '../../../../../utils/waitTime';
 import ChatInterface from "../Tab/chatbot/ChatInterface";
 import CounselorTable from "../Tab/Appointment/BookAppointment";
 import { ProviderFollowUpsCard } from "../Tab/Appointment/MyFollowUps";
@@ -2074,14 +2075,28 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
   const providerPickerMax = new Date(
     Math.max(providerPickerMaxRaw.getFullYear(), providerToday.getFullYear()) + 1, 11, 31,
   );
-  // From / To boxes show dd-mm-yy (placeholder until a date is picked).
+  // From / To boxes show dd-mm-yyyy (placeholder until a date is picked).
   const formatRangeDateKey = (key) => {
     const [year, month, day] = String(key).split('-');
-    return year && month && day ? `${day}-${month}-${year.slice(-2)}` : '';
+    return year && month && day ? `${day}-${month}-${year}` : '';
   };
   const clearProviderDateFilter = () => {
     setProviderDate('');
     setProviderRange({ from: '', to: '' });
+  };
+  const selectAppointmentPeriod = (tab) => {
+    setActiveTab(tab);
+    // Period filters belong to the provider list. Leaving a provider's detail
+    // table selected made All / Upcoming / Past appear stuck until Back was
+    // pressed manually.
+    setSelectedProviderKey(null);
+    setAppointmentSearch('');
+    clearProviderDateFilter();
+    setProviderStatus('all');
+    setProviderStatusOpen(false);
+    setProviderDatePicker(false);
+    setProviderMenu(null);
+    providerPickerChainRef.current = false;
   };
   const openProviderDatePicker = (mode) => {
     providerPickerChainRef.current = mode === 'from';
@@ -2264,7 +2279,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
     : '--';
   const queueWait = queueCurrent.isYourTurn
     ? t('Now')
-    : turnLeftSec != null ? (turnLeftSec < 60 ? t('< 1 min') : `${Math.round(turnLeftSec / 60)} min`) : showQueueValue(queueInfo.estimatedWaitMinutes, ' min');
+    : turnLeftSec != null ? (turnLeftSec < 60 ? t('< 1 min') : formatWaitMinutes(turnLeftSec / 60)) : formatWaitMinutes(queueInfo.estimatedWaitMinutes);
   const turnCountdownLabel = queueCurrent.isYourTurn
     ? t("It's your turn now")
     : turnLeftSec === 0
@@ -2282,7 +2297,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
           {["All", "Upcoming", "Past"].map((tab) => (
             <TouchableOpacity
               key={tab}
-              onPress={() => setActiveTab(tab)}
+              onPress={() => selectAppointmentPeriod(tab)}
               style={[styles.aptTabBtn, activeTab === tab && styles.aptTabBtnActive]}
             >
               {activeTab === tab && (
@@ -2781,7 +2796,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                           style={[styles.aptRangeFieldValue, !providerRange.from && styles.aptRangeFieldPlaceholder]}
                           numberOfLines={1}
                         >
-                          {providerRange.from ? formatRangeDateKey(providerRange.from) : 'dd-mm-yy'}
+                          {providerRange.from ? formatRangeDateKey(providerRange.from) : 'dd-mm-yyyy'}
                         </Text>
                       </TouchableOpacity>
                       <Ionicons name="arrow-forward" size={14} color={PATIENT.textSecondary} />
@@ -2797,7 +2812,7 @@ const MyAppointmentsPanel = ({ onBookPress, onVideoCall, onVoiceCall, onChat }) 
                           style={[styles.aptRangeFieldValue, !providerRange.to && styles.aptRangeFieldPlaceholder]}
                           numberOfLines={1}
                         >
-                          {providerRange.to ? formatRangeDateKey(providerRange.to) : 'dd-mm-yy'}
+                          {providerRange.to ? formatRangeDateKey(providerRange.to) : 'dd-mm-yyyy'}
                         </Text>
                       </TouchableOpacity>
                     </View>

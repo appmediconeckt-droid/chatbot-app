@@ -52,7 +52,7 @@ const ROLES = [
   // { key: 'supervisor', title: 'Supervisor', description: 'Oversees departmental operations and staff.', icon: 'users', department: 'Operations' },
 ];
 const GENDERS = ['Male', 'Female', 'Other'];
-const DEPARTMENTS = ['Nursing', 'Clinical', 'Emergency', 'Pathology', 'Finance', 'Operations', 'Admin', 'General Medicine'];
+const DEPARTMENTS = ['Nursing', 'Clinical', 'Emergency', 'Pathology', 'Finance', 'Operations', 'Admin', 'Administrator', 'General Medicine', 'General', 'Dermatology', 'ENT', 'Housekeeping'];
 // Web shift values.
 const SHIFTS = ['Morning', 'Evening', 'Night'];
 const ROLE_ID_PREFIX = {
@@ -228,6 +228,7 @@ export default function CreateStaffScreen({ onCancel, onCreated }) {
       setCreating(true);
       const created = await createStaff({
         clinicId: form.clinicId,
+        clinicName: selectedClinic?.name,
         firstName: form.firstName.trim(),
         lastName: form.lastName.trim(),
         email: form.email.trim(),

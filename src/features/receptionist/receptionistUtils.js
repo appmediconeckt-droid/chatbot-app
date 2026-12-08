@@ -29,13 +29,13 @@ export const displayTime = (value) => {
 };
 
 // "2026-10-14" → "14 Oct 2026"
-// Date filter fields: "20-11-26" (dd-mm-yy). Empty fields show 'dd-mm-yy'.
-export const DATE_FIELD_PLACEHOLDER = 'dd-mm-yy';
+// Date filter fields: "20-11-2026" (dd-mm-yyyy). Empty fields show 'dd-mm-yyyy'.
+export const DATE_FIELD_PLACEHOLDER = 'dd-mm-yyyy';
 export const ddmmyy = (value) => {
   const date = value instanceof Date ? value : new Date(`${String(value || '').slice(0, 10)}T00:00:00`);
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${String(date.getFullYear()).slice(-2)}`;
+  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}`;
 };
 
 export const dateLabel = (value) => {

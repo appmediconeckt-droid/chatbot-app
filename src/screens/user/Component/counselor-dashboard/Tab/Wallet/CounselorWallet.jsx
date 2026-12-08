@@ -48,12 +48,12 @@ const money = (v) =>
     maximumFractionDigits: 2,
   })}`;
 
-// Date filter fields: dd-mm-yy.
+// Date filter fields: dd-mm-yyyy.
 const ddmmyy = (d) => {
   const date = new Date(d);
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${String(date.getFullYear()).slice(-2)}`;
+  return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}`;
 };
 
 const formatDate = (d) => {
@@ -676,7 +676,7 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
                     translate={draftRange.from ? undefined : false}
                     style={[styles.dateBtnValue, !draftRange.from && styles.dateBtnPlaceholder]}
                   >
-                    {draftRange.from ? ddmmyy(draftRange.from) : 'dd-mm-yy'}
+                    {draftRange.from ? ddmmyy(draftRange.from) : 'dd-mm-yyyy'}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.dateBtn} onPress={() => setPicker('to')}>
@@ -685,7 +685,7 @@ const CounselorWallet = ({ onClose, embedded = false }) => {
                     translate={draftRange.to ? undefined : false}
                     style={[styles.dateBtnValue, !draftRange.to && styles.dateBtnPlaceholder]}
                   >
-                    {draftRange.to ? ddmmyy(draftRange.to) : 'dd-mm-yy'}
+                    {draftRange.to ? ddmmyy(draftRange.to) : 'dd-mm-yyyy'}
                   </Text>
                 </TouchableOpacity>
               </View>

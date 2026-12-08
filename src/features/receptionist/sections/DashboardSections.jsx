@@ -23,6 +23,7 @@ import { groupQueueBySession, orderBySession, useDoctorAvailability } from '../.
 import { translatePhrase } from '../../../hooks/useSmartT';
 import ZoomableImageViewer from '../../../components/common/ZoomableImageViewer';
 import toImageUri from '../../../utils/imageUri';
+import { formatWaitMinutes } from '../../../utils/waitTime';
 
 // Every booking the dashboard feed knows about, each once.
 const allRows = (data) => dedupeRows([...(data?.currentPatients || []), ...(data?.waiting || []), ...(data?.appointments || [])]);
@@ -208,7 +209,9 @@ function NowServingCard({ data, groups, clinics, onView }) {
   const waiting = groups.pending;
   const nextRows = waiting.slice(0, 4);
   const timing = data.timing;
-  const wait = timing?.estimatedWaitLabel || (timing?.estimatedWaitMinutes != null ? `${timing.estimatedWaitMinutes} min` : '');
+  const wait = timing?.estimatedWaitMinutes != null
+    ? formatWaitMinutes(timing.estimatedWaitMinutes)
+    : timing?.estimatedWaitLabel || '';
   const breakNote = [timing?.breakInfo?.headline, timing?.breakInfo?.expectedStart && `${translatePhrase('Expected start')} ${timing.breakInfo.expectedStart}`]
     .filter(Boolean).join(' · ');
   const stats = [

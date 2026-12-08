@@ -6,6 +6,7 @@ import {
   getDoctorTests,
   unpackConsultationNotes,
 } from '../../../../utils/consultationDetails';
+import { loadDoctorClinics } from './doctorClinics';
 import { isPatientAccountDeleted } from '../../../../utils/deletedAccount';
 import { parseEmergencySymptoms, stripEmergencyTag } from '../../../../utils/emergencyTag';
 import { getAppointmentVitals } from '../../../../utils/appointmentVitals';
@@ -59,14 +60,10 @@ const getPatientAccountId = (a) => {
   );
 };
 
-// Same person without an account id: same phone number (last 10 digits) and
-// same name. The name is part of it so family members sharing one phone stay
-// separate.
+// Same person without an account id: the normalized last ten phone digits.
 const getPhoneIdentity = (details) => {
   const digits = String(details.phone || '').replace(/\D/g, '').slice(-10);
-  const name = String(details.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (digits.length < 10 || !name || name === 'unknown patient') return null;
-  return `${digits}|${name}`;
+  return digits.length === 10 ? digits : null;
 };
 
 const ageFromBirthDate = (value, today = new Date()) => {
@@ -118,6 +115,28 @@ const appointmentDoctorName = (a, doctorName) => {
   const doctor = asObject(a.counselor || a.doctor);
   return pickFirst(doctor.fullName, doctor.full_name, doctor.name, a.doctor_name, doctorName, 'Doctor');
 };
+const appointmentClinic = (a) => {
+  const clinic = [a.clinic, a.hospital, a.clinic_id, a.clinicId, a.hospital_id]
+    .find((value) => value && typeof value === 'object') || {};
+  const rawId = typeof a.clinic_id === 'object'
+    ? pickFirst(a.clinic_id?._id, a.clinic_id?.id, a.clinic_id?.clinic_id)
+    : pickFirst(a.clinic_id, a.clinicId, a.hospital_id, a.hospitalId, clinic._id, clinic.id);
+  return {
+    id: rawId ? String(rawId) : '',
+    name: pickFirst(
+      a.clinic_name,
+      a.clinicName,
+      a.hospital_name,
+      a.hospitalName,
+      typeof a.clinic === 'string' ? a.clinic : undefined,
+      typeof a.hospital === 'string' ? a.hospital : undefined,
+      clinic.clinic_name,
+      clinic.clinicName,
+      clinic.name,
+      '',
+    ),
+  };
+};
 const getProblem = (a) => pickFirst(
   a.problem, stripEmergencyTag(a.symptoms), a.reason, a.issue, a.health_issue, a.healthIssue, a.description, a.consultation_reason,
   'General consultation',
@@ -145,7 +164,7 @@ const hasFollowUp = (a) => {
   return v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true' || Boolean(a.follow_up_date || a.followUpDate);
 };
 
-const normalizeRecord = (raw, doctorName) => {
+const normalizeRecord = (raw, doctorName, clinicDirectory = {}) => {
   // The doctor's consultation (medicines, tests, advice, follow-up…) is packed
   // as JSON in `notes` — the patient's Prescriptions screen unpacks it the
   // same way, so both sides show the same visit.
@@ -154,6 +173,8 @@ const normalizeRecord = (raw, doctorName) => {
   const medicines = getDoctorMedicines(a);
   const advice = text(pickFirst(a.advice, a.instructions, a.prescription));
   const priority = text(pickFirst(a.priority, '')).toLowerCase();
+  const clinic = appointmentClinic(a);
+  const directoryClinic = clinicDirectory[clinic.id] || {};
   return {
     __raw: raw,
     __appointmentSource: raw.__appointmentSource,
@@ -183,6 +204,8 @@ const normalizeRecord = (raw, doctorName) => {
     emergencyReason: text(pickFirst(a.emergency_reason, a.emergencyReason, parseEmergencySymptoms(a.symptoms).reason)),
     status: String(pickFirst(a.appointment_status, a.status, '')).toLowerCase(),
     bookingSource: String(pickFirst(a.booking_source, a.bookingSource, '')).toLowerCase(),
+    clinicId: clinic.id,
+    clinicName: String(clinic.name || directoryClinic.name || ''),
   };
 };
 
@@ -205,9 +228,9 @@ const visitTimestamp = (a) => {
 };
 const updatedTimestamp = (a) => Date.parse(pickFirst(a.updated_at, a.updatedAt, a.created_at, a.createdAt) || '') || 0;
 
-const buildPatients = (appointments, doctorName) => {
+const buildPatients = (appointments, doctorName, clinicDirectory = {}) => {
   const byPatient = new Map();
-  // Account id / phone+name → the patient key they belong to, so a patient's
+  // Account id / phone → the patient key they belong to, so a patient's
   // walk-ins and app bookings all land on one card.
   const keyByAccount = new Map();
   const keyByPhone = new Map();
@@ -222,8 +245,9 @@ const buildPatients = (appointments, doctorName) => {
       || (phoneKey ? `phone:${phoneKey}` : `visit:${pickFirst(a.id, a._id)}`);
     if (accountKey && !keyByAccount.has(accountKey)) keyByAccount.set(accountKey, patientId);
     if (phoneKey && !keyByPhone.has(phoneKey)) keyByPhone.set(phoneKey, patientId);
-    const record = normalizeRecord(a, doctorName);
-    const existing = byPatient.get(patientId) || { id: patientId, ...details, records: [] };
+    const record = normalizeRecord(a, doctorName, clinicDirectory);
+    record.patientName = details.name;
+    const existing = byPatient.get(patientId) || { id: patientId, ...details, records: [], clinicIds: [], clinicNames: [] };
     if (accountKey && !existing.accountId) existing.accountId = accountKey;
     // A later visit may carry details an earlier one lacked (web does the same).
     ['name', 'age', 'gender', 'phone', 'bloodGroup'].forEach((field) => {
@@ -231,6 +255,13 @@ const buildPatients = (appointments, doctorName) => {
     });
     existing.records.push(record);
     existing.records.sort((x, y) => (y.sortKey - x.sortKey) || (y.updatedKey - x.updatedKey));
+    const latestNamedRecord = existing.records.find((item) => !MISSING.includes(item.patientName));
+    if (latestNamedRecord) existing.name = latestNamedRecord.patientName;
+    existing.clinicIds = [...new Set(existing.records.map((item) => item.clinicId).filter(Boolean))];
+    existing.clinicNames = [...new Set(existing.records.map((item) => item.clinicName).filter(Boolean))];
+    const latestClinic = existing.records.find((item) => item.clinicId || item.clinicName) || {};
+    existing.clinicId = latestClinic.clinicId || '';
+    existing.clinicName = latestClinic.clinicName || '';
     existing.lastVisit = existing.records[0]?.date || record.date;
     existing.lastVisitKey = existing.records[0]?.sortKey || 0;
     // The blood group the clinic last recorded in vitals wins over the one on
@@ -287,11 +318,12 @@ export async function loadDoctorPatients() {
   if (!doctorId) throw new Error('Doctor ID not found. Please login again.');
   const doctorName = pickFirst(user?.full_name, user?.fullName, user?.name);
   // Online and walk-in visits, like the web. One failing is not fatal.
-  const [responses, accountsResult, historyVitals] = await Promise.all([
+  const [responses, accountsResult, historyVitals, clinicsResult] = await Promise.all([
     Promise.allSettled(['/api/appointments', '/api/walkin-appointments']
       .map((path) => axiosInstance.get(path, { params: { doctor_id: doctorId } }))),
     loadPatientAccounts().catch(() => []),
     loadHistoryVitals().catch(() => new Map()),
+    loadDoctorClinics(String(doctorId)).catch(() => []),
   ]);
   const withHistoryVitals = (a) => {
     const vitals = historyVitals.get(String(pickFirst(a._id, a.id) || ''));
@@ -307,19 +339,23 @@ export async function loadDoctorPatients() {
     ? unwrapApiArray(responses[0].value.data).filter(belongsToDoctor) : [];
   const walkins = responses[1].status === 'fulfilled'
     ? unwrapApiArray(responses[1].value.data).filter(belongsToDoctor) : [];
+  const clinicDirectory = Object.fromEntries(clinicsResult.map((clinic) => [String(clinic.id), clinic]));
 
   // Visits of deleted patient accounts are not shown (same as the queue).
   const patients = buildPatients([...online.map(a => ({ ...a, __appointmentSource: 'online' })), ...walkins.map(a => ({ ...a, __appointmentSource: 'walkin' }))]
     .filter((a) => !isPatientAccountDeleted(a))
-    .map(withHistoryVitals), doctorName);
+    .map(withHistoryVitals), doctorName, clinicDirectory);
   // Patients booked through the app show their current account name. QR
   // bookings keep the name given at booking: walk-ins have no account at all,
   // and a patient whose visits are all QR bookings is left as booked.
   const namesById = new Map(accountsResult.map((acc) => [acc.id, acc.fullName]));
-  return patients.map((p) => {
+  return {
+    patients: patients.map((p) => {
     const allQr = p.records.length > 0 && p.records.every((r) => r.bookingSource === 'qr');
     const accountId = p.accountId || p.id;
     return namesById.has(accountId) && !allQr ? { ...p, name: namesById.get(accountId) } : p;
   // A patient with no name left anywhere is a deleted account: don't list it.
-  }).filter((p) => p.name && p.name !== 'Unknown Patient');
+    }).filter((p) => p.name && p.name !== 'Unknown Patient'),
+    clinics: clinicsResult,
+  };
 }

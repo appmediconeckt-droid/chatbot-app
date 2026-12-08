@@ -7,6 +7,7 @@ import {
   StyleSheet,
   StatusBar,
   ActivityIndicator,
+  Alert,
   RefreshControl,
 } from 'react-native';
 import TextInput from '../../../../../../components/TranslatedTextInput';
@@ -24,6 +25,7 @@ import {
   reconcileUnverifiedTopups,
   withoutAbandonedTopups,
 } from '../../../../../../utils/walletTopupStatus';
+import { downloadWalletTransactionReport } from '../../../../../../utils/walletTransactionReport';
 
 const FILTERS = [
   { id: 'All', label: 'All' },
@@ -74,6 +76,7 @@ const TransactionsHistory = ({ navigation }) => {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [downloadingReport, setDownloadingReport] = useState(false);
   const [error, setError] = useState(null);
   const requestSeqRef = useRef(0);
 
@@ -164,6 +167,43 @@ const TransactionsHistory = ({ navigation }) => {
     if (loading || refreshing || loadingMore || pagination.page <= 1) return;
     fetchWallet({ page: pagination.page - 1, pageChange: true, silent: true });
   }, [fetchWallet, loading, loadingMore, pagination.page, refreshing]);
+
+  const downloadReport = useCallback(async () => {
+    if (downloadingReport) return;
+    if (!pagination.total && !transactions.length) {
+      Alert.alert(t('No transactions found.'), t('There is no wallet history available to download.'));
+      return;
+    }
+
+    setDownloadingReport(true);
+    try {
+      await reconcileUnverifiedTopups();
+      const unverifiedTopups = await loadUnverifiedTopups();
+      const totalPagesToFetch = Math.max(1, Number(pagination.totalPages || 1));
+      const responses = await Promise.all(
+        Array.from({ length: totalPagesToFetch }, (_, index) => (
+          axiosInstance.get('/api/wallet/data', { params: buildParams(index + 1) })
+        )),
+      );
+      const reportTransactions = responses.flatMap((response) => {
+        const rawTransactions = Array.isArray(response?.data?.transactions) ? response.data.transactions : [];
+        return withoutAbandonedTopups(rawTransactions, unverifiedTopups);
+      });
+      const reportBalance = Number(responses[0]?.data?.balance ?? balance);
+      const reportSpending = Number(responses[0]?.data?.spendingSummary?.total ?? spendingSummary.total ?? 0);
+      const path = await downloadWalletTransactionReport({
+        balance: reportBalance,
+        spendingTotal: reportSpending,
+        transactions: reportTransactions,
+      });
+      Alert.alert(t('Report downloaded'), `${path.split(/[\\/]/).pop()} ${t('is saved in your Downloads folder.')}`);
+    } catch (downloadError) {
+      console.error('Wallet report download failed:', downloadError?.message);
+      Alert.alert(t('Download failed'), downloadError?.message || t('Could not download the wallet report. Please try again.'));
+    } finally {
+      setDownloadingReport(false);
+    }
+  }, [balance, buildParams, downloadingReport, pagination.total, pagination.totalPages, spendingSummary.total, t, transactions.length]);
 
   // Group into month sections, newest first.
   const sections = useMemo(() => {
@@ -360,7 +400,20 @@ const TransactionsHistory = ({ navigation }) => {
           <Ionicons name="chevron-back" size={24} color="#0f172a" />
         </TouchableOpacity>
         <Text style={s.headerTitle}>{t('Transactions History')}</Text>
-        <View style={{ width: 24 }} />
+        <TouchableOpacity
+          style={s.downloadButton}
+          onPress={downloadReport}
+          disabled={downloadingReport}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel={t('Download wallet report')}
+        >
+          {downloadingReport ? (
+            <ActivityIndicator size="small" color={PATIENT.primary} />
+          ) : (
+            <Ionicons name="download-outline" size={21} color={PATIENT.primary} />
+          )}
+        </TouchableOpacity>
       </View>
 
       {loading && !hasLoaded ? (
@@ -417,6 +470,7 @@ const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: PATIENT.backgroundTint },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
   headerTitle: { fontSize: 18, fontWeight: '800', color: '#0f172a' },
+  downloadButton: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF8EF', borderWidth: 1, borderColor: '#CDEBD8' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   listContent: { paddingBottom: 30 },
 

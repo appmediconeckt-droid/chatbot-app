@@ -79,7 +79,7 @@ export default function StaffProfileScreen({ member, onBack, onEdit, onUpdated }
             <Image source={{ uri: member.image }} style={s.avatar} />
           </View>
           <Text translate={false} style={s.name}>{member.name}</Text>
-          <Text style={s.meta}>{member.department} {member.role}</Text>
+          <Text style={s.meta}>{member.department}</Text>
 
           {/* Only a status that needs attention (On Leave, Suspended) — no "Active" badge. */}
           {!isActive && (
@@ -120,12 +120,9 @@ export default function StaffProfileScreen({ member, onBack, onEdit, onUpdated }
                 <Text style={s.employmentValue}>{member.department}</Text>
               </View>
             </View>
-            <View style={s.employmentItem}>
-              <Text style={s.employmentLabel}>Role Type</Text>
-              <View style={s.rolePill}><Text style={s.rolePillText}>{member.role}</Text></View>
-            </View>
           </View>
           <InfoRow label="Employment Status" value={member.employmentStatus} />
+          <InfoRow label="Clinic" value={member.clinicName || 'Not assigned'} />
           <InfoRow label="Join Date" value={formatLongDate(member.joinDate)} last />
         </View>
 
@@ -235,8 +232,6 @@ const s = createDoctorStyles({
   employmentLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.3, color: '#8A94A4', textTransform: 'uppercase', marginBottom: 6 },
   employmentValueRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   employmentValue: { fontSize: 14, fontWeight: '600', color: '#17243A' },
-  rolePill: { alignSelf: 'flex-start', backgroundColor: colors.paleBlue, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  rolePillText: { fontSize: 13, fontWeight: '700', color: colors.blue },
   infoRow: { paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF1F5', marginTop: 12 },
   infoRowLast: {},
 

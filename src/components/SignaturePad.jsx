@@ -60,7 +60,7 @@ const cropStrokes = strokes => {
   };
 };
 
-export default function SignaturePad({ visible, title = 'Draw your signature', signerName, onCancel, onDone }) {
+export default function SignaturePad({ visible, title = 'Draw your signature', signerName, onCancel, onDone, primaryColor = '#2563EB' }) {
   const [strokes, setStrokes] = useState([]);
   const [saving, setSaving] = useState(false);
   const current = useRef(null);
@@ -169,7 +169,7 @@ export default function SignaturePad({ visible, title = 'Draw your signature', s
             </Pressable>
             <Pressable
               onPress={confirm}
-              style={[styles.btn, styles.btnPrimary, (!hasInk || saving) && styles.btnDisabled]}
+              style={[styles.btn, styles.btnPrimary, { backgroundColor: primaryColor }, (!hasInk || saving) && styles.btnDisabled]}
               disabled={!hasInk || saving}
             >
               {saving ? (

@@ -13,11 +13,9 @@ import { useToast } from '../../../../components/common/ToastProvider';
 import { colors, createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
 import usePullToRefresh from '../../../../hooks/usePullToRefresh';
-import { deleteStaff, fetchStaff } from './staffApi';
+import { deleteStaff, fetchClinics, fetchStaff } from './staffApi';
 
-const ROLES = ['All', 'Nurse', 'Medical Assistant', 'Lab Technician', 'Billing', 'Housekeeping', 'Supervisor', 'Receptionist'];
-const DEPARTMENTS = ['All', 'Nursing', 'Clinical', 'Emergency', 'Pathology', 'Finance', 'Operations', 'Admin', 'General Medicine', 'General'];
-const STATUSES = ['All', 'Active', 'On Leave', 'Suspended'];
+const DEPARTMENTS = ['All', 'Nursing', 'Clinical', 'Emergency', 'Pathology', 'Finance', 'Operations', 'Admin', 'Administrator', 'General Medicine', 'General', 'Dermatology', 'ENT', 'Housekeeping'];
 const PAGE_SIZE = 10;
 
 // Stat tiles: a solid icon colour and a light border in the same hue.
@@ -52,11 +50,12 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const [staffList, setStaffList] = useState([]);
+  const [clinics, setClinics] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('All');
+  const [clinicFilter, setClinicFilter] = useState('All');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [deptFilter, setDeptFilter] = useState('All');
-  const [statusFilter, setStatusFilter] = useState('All');
   const [picker, setPicker] = useState(null);
   const [creatingStaff, setCreatingStaff] = useState(false);
   const [viewingMember, setViewingMember] = useState(null);
@@ -70,8 +69,12 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
   const loadStaff = useCallback(async () => {
     try {
       setLoading(true);
-      const list = await fetchStaff();
+      const [list, clinicList] = await Promise.all([
+        fetchStaff(),
+        fetchClinics().catch(() => []),
+      ]);
       setStaffList(list);
+      setClinics(clinicList);
     } catch (error) {
       showToast(error?.response?.data?.message || 'Failed to load staff');
     } finally {
@@ -88,7 +91,7 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
   const { refreshControl } = usePullToRefresh(loadStaff);
 
   // A new search / filter starts again from the first page.
-  useEffect(() => { setPage(1); }, [search, roleFilter, deptFilter, statusFilter]);
+  useEffect(() => { setPage(1); }, [search, clinicFilter, deptFilter]);
 
   useEffect(() => () => onCreateStaffOpenChange?.(false), [onCreateStaffOpenChange]);
   useEffect(() => () => onStaffProfileOpenChange?.(false), [onStaffProfileOpenChange]);
@@ -184,17 +187,21 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
 
   const activeCount = staffList.filter(isActiveNow).length;
   const query = search.trim().toLowerCase();
+  const selectedClinic = clinics.find((clinic) => clinic.name === clinicFilter);
 
   const visible = staffList.filter((member) => {
     const matchesQuery =
       !query ||
       member.name.toLowerCase().includes(query) ||
       member.email.toLowerCase().includes(query);
+    const memberClinic = member.clinicName || 'Not assigned';
+    const matchesClinic = clinicFilter === 'All'
+      || memberClinic === clinicFilter
+      || (selectedClinic?.id && String(member.clinicId) === String(selectedClinic.id));
     return (
       matchesQuery &&
-      (roleFilter === 'All' || member.role === roleFilter) &&
-      (deptFilter === 'All' || member.department === deptFilter) &&
-      (statusFilter === 'All' || shownStatus(member) === statusFilter)
+      matchesClinic &&
+      (deptFilter === 'All' || String(member.department).toLowerCase() === deptFilter.toLowerCase())
     );
   });
 
@@ -202,11 +209,24 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
   const safePage = Math.min(page, totalPages);
   const first = (safePage - 1) * PAGE_SIZE;
   const pageRows = visible.slice(first, first + PAGE_SIZE);
+  const activeFilterCount = [clinicFilter !== 'All', deptFilter !== 'All']
+    .filter(Boolean).length;
+  const hasActiveFilters = Boolean(search.trim()) || activeFilterCount > 0;
+  const clearFilters = () => {
+    setSearch('');
+    setClinicFilter('All');
+    setDeptFilter('All');
+    setPicker(null);
+  };
+
+  const clinicOptions = ['All', ...new Set([
+    ...clinics.map((clinic) => clinic.name),
+    ...staffList.map((member) => member.clinicName || 'Not assigned'),
+  ].filter(Boolean))];
 
   const pickerConfig = {
-    role: { label: 'Role', options: ROLES, value: roleFilter, onSelect: setRoleFilter },
-    dept: { label: 'Department', options: DEPARTMENTS, value: deptFilter, onSelect: setDeptFilter },
-    status: { label: 'Status', options: STATUSES, value: statusFilter, onSelect: setStatusFilter },
+    clinic: { label: 'Clinic', options: clinicOptions, value: clinicFilter, onSelect: setClinicFilter },
+    department: { label: 'Department', options: DEPARTMENTS, value: deptFilter, onSelect: setDeptFilter },
   }[picker];
 
   return (
@@ -243,22 +263,40 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
           </Pressable>
         </View>
 
-        <View style={s.search}>
-          <AppIcon name="search" size={17} color="#778195" />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            style={s.searchInput}
-            placeholder="Search by name or email..."
-            placeholderTextColor="#818A9C"
-          />
+        <View style={s.searchRow}>
+          <View style={s.search}>
+            <AppIcon name="search" size={17} color="#778195" />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              style={s.searchInput}
+              placeholder="Search by name or email..."
+              placeholderTextColor="#818A9C"
+            />
+          </View>
+          <Pressable
+            onPress={() => setFiltersOpen((open) => !open)}
+            style={[s.filterButton, filtersOpen && s.filterButtonActive]}
+            accessibilityRole="button"
+            accessibilityLabel="Show staff filters"
+          >
+            <AppIcon name="filter" size={17} color={colors.blue} strokeWidth={2.2} />
+            {activeFilterCount > 0 && <View style={s.filterBadge}><Text translate={false} style={s.filterBadgeText}>{activeFilterCount}</Text></View>}
+          </Pressable>
         </View>
 
-        <View style={s.filterRow}>
-          <FilterChip label="Role" value={roleFilter} onPress={() => setPicker('role')} />
-          <FilterChip label="Dept" value={deptFilter} onPress={() => setPicker('dept')} />
-          <FilterChip label="Status" value={statusFilter} onPress={() => setPicker('status')} />
-        </View>
+        {filtersOpen && <View style={s.filterRow}>
+          <FilterChip label="Clinic" value={clinicFilter} onPress={() => setPicker('clinic')} />
+          <FilterChip label="Department" value={deptFilter} onPress={() => setPicker('department')} />
+        </View>}
+        {hasActiveFilters && (
+          <View style={s.resultRow}>
+            <Text style={s.resultText}>{visible.length} {visible.length === 1 ? 'staff member' : 'staff members'} found</Text>
+            <Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear staff filters">
+              <Text style={s.clearText}>Clear filters</Text>
+            </Pressable>
+          </View>
+        )}
 
         {loading ? (
           <View style={s.empty}><ActivityIndicator color={colors.blue} /></View>
@@ -276,7 +314,10 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
               />
             ))}
             {visible.length === 0 && (
-              <View style={s.empty}><Text style={s.emptyText}>No staff match your search.</Text></View>
+              <View style={s.empty}>
+                <Text style={s.emptyText}>No staff match your search.</Text>
+                {hasActiveFilters && <Pressable onPress={clearFilters} hitSlop={8}><Text style={s.clearText}>Clear filters</Text></Pressable>}
+              </View>
             )}
             {visible.length > 0 && (
               <View style={s.pagination}>
@@ -337,9 +378,9 @@ export default function StaffManagementScreen({ onCreateStaffOpenChange, onStaff
   );
 }
 
-function FilterChip({ label, value, onPress }) {
+function FilterChip({ label, value, onPress, style }) {
   return (
-    <Pressable onPress={onPress} style={s.filterChip}>
+    <Pressable onPress={onPress} style={[s.filterChip, style]}>
       <Text translate={false} style={s.filterChipText} numberOfLines={1}>
         {label}: <Text translate={false} style={s.filterChipValue}>{value}</Text>
       </Text>
@@ -376,16 +417,18 @@ function StaffCard({ member, onPress, onMore }) {
       </View>
 
       <View style={s.pillRow}>
-        <View style={s.rolePill}>
-          <AppIcon name="briefcase" size={11} color={colors.blue} strokeWidth={2.2} />
-          <Text style={s.rolePillText} numberOfLines={1}>{member.role}</Text>
-        </View>
         {!!member.department && (
           <View style={s.deptPill}>
             <AppIcon name="home" size={11} color="#4F46E5" strokeWidth={2.2} />
             <Text style={s.deptPillText} numberOfLines={1}>{member.department}</Text>
           </View>
         )}
+        <View style={s.clinicPill} accessibilityLabel={`Clinic: ${member.clinicName || 'Not assigned'}`}>
+          <AppIcon name="home" size={11} color="#0F766E" strokeWidth={2.2} />
+          <Text translate={false} style={s.clinicPillText} numberOfLines={1}>
+            {member.clinicName || 'Not assigned'}
+          </Text>
+        </View>
         {/* No "Active" pill on the card; On Leave / Suspended still show. */}
         {!!status && status !== 'Active' && (
           <View style={[s.statusPill, { backgroundColor: tone.bg }]}>
@@ -430,12 +473,20 @@ const s = createDoctorStyles({
   addButton: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.blue, borderRadius: 18, height: 34, paddingHorizontal: 14 },
   addButtonText: { fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' },
 
-  search: { height: 40, borderWidth: 1, borderColor: '#BFC8D8', backgroundColor: '#F9FAFE', borderRadius: 20, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, gap: 10 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  search: { flex: 1, height: 40, borderWidth: 1, borderColor: '#BFC8D8', backgroundColor: '#F9FAFE', borderRadius: 20, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, gap: 10 },
+  filterButton: { width: 40, height: 40, borderRadius: 12, borderWidth: 1, borderColor: '#C8D1E0', backgroundColor: '#F5F8FA', alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  filterButtonActive: { backgroundColor: '#E6F6F3', borderColor: colors.blue },
+  filterBadge: { position: 'absolute', top: -5, right: -5, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DC2626', borderWidth: 2, borderColor: '#FFF' },
+  filterBadgeText: { color: '#FFF', fontSize: 9, lineHeight: 11, fontWeight: '800' },
   searchInput: { flex: 1, fontSize: 14, color: '#17243A', paddingVertical: 0 },
 
-  filterRow: { flexDirection: 'row', gap: 8, marginTop: 12, marginBottom: 18 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, marginBottom: 18 },
   filterChip: {
-    flex: 1,
+    flexBasis: '48%',
+    flexGrow: 0,
+    flexShrink: 0,
+    minWidth: 0,
     height: 34,
     borderWidth: 1,
     borderColor: '#C8D1E0',
@@ -449,6 +500,9 @@ const s = createDoctorStyles({
   },
   filterChipText: { flex: 1, fontSize: 12.5, fontWeight: '500', color: '#667085' },
   filterChipValue: { fontWeight: '700', color: '#17243A' },
+  resultRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 },
+  resultText: { flex: 1, fontSize: 12.5, fontWeight: '700', color: '#0F766E' },
+  clearText: { fontSize: 13, fontWeight: '800', color: '#0F766E' },
 
   cards: { gap: 12 },
   card: {
@@ -481,6 +535,8 @@ const s = createDoctorStyles({
   rolePillText: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: colors.blue },
   deptPill: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', backgroundColor: '#EEF2FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   deptPillText: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: '#4338CA' },
+  clinicPill: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', backgroundColor: '#ECFDF5', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  clinicPillText: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: '#0F766E' },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusText: { fontSize: 12, fontWeight: '700' },

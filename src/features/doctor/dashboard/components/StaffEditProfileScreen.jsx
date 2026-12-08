@@ -13,7 +13,7 @@ import AppIcon from '../icons/AppIcon';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { colors, createDoctorStyles } from '../theme';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
-import { DEFAULT_SHIFT_TIMES, SHIFTS, formatClock12, roleLabelToKey, updateStaff } from './staffApi';
+import { DEFAULT_SHIFT_TIMES, SHIFTS, formatClock12, updateStaff } from './staffApi';
 
 // "HH:MM" ↔ Date for the time picker.
 const timeToDate = (value) => {
@@ -28,8 +28,7 @@ import useKeyboardAwareScroll from '../../../../hooks/useKeyboardAwareScroll';
 import CountryPhoneInput from '../../../../components/common/CountryPhoneInput';
 import { buildInternationalPhoneNumber, isValidMobileNumber, phoneNumberError, splitInternationalPhoneNumber } from '../../../../utils/countryCodes';
 
-const DEPARTMENTS = ['Nursing', 'Clinical', 'Emergency', 'Pathology', 'Finance', 'Operations', 'Admin', 'General Medicine'];
-const ROLE_TYPES = ['Nurse', 'Medical Assistant', 'Lab Technician', 'Billing', 'Receptionist', 'Housekeeping', 'Supervisor'];
+const DEPARTMENTS = ['Nursing', 'Clinical', 'Emergency', 'Pathology', 'Finance', 'Operations', 'Admin', 'Administrator', 'General Medicine', 'General', 'Dermatology', 'ENT', 'Housekeeping'];
 const EMPLOYMENT_STATUSES = ['Full-Time', 'Part-Time', 'Contract'];
 const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
@@ -67,7 +66,6 @@ export default function StaffEditProfileScreen({ member, onCancel, onSave }) {
     phone: splitInternationalPhoneNumber(member.phone, member.phoneCountryCode).phoneNumber,
     phoneCountryCode: splitInternationalPhoneNumber(member.phone, member.phoneCountryCode).countryCode,
     department: member.department ?? '',
-    role: member.role ?? '',
     employmentStatus: member.employmentStatus ?? '',
     shift: member.shift || 'Morning',
     shiftStartTime: member.shiftStartTime || DEFAULT_SHIFT_TIMES[member.shift || 'Morning']?.[0] || '',
@@ -133,7 +131,6 @@ export default function StaffEditProfileScreen({ member, onCancel, onSave }) {
         email: form.email.trim(),
         phone: buildInternationalPhoneNumber(form.phoneCountryCode, form.phone),
         department: form.department,
-        role: roleLabelToKey(form.role),
         shift: form.shift,
         shiftStartTime: form.shiftStartTime,
         shiftEndTime: form.shiftEndTime,
@@ -149,7 +146,6 @@ export default function StaffEditProfileScreen({ member, onCancel, onSave }) {
 
   const dropdownConfig = {
     department: { label: 'Department', options: DEPARTMENTS, value: form.department, onSelect: (value) => setField('department', value) },
-    role: { label: 'Role Type', options: ROLE_TYPES, value: form.role, onSelect: (value) => setField('role', value) },
     employmentStatus: { label: 'Employment Status', options: EMPLOYMENT_STATUSES, value: form.employmentStatus, onSelect: (value) => setField('employmentStatus', value) },
     // Picking a shift fills in its usual hours (like the web); the times stay editable.
     shift: {
@@ -208,7 +204,6 @@ export default function StaffEditProfileScreen({ member, onCancel, onSave }) {
         <View>
           <Text style={s.sectionTitle}>Employment Details</Text>
           <DropdownField label="Department" value={form.department} onPress={() => setPicker('department')} />
-          <DropdownField label="Role Type" value={form.role} onPress={() => setPicker('role')} />
           <DropdownField label="Employment Status" value={form.employmentStatus} onPress={() => setPicker('employmentStatus')} />
           <DropdownField label="Shift" value={form.shift} onPress={() => setPicker('shift')} />
           <View style={s.timeRow}>
@@ -236,28 +231,30 @@ export default function StaffEditProfileScreen({ member, onCancel, onSave }) {
       <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
         <Pressable style={s.overlay} onPress={() => setPicker(null)}>
           <View style={[s.sheet, { paddingBottom: 28 + insets.bottom }]}>
-            <View style={s.handle} />
-            {dropdownConfig && (
-              <>
-                <Text style={s.sheetTitle}>{dropdownConfig.label}</Text>
-                {dropdownConfig.options.map((option) => {
-                  const active = dropdownConfig.value === option;
-                  return (
-                    <Pressable
-                      key={option}
-                      style={s.sheetOption}
-                      onPress={() => {
-                        dropdownConfig.onSelect(option);
-                        setPicker(null);
-                      }}
-                    >
-                      <Text style={[s.sheetOptionText, active && s.sheetOptionTextActive]}>{option}</Text>
-                      {active && <AppIcon name="check-mark" size={16} color={colors.blue} strokeWidth={2.6} />}
-                    </Pressable>
-                  );
-                })}
-              </>
-            )}
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.pickerContent}>
+              <View style={s.handle} />
+              {dropdownConfig && (
+                <>
+                  <Text style={s.sheetTitle}>{dropdownConfig.label}</Text>
+                  {dropdownConfig.options.map((option) => {
+                    const active = dropdownConfig.value === option;
+                    return (
+                      <Pressable
+                        key={option}
+                        style={s.sheetOption}
+                        onPress={() => {
+                          dropdownConfig.onSelect(option);
+                          setPicker(null);
+                        }}
+                      >
+                        <Text style={[s.sheetOptionText, active && s.sheetOptionTextActive]}>{option}</Text>
+                        {active && <AppIcon name="check-mark" size={16} color={colors.blue} strokeWidth={2.6} />}
+                      </Pressable>
+                    );
+                  })}
+                </>
+              )}
+            </ScrollView>
           </View>
         </Pressable>
       </Modal>
@@ -358,6 +355,7 @@ const s = createDoctorStyles({
 
   overlay: { flex: 1, backgroundColor: 'rgba(18,28,45,.35)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#FFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 28 },
+  pickerContent: { maxHeight: 560, paddingBottom: 4 },
   handle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#D0D5DD', alignSelf: 'center', marginBottom: 17 },
   sheetTitle: { fontSize: 18, fontWeight: '700', color: '#17243A', marginBottom: 6 },
   sheetOption: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: '#EDF0F4' },

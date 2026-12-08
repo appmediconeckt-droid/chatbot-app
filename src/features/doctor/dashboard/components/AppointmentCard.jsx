@@ -196,6 +196,12 @@ export default function AppointmentCard({
                 <Text style={styles.emergencyBadgeText} numberOfLines={1}>Emergency</Text>
               </View>
             )}
+            {!!item.clinicName && (
+              <View style={styles.clinicBadge} accessibilityLabel={`Clinic: ${item.clinicName}`}>
+                <AppIcon name="home" size={10} strokeWidth={2.2} color="#0F766E" />
+                <Text style={styles.clinicBadgeText} numberOfLines={1}>Clinic: {item.clinicName}</Text>
+              </View>
+            )}
             <View style={[styles.modeBadge, { backgroundColor: modeStyle.bg }]}>
               <AppIcon name={mode.icon} size={11} strokeWidth={2.2} color={modeStyle.text} />
               <Text style={[styles.modeText, { color: modeStyle.text }]} numberOfLines={1}>{mode.label}</Text>
@@ -351,6 +357,8 @@ const styles = createDoctorStyles({
   threeBadgeRow: { justifyContent: 'space-between' },
   emergencyBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 24, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12, backgroundColor: '#DC2626' },
   emergencyBadgeText: { ...typography.label, fontSize: 11, lineHeight: 14, color: '#FFFFFF', fontWeight: '800' },
+  clinicBadge: { maxWidth: '100%', minHeight: 28, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 14, backgroundColor: '#E6F7F5', borderWidth: 1, borderColor: '#B7EDE5' },
+  clinicBadgeText: { ...typography.label, flexShrink: 1, fontSize: 11.5, lineHeight: 15, color: '#0F766E', fontWeight: '800' },
   modeBadge: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 28, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14 },
   modeText: { ...typography.label, flexShrink: 1, fontSize: 11.5, lineHeight: 15 },
   followUp: { ...typography.caption, fontSize: 11.5, color: '#15803D' },

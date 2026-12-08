@@ -13,6 +13,7 @@ import { createDoctorStyles } from '../theme';
 import { useDoctorBack } from '../useDoctorBack';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
 import { formatLocalDateKey } from '../api/doctorAppointments';
+import { loadDoctorClinics } from '../api/doctorClinics';
 import useLiveRefresh from '../../../../hooks/useLiveRefresh';
 import {
   apiErrorMessage,
@@ -69,6 +70,7 @@ const toCard = (fu) => {
     notes: fu.notes && fu.notes !== 'N/A' ? fu.notes : '',
     typeMeta: TYPE_META[fu.followUpType] || TYPE_META.routine,
     statusMeta: STATUS_META[fu.followUpStatus] || { ...STATUS_META.pending, label: fu.followUpStatus || 'Pending' },
+    clinicName: fu.clinicName || '',
     completed: fu.followUpStatus === 'completed',
     canEdit: fu.followUpStatus === 'missed',
   };
@@ -80,8 +82,11 @@ export default function FollowUpsScreen({ onBack }) {
   const [doctor, setDoctor] = useState(null);
   const [patients, setPatients] = useState([]);
   const [followUps, setFollowUps] = useState([]);
+  const [clinics, setClinics] = useState([]);
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterType, setFilterType] = useState('all');
+  const [filterClinic, setFilterClinic] = useState('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   // Which filter dropdown sheet is open: 'status' | 'type' | null.
   const [openFilter, setOpenFilter] = useState(null);
   const [query, setQuery] = useState('');
@@ -107,9 +112,13 @@ export default function FollowUpsScreen({ onBack }) {
     }
     try {
       setApiError('');
-      const appointmentPatients = await loadAppointmentPatients(doctor.id);
+      const [appointmentPatients, clinicList] = await Promise.all([
+        loadAppointmentPatients(doctor.id),
+        loadDoctorClinics(String(doctor.id)).catch(() => []),
+      ]);
       setPatients(appointmentPatients);
-      setFollowUps(await loadFollowUpsForDoctor(doctor.id, appointmentPatients, doctor.name));
+      setClinics(clinicList);
+      setFollowUps(await loadFollowUpsForDoctor(doctor.id, appointmentPatients, doctor.name, clinicList));
     } catch (err) {
       setApiError(apiErrorMessage(err, 'Failed to load follow-ups'));
     } finally {
@@ -185,9 +194,15 @@ export default function FollowUpsScreen({ onBack }) {
   }
 
   const term = query.trim().toLowerCase();
+  const clinicNames = [...new Set([
+    ...clinics.map((clinic) => clinic.name),
+    ...followUps.map((followUp) => followUp.clinicName),
+  ].filter(Boolean))];
+  const clinicFilters = [['all', 'All Clinics'], ...clinicNames.map((name) => [name, name])];
   const visible = followUps.filter((x) => {
     if (filterStatus !== 'all' && x.followUpStatus !== filterStatus) return false;
     if (filterType !== 'all' && x.followUpType !== filterType) return false;
+    if (filterClinic !== 'all' && x.clinicName !== filterClinic) return false;
     if (term && !(x.name.toLowerCase().includes(term) || String(x.phone).includes(term) || String(x.doctor).toLowerCase().includes(term))) return false;
     return true;
   });
@@ -199,6 +214,15 @@ export default function FollowUpsScreen({ onBack }) {
 
   const statusCount = (value) => (value === 'all' ? followUps.length : followUps.filter((x) => x.followUpStatus === value).length);
   const missedCount = followUps.filter((x) => x.followUpStatus === 'missed').length;
+  const hasActiveFilters = Boolean(query.trim()) || filterStatus !== 'all' || filterType !== 'all' || filterClinic !== 'all';
+  const activeFilterCount = [filterStatus !== 'all', filterType !== 'all', filterClinic !== 'all'].filter(Boolean).length;
+  const clearFilters = () => {
+    setQuery('');
+    setFilterStatus('all');
+    setFilterType('all');
+    setFilterClinic('all');
+    setOpenFilter(null);
+  };
 
   return (
     <View style={s.screen}>
@@ -259,16 +283,27 @@ export default function FollowUpsScreen({ onBack }) {
         </LinearGradient>
 
         {/* Search */}
-        <View style={s.search}>
-          <AppIcon name="search" size={16} color="#0D9488" />
-          <TextInput value={query} onChangeText={setQuery} placeholder="Search by patient, phone or doctor" placeholderTextColor="#94A3B8" style={s.input} />
-          {!!query && (
-            <Pressable onPress={() => setQuery('')} hitSlop={8}><AppIcon name="x" size={14} color="#98A2B3" /></Pressable>
-          )}
+        <View style={s.searchRow}>
+          <View style={s.search}>
+            <AppIcon name="search" size={16} color="#0D9488" />
+            <TextInput value={query} onChangeText={setQuery} placeholder="Search by patient, phone or doctor" placeholderTextColor="#94A3B8" style={s.input} />
+            {!!query && (
+              <Pressable onPress={() => setQuery('')} hitSlop={8}><AppIcon name="x" size={14} color="#98A2B3" /></Pressable>
+            )}
+          </View>
+          <Pressable
+            onPress={() => setFiltersOpen((open) => !open)}
+            style={[s.filterButton, filtersOpen && s.filterButtonActive]}
+            accessibilityRole="button"
+            accessibilityLabel="Show follow-up filters"
+          >
+            <AppIcon name="filter" size={17} color="#0D9488" strokeWidth={2.2} />
+            {activeFilterCount > 0 && <View style={s.filterBadge}><Text translate={false} style={s.filterBadgeText}>{activeFilterCount}</Text></View>}
+          </Pressable>
         </View>
 
-        {/* Status + type filters: two dropdowns in one row */}
-        <View style={s.filterRow}>
+        {/* Status, type and clinic filters open from the icon beside search. */}
+        {filtersOpen && <View style={s.filterRow}>
           <FilterDropdown
             label="Status"
             value={`${STATUS_FILTERS.find(([v]) => v === filterStatus)?.[1]} (${statusCount(filterStatus)})`}
@@ -282,7 +317,19 @@ export default function FollowUpsScreen({ onBack }) {
             active={filterType !== 'all'}
             onPress={() => setOpenFilter('type')}
           />
-        </View>
+          <FilterDropdown
+            label="Clinic"
+            value={clinicFilters.find(([value]) => value === filterClinic)?.[1] || filterClinic}
+            active={filterClinic !== 'all'}
+            onPress={() => setOpenFilter('clinic')}
+          />
+        </View>}
+        {hasActiveFilters && (
+          <View style={s.resultRow}>
+            <Text style={s.resultText}>{visible.length} {visible.length === 1 ? 'follow-up' : 'follow-ups'} found</Text>
+            <Pressable onPress={clearFilters} hitSlop={8}><Text style={s.clearText}>Clear filters</Text></Pressable>
+          </View>
+        )}
 
         <View style={s.listHeader}>
           <Text style={s.section}>{filterStatus === 'all' ? 'All follow-ups' : `${STATUS_LABEL[filterStatus]} follow-ups`}</Text>
@@ -301,6 +348,7 @@ export default function FollowUpsScreen({ onBack }) {
             <Text style={s.emptyText}>
               {followUps.length === 0 ? 'Create a follow-up to remind a patient to come back.' : 'Try another filter or search term.'}
             </Text>
+            {hasActiveFilters && <Pressable onPress={clearFilters} hitSlop={8}><Text style={s.clearText}>Clear filters</Text></Pressable>}
             {followUps.length === 0 && !!doctor?.id && (
               <Pressable style={s.emptyBtn} onPress={() => setCreating(true)}><Text style={s.emptyBtnText}>＋ New Follow-up</Text></Pressable>
             )}
@@ -387,16 +435,17 @@ export default function FollowUpsScreen({ onBack }) {
         <Pressable style={s.sheetOverlay} onPress={() => setOpenFilter(null)}>
           <View style={[s.sheet, { paddingBottom: 28 + insets.bottom }]}>
             <View style={s.sheetHandle} />
-            <Text style={s.sheetTitle}>{openFilter === 'type' ? 'Follow-up type' : 'Follow-up status'}</Text>
-            {(openFilter === 'type' ? TYPE_FILTERS : STATUS_FILTERS).map(([value, label]) => {
-              const selected = openFilter === 'type' ? filterType === value : filterStatus === value;
-              const dot = openFilter === 'type' ? TYPE_META[value]?.fg : STATUS_META[value]?.strip;
+            <Text style={s.sheetTitle}>{openFilter === 'type' ? 'Follow-up type' : openFilter === 'clinic' ? 'Clinic' : 'Follow-up status'}</Text>
+            {(openFilter === 'type' ? TYPE_FILTERS : openFilter === 'clinic' ? clinicFilters : STATUS_FILTERS).map(([value, label]) => {
+              const selected = openFilter === 'type' ? filterType === value : openFilter === 'clinic' ? filterClinic === value : filterStatus === value;
+              const dot = openFilter === 'type' ? TYPE_META[value]?.fg : openFilter === 'clinic' ? '#0D9488' : STATUS_META[value]?.strip;
               return (
                 <Pressable
                   key={value}
                   style={({ pressed }) => [s.sheetOption, pressed && s.pressed]}
                   onPress={() => {
                     if (openFilter === 'type') setFilterType(value);
+                    else if (openFilter === 'clinic') setFilterClinic(value);
                     else setFilterStatus(value);
                     setOpenFilter(null);
                   }}
@@ -478,6 +527,12 @@ function PatientCard({ card, onPress, onMore, onEdit }) {
           <View style={[s.chip, { backgroundColor: typeMeta.bg }]}>
             <Text style={[s.chipText, { color: typeMeta.fg }]}>{typeMeta.label}</Text>
           </View>
+          {!!card.clinicName && (
+            <View style={s.clinicBadge} accessibilityLabel={`Clinic: ${card.clinicName}`}>
+              <AppIcon name="home" size={12} color="#0F766E" strokeWidth={2.1} />
+              <Text translate={false} style={s.clinicBadgeText} numberOfLines={1}>{card.clinicName}</Text>
+            </View>
+          )}
         </View>
 
         {!!card.notes && <Text translate={false} style={s.notes} numberOfLines={2}>{card.notes}</Text>}
@@ -524,11 +579,16 @@ const s = createDoctorStyles({
   heroStatValue: { fontSize: 19, fontWeight: '800', color: '#FFF' },
   heroStatLabel: { fontSize: 10.5, fontWeight: '600', color: 'rgba(255,255,255,0.9)', marginTop: 2 },
 
-  search: { height: 48, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, marginTop: 16 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16, marginBottom: 12 },
+  search: { flex: 1, height: 48, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  filterButton: { width: 48, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0FDFA', borderWidth: 1, borderColor: '#99F6E4', position: 'relative' },
+  filterButtonActive: { backgroundColor: '#CCFBF1', borderColor: '#0D9488' },
+  filterBadge: { position: 'absolute', top: -5, right: -5, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DC2626', borderWidth: 2, borderColor: '#FFF' },
+  filterBadgeText: { color: '#FFF', fontSize: 9, lineHeight: 11, fontWeight: '800' },
   input: { flex: 1, fontSize: 14, color: '#17243A', paddingVertical: 0 },
 
-  filterRow: { flexDirection: 'row', gap: 10, marginTop: 12, marginBottom: 14 },
-  dropdown: { flex: 1, minWidth: 0, height: 52, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 14, paddingHorizontal: 12 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12, marginBottom: 14 },
+  dropdown: { flexBasis: '48%', flexGrow: 1, minWidth: 0, height: 52, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 14, paddingHorizontal: 12 },
   dropdownActive: { borderColor: '#0D9488', backgroundColor: '#F0FDFA' },
   dropdownTextWrap: { flex: 1, minWidth: 0 },
   dropdownLabel: { fontSize: 10.5, fontWeight: '700', color: '#667085', letterSpacing: 0.3 },
@@ -536,6 +596,9 @@ const s = createDoctorStyles({
   dropdownValue: { flexShrink: 1, fontSize: 14, fontWeight: '700', color: '#17243A' },
   dropdownValueActive: { color: '#0F766E' },
   typeDot: { width: 8, height: 8, borderRadius: 4 },
+  resultRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 },
+  resultText: { flex: 1, fontSize: 12.5, fontWeight: '700', color: '#0F766E' },
+  clearText: { fontSize: 13, fontWeight: '800', color: '#0F766E' },
 
   sheetOverlay: { flex: 1, backgroundColor: 'rgba(18,28,45,.35)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#FFF', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 28 },
@@ -562,7 +625,7 @@ const s = createDoctorStyles({
   actionCloseText: { fontSize: 15, fontWeight: '800', color: '#344054' },
   sheetCount: { fontSize: 13, fontWeight: '800', color: '#0F766E', backgroundColor: '#F0FDFA', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
 
-  listHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 10 },
+  listHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 16 },
   section: { fontSize: 17, fontWeight: '800', color: '#17243A' },
   listCount: { fontSize: 12, fontWeight: '600', color: '#667085' },
 
@@ -587,6 +650,8 @@ const s = createDoctorStyles({
   chipToday: { backgroundColor: '#0D9488' },
   chipText: { fontSize: 12, fontWeight: '700', color: '#0F766E' },
   chipTextToday: { color: '#FFF' },
+  clinicBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%', backgroundColor: '#E6FBF8', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 },
+  clinicBadgeText: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: '#0F766E' },
   notes: { fontSize: 12.5, lineHeight: 18, color: '#475467', marginTop: 10 },
   cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF3F2' },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },

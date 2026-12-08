@@ -832,6 +832,27 @@ export const formatAppointment = (a, forcedStatus) => {
     .filter((value) => value && typeof value === 'object')
     .reduce((merged, value) => ({ ...merged, ...value }), {});
   const appointmentSource = getAppointmentSource(a);
+  const clinic = [a?.clinic, a?.clinic_id, a?.clinicId, a?.hospital, a?.hospital_id, a?.hospitalId]
+    .find((value) => value && typeof value === 'object') || {};
+  const clinicValue = pickFirst(a?.clinic_id, a?.clinicId, a?.clinic, a?.hospital_id, a?.hospitalId, a?.hospital);
+  const clinicId = pickFirst(
+    clinic._id,
+    clinic.id,
+    clinic.clinic_id,
+    clinic.clinicId,
+    typeof clinicValue === 'object' ? '' : clinicValue,
+  );
+  const clinicName = pickFirst(
+    a?.clinic_name,
+    a?.clinicName,
+    a?.hospital_name,
+    a?.hospitalName,
+    clinic.clinic_name,
+    clinic.clinicName,
+    clinic.name,
+    typeof a?.clinic === 'string' ? a.clinic : '',
+    '',
+  );
   const followUp = a?.followup || a?.follow_up || a?.followUp || {};
   const rawFollowUpDate = pickFirst(
     a?.follow_up_date, a?.followUpDate, a?.followup_date, a?.next_follow_up_date,
@@ -854,6 +875,8 @@ export const formatAppointment = (a, forcedStatus) => {
     id: `${appointmentSource}-${apiId}`,
     apiId,
     doctorId: pickFirst(a?.doctor_id, a?.doctorId, a?.doctor?.id, a?.doctor?._id),
+    clinicId: clinicId ? String(clinicId) : '',
+    clinicName: String(clinicName || '').trim(),
     appointmentSource,
     appointmentType: appointmentSource === 'walkin' ? 'Walk-in' : 'Online',
     consultationMode: String(pickFirst(a?.consultation_mode, a?.consultationMode, a?.mode, 'in-clinic')).toLowerCase(),

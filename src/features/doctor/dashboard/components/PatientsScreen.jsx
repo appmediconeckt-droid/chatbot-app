@@ -38,18 +38,25 @@ const MENU_ROW_HEIGHT = 42;
 const MENU_MAX_HEIGHT = 5.5 * MENU_ROW_HEIGHT; // half a row peeks out, hinting that it scrolls
 const CHIP_BORDER = 1.5;
 const SCREEN_GUTTER = 12;
+const DEFAULT_FILTERS = { search: '', clinicFilter: 'All', gender: 'All', bloodGroup: 'All', sort: 'Newest First' };
 
 const todayLabel = () => new Date().toLocaleDateString(displayLocale('en-US'), { day: '2-digit', month: 'short', year: 'numeric' });
 
-export default function PatientsScreen({ onPatientPress }) {
+export default function PatientsScreen({ onPatientPress, filterState, onFilterStateChange }) {
   const [patients, setPatients] = useState([]);
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [search, setSearch] = useState('');
-  const [gender, setGender] = useState('All');
-  const [bloodGroup, setBloodGroup] = useState('All');
-  const [sort, setSort] = useState('Newest First');
+  const [clinics, setClinics] = useState([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [localFilters, setLocalFilters] = useState(DEFAULT_FILTERS);
+  const activeFilters = filterState || localFilters;
+  const { search, clinicFilter, gender, bloodGroup, sort } = activeFilters;
+  const updateFilters = useCallback((changes) => {
+    const update = previous => ({ ...DEFAULT_FILTERS, ...previous, ...changes });
+    if (onFilterStateChange) onFilterStateChange(update);
+    else setLocalFilters(update);
+  }, [onFilterStateChange]);
   // The filter dropdown is drawn inside this screen's root view (not a Modal):
   // a Modal is a separate Android window, and with edge-to-edge on its
   // coordinates don't line up with the chip's, so the menu landed off-screen.
@@ -64,7 +71,9 @@ export default function PatientsScreen({ onPatientPress }) {
   const load = useCallback(async () => {
     try {
       setError('');
-      setPatients(await loadDoctorPatients());
+      const result = await loadDoctorPatients();
+      setPatients(result.patients || []);
+      setClinics(result.clinics || []);
       setStatus('succeeded');
     } catch (err) {
       setError(err?.response?.data?.message || err?.response?.data?.error || err?.message || 'Failed to load patient details');
@@ -75,9 +84,16 @@ export default function PatientsScreen({ onPatientPress }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setPage(1); }, [search, gender, bloodGroup, sort]);
+  useEffect(() => { setPage(1); }, [search, clinicFilter, gender, bloodGroup, sort]);
 
   const all = patients;
+  const clinicOptions = useMemo(() => {
+    const names = [
+      ...clinics.map((clinic) => clinic.name),
+      ...all.flatMap((patient) => patient.clinicNames || (patient.clinicName ? [patient.clinicName] : [])),
+    ].map((name) => String(name || '').trim()).filter(Boolean);
+    return ['All', ...new Set(names)];
+  }, [all, clinics]);
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     // Phone numbers are stored with spaces / +91 / dashes, so compare digits only.
@@ -88,6 +104,8 @@ export default function PatientsScreen({ onPatientPress }) {
         const phoneHit = termDigits.length >= 3 && String(p.phone || '').replace(/\D/g, '').includes(termDigits);
         if (!nameHit && !phoneHit) return false;
       }
+      const patientClinics = p.clinicNames?.length ? p.clinicNames : [p.clinicName].filter(Boolean);
+      if (clinicFilter !== 'All' && !patientClinics.includes(clinicFilter)) return false;
       if (gender !== 'All' && normalizeGender(p.gender) !== gender) return false;
       if (bloodGroup !== 'All' && normalizeBloodGroup(p.bloodGroup) !== bloodGroup) return false;
       return true;
@@ -95,7 +113,7 @@ export default function PatientsScreen({ onPatientPress }) {
     if (sort === 'Name A-Z') return [...rows].sort((a, b) => a.name.localeCompare(b.name));
     if (sort === 'Oldest First') return [...rows].sort((a, b) => a.lastVisitKey - b.lastVisitKey);
     return [...rows].sort((a, b) => b.lastVisitKey - a.lastVisitKey);
-  }, [all, search, gender, bloodGroup, sort]);
+  }, [all, search, clinicFilter, gender, bloodGroup, sort]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -111,16 +129,17 @@ export default function PatientsScreen({ onPatientPress }) {
   ];
 
   const filterConfig = {
-    gender: { label: 'Gender', value: gender, options: GENDERS, onSelect: setGender },
-    blood: { label: 'Blood Group', value: bloodGroup, options: ['All', ...BLOOD_GROUPS], onSelect: setBloodGroup },
-    sort: { label: 'Sort By', value: sort, options: SORTS, onSelect: setSort },
+    clinic: { label: 'Clinic', value: clinicFilter, options: clinicOptions, onSelect: value => updateFilters({ clinicFilter: value }) },
+    gender: { label: 'Gender', value: gender, options: GENDERS, onSelect: value => updateFilters({ gender: value }) },
+    blood: { label: 'Blood Group', value: bloodGroup, options: ['All', ...BLOOD_GROUPS], onSelect: value => updateFilters({ bloodGroup: value }) },
+    sort: { label: 'Sort By', value: sort, options: SORTS, onSelect: value => updateFilters({ sort: value }) },
   };
   const openConfig = menuAnchor ? filterConfig[menuAnchor.key] : null;
 
   const closeMenu = () => setMenuAnchor(null);
 
-  // Measure the tapped chip relative to the screen root so the menu can
-  // float directly under it.
+  // measureLayout reports the unscrolled content position on some Android
+  // devices. Measure both views in the window and convert back to root space.
   const toggleMenu = (key) => {
     if (menuAnchor?.key === key) {
       closeMenu();
@@ -128,11 +147,11 @@ export default function PatientsScreen({ onPatientPress }) {
     }
     const node = chipRefs.current[key];
     if (!node || !rootRef.current) return;
-    node.measureLayout(
-      rootRef.current,
-      (x, y, width, height) => setMenuAnchor({ key, x, y, width, height }),
-      () => closeMenu(),
-    );
+    node.measureInWindow((chipX, chipY, width, height) => {
+      rootRef.current?.measureInWindow((rootX, rootY) => {
+        setMenuAnchor({ key, x: chipX - rootX, y: chipY - rootY, width, height });
+      });
+    });
   };
 
   // Android back closes an open dropdown before leaving the screen.
@@ -152,12 +171,12 @@ export default function PatientsScreen({ onPatientPress }) {
     const top = direction === 'down' ? below : Math.max(menuAnchor.y - height + CHIP_BORDER, SCREEN_GUTTER);
     return { direction, style: { top, left: menuAnchor.x, width: menuAnchor.width, maxHeight: height } };
   })();
-  const hasFilters = Boolean(search.trim()) || gender !== 'All' || bloodGroup !== 'All';
+  const hasFilters = Boolean(search.trim()) || clinicFilter !== 'All' || gender !== 'All' || bloodGroup !== 'All' || sort !== 'Newest First';
+  const activeFilterCount = [clinicFilter !== 'All', gender !== 'All', bloodGroup !== 'All', sort !== 'Newest First']
+    .filter(Boolean).length;
 
   const clearFilters = () => {
-    setSearch('');
-    setGender('All');
-    setBloodGroup('All');
+    updateFilters(DEFAULT_FILTERS);
     closeMenu();
   };
 
@@ -172,6 +191,8 @@ export default function PatientsScreen({ onPatientPress }) {
         contentContainerStyle={s.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        onScrollBeginDrag={closeMenu}
+        onMomentumScrollBegin={closeMenu}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={['#0D9488']} />}
       >
         <View style={s.headRow}>
@@ -199,12 +220,23 @@ export default function PatientsScreen({ onPatientPress }) {
           <Text style={s.section}>Patients Directory</Text>
           <Text translate={false} style={s.countPill}>{all.length} {all.length === 1 ? 'patient' : 'patients'}</Text>
         </View>
-        <View style={s.search}>
-          <AppIcon name="search" size={16} color="#0D9488" />
-          <TextInput value={search} onChangeText={setSearch} placeholder="Search patient by name or phone" placeholderTextColor="#94A3B8" style={s.searchInput} />
-          {!!search && <Pressable onPress={() => setSearch('')} hitSlop={8}><AppIcon name="x" size={14} color="#98A2B3" /></Pressable>}
+        <View style={s.searchRow}>
+          <View style={s.search}>
+            <AppIcon name="search" size={16} color="#0D9488" />
+            <TextInput value={search} onChangeText={value => updateFilters({ search: value })} placeholder="Search patient by name or phone" placeholderTextColor="#94A3B8" style={s.searchInput} />
+            {!!search && <Pressable onPress={() => updateFilters({ search: '' })} hitSlop={8}><AppIcon name="x" size={14} color="#98A2B3" /></Pressable>}
+          </View>
+          <Pressable
+            onPress={() => { closeMenu(); setFiltersOpen((open) => !open); }}
+            style={[s.filterButton, filtersOpen && s.filterButtonActive]}
+            accessibilityRole="button"
+            accessibilityLabel="Show patient filters"
+          >
+            <AppIcon name="filter" size={17} color={filtersOpen ? '#0F766E' : '#0D9488'} strokeWidth={2.2} />
+            {activeFilterCount > 0 && <View style={s.filterBadge}><Text translate={false} style={s.filterBadgeText}>{activeFilterCount}</Text></View>}
+          </Pressable>
         </View>
-        <View style={s.filters}>
+        {filtersOpen && <View style={s.filters}>
           {Object.entries(filterConfig).map(([key, config]) => (
             <FilterChip
               key={key}
@@ -216,7 +248,7 @@ export default function PatientsScreen({ onPatientPress }) {
               onPress={() => toggleMenu(key)}
             />
           ))}
-        </View>
+        </View>}
         {hasFilters && (
           <View style={s.resultRow}>
             <Text style={s.resultText}>{filtered.length} {filtered.length === 1 ? 'patient' : 'patients'} found</Text>
@@ -252,6 +284,16 @@ export default function PatientsScreen({ onPatientPress }) {
                       {p.gender !== 'N/A' && <Text style={s.metaChip}>{p.gender}</Text>}
                       {p.bloodGroup !== 'N/A' && <Text translate={false} style={s.blood}>{p.bloodGroup}</Text>}
                     </View>
+                    {!!(p.clinicNames?.length || p.clinicName) && (
+                      <View style={s.clinicMeta}>
+                        <AppIcon name="home" size={12} color="#0F766E" strokeWidth={2.1} />
+                        <Text translate={false} style={s.clinicMetaText} numberOfLines={2}>
+                          {(clinicFilter !== 'All'
+                            ? [clinicFilter]
+                            : (p.clinicNames?.length ? p.clinicNames : [p.clinicName])).join(' • ')}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                   <AppIcon name="chevron-right" size={18} color="#98A2B3" strokeWidth={2.2} />
                 </View>
@@ -327,7 +369,7 @@ const TONES = {
   indigo: { fg: '#4F46E5', border: '#CFD5FB' },
 };
 
-function FilterChip({ chipRef, label, value, active, openDirection, onPress }) {
+function FilterChip({ chipRef, label, value, active, openDirection, onPress, style }) {
   const open = Boolean(openDirection);
   return (
     <Pressable
@@ -336,6 +378,7 @@ function FilterChip({ chipRef, label, value, active, openDirection, onPress }) {
       onPress={onPress}
       style={[
         s.chip,
+        style,
         active && s.chipActive,
         open && s.chipOpen,
         openDirection === 'down' && s.chipOpenDown,
@@ -371,19 +414,24 @@ const s = createDoctorStyles({
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 20, marginBottom: 10 },
   section: { fontSize: 17, fontWeight: '800', color: '#17243A' },
   countPill: { fontSize: 12, fontWeight: '800', color: '#0F766E', backgroundColor: '#CCFBF1', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, overflow: 'hidden' },
-  search: { height: 48, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6, elevation: 1 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  search: { flex: 1, height: 48, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, shadowColor: '#0F172A', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6, elevation: 1 },
+  filterButton: { width: 48, height: 48, borderRadius: 14, borderWidth: 1, borderColor: '#CDE7E3', backgroundColor: '#F5FCFA', alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  filterButtonActive: { backgroundColor: '#CCFBF1', borderColor: '#0D9488' },
+  filterBadge: { position: 'absolute', top: -5, right: -5, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DC2626', borderWidth: 2, borderColor: '#FFF' },
+  filterBadgeText: { color: '#FFF', fontSize: 9, lineHeight: 11, fontWeight: '800' },
   searchInput: { flex: 1, fontSize: 14, color: '#17243A', paddingVertical: 0 },
-  filters: { flexDirection: 'row', gap: 8, paddingTop: 10, paddingBottom: 4 },
-  chip: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 4, height: 46, borderRadius: 12, borderWidth: 1, borderColor: '#D5DAE3', backgroundColor: '#FFF', paddingHorizontal: 10 },
-  chipActive: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 10, paddingBottom: 4 },
+  chip: { flexBasis: '48%', flexGrow: 0, flexShrink: 0, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4, height: 46, borderRadius: 12, borderWidth: 1, borderColor: '#D5DAE3', backgroundColor: '#FFF', paddingHorizontal: 10 },
+  chipActive: { backgroundColor: '#E6FAF6', borderColor: '#0D9488' },
   chipOpen: { borderColor: '#0D9488', borderWidth: CHIP_BORDER },
   // Square off the edge the list attaches to so chip + list read as one control.
   chipOpenDown: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
   chipOpenUp: { borderTopLeftRadius: 0, borderTopRightRadius: 0 },
   chipLabel: { fontSize: 10.5, fontWeight: '700', color: '#667085', textTransform: 'uppercase', letterSpacing: 0.3 },
-  chipLabelActive: { color: 'rgba(255,255,255,0.8)' },
+  chipLabelActive: { color: '#0F766E' },
   chipText: { fontSize: 13, fontWeight: '800', color: '#243249', marginTop: 1 },
-  chipTextActive: { color: '#FFF' },
+  chipTextActive: { color: '#0F766E' },
   chevronOpen: { transform: [{ rotate: '180deg' }] },
   menuBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 20, elevation: 20 },
   menu: { position: 'absolute', zIndex: 21, backgroundColor: '#FFF', borderWidth: CHIP_BORDER, borderColor: '#0D9488', overflow: 'hidden', shadowColor: '#0F172A', shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 21 },
@@ -409,6 +457,8 @@ const s = createDoctorStyles({
   avatar: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 20, fontWeight: '800', color: '#FFFFFF' },
   name: { fontSize: 16.5, fontWeight: '800', color: '#17243A' },
+  clinicMeta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 5, minWidth: 0 },
+  clinicMetaText: { flexShrink: 1, fontSize: 11.5, fontWeight: '700', color: '#0F766E' },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 5 },
   metaChip: { fontSize: 11.5, fontWeight: '700', color: '#475467', backgroundColor: '#F1F5F9', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, overflow: 'hidden' },
   blood: { fontSize: 11.5, fontWeight: '800', color: '#BE123C', backgroundColor: '#FFE4E6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, overflow: 'hidden' },

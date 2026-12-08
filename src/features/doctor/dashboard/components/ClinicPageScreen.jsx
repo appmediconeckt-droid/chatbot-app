@@ -8,6 +8,7 @@ import { colors, createDoctorStyles, typography } from '../theme';
 import axiosInstance, { API_BASE_URL } from '../../../../axiosConfig';
 import { getStoredDoctorUser, pickFirst } from '../api/doctorAppointments';
 import { clinicFeeOf, deleteDoctorClinic, normalizeClinic as normalizeClinicTimes, unwrapApiArray } from '../api/doctorClinics';
+import { loadDoctorPatients } from '../api/doctorPatients';
 import { useDoctorBack } from '../useDoctorBack';
 import DoctorClinicSettingsScreen from './DoctorClinicSettingsScreen';
 import DeleteClinicModal from './DeleteClinicModal';
@@ -191,6 +192,7 @@ export default function ClinicPageScreen({ onBack }) {
   const [activeTab, setActiveTab] = useState('Overview');
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
+  const [clinicPatients, setClinicPatients] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [deletingClinic, setDeletingClinic] = useState(false);
@@ -237,12 +239,14 @@ export default function ClinicPageScreen({ onBack }) {
   useEffect(() => { loadClinics(); }, [loadClinics]);
 
   const clinic = clinics[activeIndex] || FALLBACK;
+  const hasAboutHospital = Boolean(String(clinic.about || '').trim());
 
   useEffect(() => {
     setImageFailed(false);
     if (!clinic.id || clinic.id === FALLBACK.id) {
       setDoctors([]);
       setAppointments([]);
+      setClinicPatients(null);
       return undefined;
     }
     let cancelled = false;
@@ -255,7 +259,8 @@ export default function ClinicPageScreen({ onBack }) {
     Promise.all([
       settle(axiosInstance.get('/api/auth/me', { params })),
       settle(axiosInstance.get('/api/appointments', { params })),
-    ]).then(([doctorResult, appointmentResult]) => {
+      settle(loadDoctorPatients()),
+    ]).then(([doctorResult, appointmentResult, patientResult]) => {
       if (cancelled) return;
       const matchesClinic = (item) => {
         const itemClinicId = pickFirst(item.clinic_id, item.clinicId, item.clinic?.id, item.clinic?._id, item.hospital_id, item.hospitalId);
@@ -263,6 +268,11 @@ export default function ClinicPageScreen({ onBack }) {
       };
       setDoctors(doctorResult.status === 'fulfilled' ? [doctorResult.value.data?.user].filter(Boolean) : []);
       setAppointments(appointmentResult.status === 'fulfilled' ? unwrapApiArray(appointmentResult.value.data).filter(matchesClinic) : []);
+      setClinicPatients(
+        patientResult?.status === 'fulfilled' && Array.isArray(patientResult.value?.patients)
+          ? patientResult.value.patients
+          : null,
+      );
     });
     return () => { cancelled = true; };
   }, [clinic.id, clinic.doctorId, doctorId]);
@@ -284,13 +294,20 @@ export default function ClinicPageScreen({ onBack }) {
   }, [clinic, appointments, normalizedDoctors]);
 
   const patientCount = useMemo(() => {
+    if (Array.isArray(clinicPatients)) {
+      const clinicId = String(clinic.id);
+      return clinicPatients.filter((patient) => (
+        (patient.clinicIds || []).some((id) => String(id) === clinicId)
+        || (patient.clinicNames || []).some((name) => String(name) === String(clinic.name))
+      )).length;
+    }
     const ids = new Set();
     appointments.forEach((a, index) => {
       const patient = a.patient || a.patient_details || {};
       ids.add(String(pickFirst(a.patient_id, a.patientId, patient.id, patient._id, a.patient_phone, a.phone_number, patient.phone, `appointment-${index}`)));
     });
     return ids.size;
-  }, [appointments]);
+  }, [appointments, clinic, clinicPatients]);
 
   const facilities = useMemo(() => toList(pickFirst(clinic.raw?.facilities, clinic.raw?.services, clinic.raw?.amenities, [])), [clinic]);
   const activeClinicId = pickFirst(
@@ -558,7 +575,7 @@ export default function ClinicPageScreen({ onBack }) {
           </View>
         )}
 
-        {activeTab === 'Overview' && (
+        {activeTab === 'Overview' && hasAboutHospital && (
           <Panel icon="business-outline" tone={TONES.teal} title="About Hospital">
             <Text translate="live" style={s.body}>{clinic.about}</Text>
             <View style={s.missionBox}>

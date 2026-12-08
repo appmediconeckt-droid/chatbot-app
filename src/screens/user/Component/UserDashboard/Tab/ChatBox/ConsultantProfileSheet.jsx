@@ -88,7 +88,6 @@ export default function ConsultantProfileSheet({
 
   const stats = [
     experience > 0 && { icon: 'briefcase-outline', value: `${experience} ${experience === 1 ? 'year' : 'years'}`, label: 'Experience' },
-    ratingCount > 0 && { icon: 'star-outline', value: rating.toFixed(1), label: `${ratingCount} ${ratingCount === 1 ? 'rating' : 'ratings'}` },
     sessions > 0 && { icon: 'chatbubbles-outline', value: String(sessions), label: 'Sessions' },
   ].filter(Boolean);
 
@@ -129,10 +128,9 @@ export default function ConsultantProfileSheet({
                   <Ionicons name="shield-checkmark" size={12} color={GREEN} />
                   <Text style={styles.roleText}>{isPsychiatrist ? 'Psychiatrist' : 'Counsellor'}</Text>
                 </View>
-                <Text style={[styles.statusText, online && styles.statusOnline]}>{online ? 'Online' : 'Offline'}</Text>
               </View>
               {ratingCount > 0 && (
-                <StarRating rating={rating} count={ratingCount} size={15} showValue style={styles.rating} />
+                <StarRating rating={rating} size={15} showValue style={styles.rating} />
               )}
             </View>
 
@@ -149,7 +147,7 @@ export default function ConsultantProfileSheet({
             )}
 
             {specializations.length > 0 && (
-              <Section icon="medical-outline" title="Specialization">
+              <Section icon="ribbon-outline" title="Specialization">
                 <View style={styles.chips}>
                   {specializations.map((item) => (
                     <View key={item} style={styles.chip}><Text translate={false} style={styles.chipText}>{item}</Text></View>
@@ -165,7 +163,7 @@ export default function ConsultantProfileSheet({
             )}
 
             {languages.length > 0 && (
-              <Section icon="language-outline" title="Languages">
+              <Section icon="globe-outline" title="Languages">
                 <View style={styles.chips}>
                   {languages.map((item) => (
                     <View key={item} style={[styles.chip, styles.chipNeutral]}><Text translate={false} style={styles.chipNeutralText}>{item}</Text></View>

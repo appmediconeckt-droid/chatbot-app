@@ -214,7 +214,7 @@ export default function NotificationsScreen({ onBack, onOpen }) {
               item={item}
               onOpen={() => {
                 if (!item.read) markRead(item.id);
-                if (item.target && onOpen) onOpen(item.target, item.appointmentId || null);
+                if (onOpen) onOpen(item.target || null, item.appointmentId || null);
               }}
               onDelete={() => removeNotification(item.id)}
             />

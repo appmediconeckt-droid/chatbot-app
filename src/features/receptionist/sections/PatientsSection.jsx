@@ -99,7 +99,7 @@ const groupByPatient = (records = []) => {
 };
 
 // `refreshKey` changes on the portal's pull-to-refresh, which reloads the list.
-export default function PatientsSection({ refreshKey }) {
+export default function PatientsSection({ refreshKey, scrollRevision = 0 }) {
   const insets = useSafeAreaInsets();
   const requestVersion = useRef(0);
   // gutter: same side margin as Home. The cards here have borders, and without
@@ -122,6 +122,8 @@ export default function PatientsSection({ refreshKey }) {
   const [downloading, setDownloading] = useState(false);
   const [downloadingId, setDownloadingId] = useState(''); // visit card whose PDF is downloading
   const [downloadError, setDownloadError] = useState('');
+
+  const lastScrollRevision = useRef(scrollRevision);
 
   useEffect(() => {
     let cancelled = false;
@@ -174,6 +176,13 @@ export default function PatientsSection({ refreshKey }) {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.search]);
+
+  useEffect(() => {
+    if (lastScrollRevision.current === scrollRevision) return;
+    lastScrollRevision.current = scrollRevision;
+    setFiltersOpen(false);
+    setPicker(null);
+  }, [scrollRevision]);
   const doctorFor = (record) => prescriptionDoctorName(record?.prescription || {}, record?.doctor?.name || record?.doctor?.fullName || data?.doctor?.name || data?.doctor?.fullName);
   const closeSheet = () => { requestVersion.current += 1; setOpeningId(''); setSelected(null); setOpenPatient(null); };
   const visitWhen = (row) => `${dateLabel(row.checkedDate)} · ${row.checkedAt ? displayTime(row.checkedAt) : row.appointmentTime || translatePhrase('Time not recorded')}`;
@@ -267,7 +276,7 @@ export default function PatientsSection({ refreshKey }) {
       )}
 
       {/* Phones: no card around the list (as on Home), so the filters and
-          patient cards get the full width — inside it "dd-mm-yy" was cut off. */}
+          patient cards get the full width — inside it "dd-mm-yyyy" was cut off. */}
       <Card style={[inset, !isWide && s.listCardPhone]}>
         <View style={s.searchRow}>
           <View style={[s.search, s.searchInRow]}>

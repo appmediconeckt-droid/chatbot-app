@@ -22,6 +22,33 @@ const getDoctorIdOf = (record) => {
   return pickFirst(record?.doctor_id, record?.doctorId, doctor.id, doctor._id);
 };
 
+const clinicDetails = (record = {}, clinicDirectory = {}, fallback = {}) => {
+  const clinicObject = [record.clinic, record.hospital, record.clinic_id, record.clinicId, record.hospital_id]
+    .find((value) => value && typeof value === 'object') || {};
+  const rawId = typeof record.clinic_id === 'object'
+    ? pickFirst(record.clinic_id?._id, record.clinic_id?.id, record.clinic_id?.clinic_id)
+    : pickFirst(record.clinic_id, record.clinicId, record.hospital_id, record.hospitalId, clinicObject._id, clinicObject.id, fallback.clinicId);
+  const clinicId = rawId ? String(rawId) : '';
+  const directoryClinic = clinicDirectory[clinicId] || {};
+  return {
+    clinicId,
+    clinicName: String(pickFirst(
+      record.clinic_name,
+      record.clinicName,
+      record.hospital_name,
+      record.hospitalName,
+      typeof record.clinic === 'string' ? record.clinic : undefined,
+      typeof record.hospital === 'string' ? record.hospital : undefined,
+      clinicObject.clinic_name,
+      clinicObject.clinicName,
+      clinicObject.name,
+      fallback.clinicName,
+      directoryClinic.name,
+      '',
+    ) || '').trim(),
+  };
+};
+
 export const normalizeFollowUpStatus = (value) => {
   const v = normalizeBackendFollowUpStatus(value);
   if (v === 'complete') return 'completed';
@@ -71,6 +98,7 @@ const buildAppointmentPatients = (appointments) => {
       phone: formatPhoneNumber(pickFirst(appointment.phone_number, appointment.phoneNumber, appointment.phone, appointment.patient_phone, patient.phoneNumber, patient.phone_number, patient.phone, patient.mobile, patient.patient_phone, 'N/A'), appointment.phoneCountryCode || patient.phoneCountryCode),
       lastVisit: appointmentDate,
       issue: pickFirst(stripEmergencyTag(appointment.symptoms), appointment.health_issue, appointment.problem, appointment.reason, appointment.notes, 'N/A'),
+      ...clinicDetails(appointment),
     };
     const existing = map.get(String(patientId));
     if (!existing || new Date(appointmentDate) > new Date(existing.lastVisit || 0)) map.set(String(patientId), record);
@@ -92,11 +120,12 @@ export const loadAppointmentPatients = async (doctorId) => {
   return buildAppointmentPatients(appointments);
 };
 
-export const normalizeFollowUp = (followUp, index, appointmentPatients = [], doctorName = 'Doctor') => {
+export const normalizeFollowUp = (followUp, index, appointmentPatients = [], doctorName = 'Doctor', clinicDirectory = {}) => {
   const patient = getPatient(followUp);
   const doctor = getDoctor(followUp);
   const patientId = getPatientId(followUp);
   const matched = appointmentPatients.find((item) => String(item.id) === String(patientId));
+  const clinic = clinicDetails(followUp, clinicDirectory, matched);
   const followUpDate = pickFirst(followUp.follow_up_date, followUp.followUpDate, followUp.date);
   const normalizedStatus = normalizeFollowUpStatus(pickFirst(followUp.status, followUp.followup_status, followUp.followUpStatus));
   const isPastOpenFollowUp = ['pending', 'upcoming', 'due_today'].includes(normalizedStatus)
@@ -119,6 +148,7 @@ export const normalizeFollowUp = (followUp, index, appointmentPatients = [], doc
     followUpType: normalizeFollowUpType(pickFirst(followUp.follow_up_type, followUp.type, followUp.followup_type, followUp.followUpType)),
     notes: pickFirst(followUp.notes, followUp.reason, followUp.description, matched?.issue, 'N/A'),
     doctor: pickFirst(followUp.doctor_name, doctor.name, doctor.full_name, doctorName),
+    ...clinic,
   };
 };
 
@@ -142,10 +172,11 @@ const dedupeFollowUps = (rows) => {
   });
 };
 
-export const loadFollowUpsForDoctor = async (doctorId, appointmentPatients, doctorName) => {
+export const loadFollowUpsForDoctor = async (doctorId, appointmentPatients, doctorName, clinics = []) => {
   const response = await axiosInstance.get('/api/followups', { params: { doctor_id: doctorId } });
+  const clinicDirectory = Object.fromEntries(clinics.map((clinic) => [String(clinic.id), clinic]));
   return dedupeFollowUps(normalizeApiList(response.data))
-    .map((row, index) => normalizeFollowUp(row, index, appointmentPatients, doctorName))
+    .map((row, index) => normalizeFollowUp(row, index, appointmentPatients, doctorName, clinicDirectory))
     .filter((fu) => String(fu.doctorId || '') === String(doctorId || ''));
 };
 
