@@ -981,7 +981,9 @@ const PrescriptionScreen = () => {
                   <Ionicons name="calendar-number-outline" size={16} color="#006B2C" />
                   <View style={styles.dateFilterMenuDateCopy}>
                     <Text style={styles.dateFilterMenuText}>Select date</Text>
-                    <Text style={styles.dateFilterMenuValue}>{hasSingleDate ? formatRangeDateKey(visitDateFilter) : 'dd-mm-yyyy'}</Text>
+                    <Text translate={false} style={styles.dateFilterMenuValue} numberOfLines={1}>
+                      {hasSingleDate ? formatRangeDateKey(visitDateFilter) : 'dd-mm-yyyy'}
+                    </Text>
                   </View>
                   {hasSingleDate && <Ionicons name="checkmark" size={17} color="#006B2C" />}
                 </TouchableOpacity>
@@ -1540,10 +1542,10 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   dateFilterMenuTitle: { paddingHorizontal: 12, paddingVertical: 7, color: '#94A3B8', fontSize: 10, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 0.4 },
-  dateFilterMenuItem: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12 },
-  dateFilterMenuText: { flex: 1, color: '#334155', fontSize: 12, fontWeight: '800' },
-  dateFilterMenuDateCopy: { flex: 1, minWidth: 0 },
-  dateFilterMenuValue: { marginTop: 2, color: '#006B2C', fontSize: 12, fontWeight: '800' },
+  dateFilterMenuItem: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, paddingVertical: 5 },
+  dateFilterMenuText: { color: '#334155', fontSize: 12, lineHeight: 15, fontWeight: '800' },
+  dateFilterMenuDateCopy: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  dateFilterMenuValue: { marginTop: 1, color: '#006B2C', fontSize: 11.5, lineHeight: 15, fontWeight: '800' },
   dateFilterDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 6 },
   dateFilterSectionLabel: { paddingHorizontal: 12, paddingVertical: 4, color: '#64748B', fontSize: 10.5, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.35 },
   dateRangeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingTop: 4, paddingBottom: 6 },
