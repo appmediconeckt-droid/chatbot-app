@@ -44,6 +44,8 @@ import {
   calculateAgeFromDateOfBirth,
   formatDateOfBirthDisplay,
   getDatePickerValue,
+  getMaximumDateOfBirthAge,
+  MIN_DATE_OF_BIRTH,
   toDateOnlyString,
 } from '../../utils/dateOfBirth';
 
@@ -241,6 +243,15 @@ const CounselorSignup = ({ navigation, route }) => {
     const token = data?.token || data?.accessToken || data?.data?.token;
     if (!token) return false;
     const user = data?.user || data?.data?.user || null;
+    // Replace any previous patient snapshot so a reload cannot restore the
+    // wrong account when the backend response has no nested `user` object.
+    const userRecord = {
+      ...(user || {}),
+      role: 'counselor',
+      userRole: 'counselor',
+      userType: 'counselor',
+      email: user?.email || formData.email.trim().toLowerCase(),
+    };
 
     await AsyncStorage.setItem('token', token);
     await AsyncStorage.setItem('accessToken', token);
@@ -253,14 +264,12 @@ const CounselorSignup = ({ navigation, route }) => {
     await AsyncStorage.setItem('userRole', 'counselor');
     await AsyncStorage.setItem('userEmail', formData.email.trim().toLowerCase());
 
-    if (user) {
-      await AsyncStorage.setItem('userData', JSON.stringify(user));
-      const id = user._id || user.id;
-      if (id) {
-        await AsyncStorage.setItem('counsellorId', String(id));
-        await AsyncStorage.setItem('counselorId', String(id));
-        await AsyncStorage.setItem('userId', String(id));
-      }
+    await AsyncStorage.setItem('userData', JSON.stringify(userRecord));
+    const id = userRecord._id || userRecord.id || data?.userId || data?.data?.userId;
+    if (id) {
+      await AsyncStorage.setItem('counsellorId', String(id));
+      await AsyncStorage.setItem('counselorId', String(id));
+      await AsyncStorage.setItem('userId', String(id));
     }
     sendLocationSilently('login');
     await socketService.connect().catch(() => {});
@@ -281,7 +290,9 @@ const CounselorSignup = ({ navigation, route }) => {
 
     const calculatedAge = calculateAgeFromDateOfBirth(formData.dateOfBirth);
     if (!formData.dateOfBirth || calculatedAge === null) newErrors.dateOfBirth = "Date of birth is required";
-    else if (calculatedAge < 18 || calculatedAge > 100) newErrors.dateOfBirth = "Must be 18-100";
+    else if (calculatedAge < 18 || calculatedAge > getMaximumDateOfBirthAge()) {
+      newErrors.dateOfBirth = `Must be 18-${getMaximumDateOfBirthAge()}`;
+    }
 
     if (!formData.gender) newErrors.gender = "Gender is required";
     if (!formData.qualification) newErrors.qualification = "Qualification required";
@@ -821,6 +832,7 @@ const CounselorSignup = ({ navigation, route }) => {
       {showDateOfBirthPicker && (
         <DateOfBirthPicker
           value={getDatePickerValue(formData.dateOfBirth)}
+          minimumDate={MIN_DATE_OF_BIRTH}
           maximumDate={new Date()}
           accentColor={DOCTOR.primary}
           onChange={handleDateOfBirthChange}

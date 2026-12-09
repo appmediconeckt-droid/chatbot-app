@@ -140,6 +140,59 @@ const routeForStoredRole = (role: string | null | undefined): keyof RootStackPar
   return routeForRole(role) as keyof RootStackParamList | null;
 };
 
+// The role keys are written atomically by every successful login. They must be
+// preferred over userData because older builds could leave a previous
+// consultant object in userData while the current login had already set the
+// correct user role.
+const roleFromStoredUserData = (userDataRaw: string | null | undefined) => {
+  if (!userDataRaw) return '';
+
+  try {
+    const userData = JSON.parse(userDataRaw);
+    return (
+      normalizeStoredRole(userData?.role) ||
+      normalizeStoredRole(userData?.userRole) ||
+      normalizeStoredRole(userData?.userType) ||
+      normalizeStoredRole(userData?.accountType) ||
+      normalizeStoredRole(userData?.user?.role) ||
+      normalizeStoredRole(userData?.data?.role) ||
+      normalizeStoredRole(userData?.data?.user?.role) ||
+      ''
+    );
+  } catch (error) {
+    console.warn('Failed to parse userData for startup role restore', error);
+    return '';
+  }
+};
+
+const resolveStoredSessionRole = ({
+  userDataRaw,
+  storedUserRole,
+  storedUserType,
+  counsellorId,
+  counselorId,
+}: {
+  userDataRaw: string | null;
+  storedUserRole: string | null;
+  storedUserType: string | null;
+  counsellorId: string | null;
+  counselorId: string | null;
+}) => {
+  const roleFromUserData = roleFromStoredUserData(userDataRaw);
+  const roleFromLegacyKeys =
+    normalizeStoredRole(storedUserRole) || normalizeStoredRole(storedUserType);
+
+  // Prefer the role from the latest login. userData is retained as a fallback
+  // for older sessions that did not write userRole/userType consistently.
+  return (
+    roleFromLegacyKeys ||
+    roleFromUserData ||
+    // Keep support for very old sessions that have no userData or role keys,
+    // but never let a stale counselor id override an existing account record.
+    ((!userDataRaw && (counsellorId || counselorId)) ? 'counselor' : '')
+  );
+};
+
 const hasFreshPendingIncomingCall = async () => {
   const pendingCallRaw = await AsyncStorage.getItem(PENDING_INCOMING_CALL_PUSH_KEY);
   if (!pendingCallRaw) return false;
@@ -227,27 +280,13 @@ function App() {
           console.warn('[App] socket connect failed at bootstrap:', err?.message);
         });
 
-        let role = normalizeStoredRole(storedUserRole) || normalizeStoredRole(storedUserType);
-
-        if (!role && userDataRaw) {
-          try {
-            const userData = JSON.parse(userDataRaw);
-            role =
-              normalizeStoredRole(userData?.role) ||
-              normalizeStoredRole(userData?.userRole) ||
-              normalizeStoredRole(userData?.userType) ||
-              normalizeStoredRole(userData?.accountType) ||
-              normalizeStoredRole(userData?.user?.role) ||
-              normalizeStoredRole(userData?.data?.role) ||
-              normalizeStoredRole(userData?.data?.user?.role);
-          } catch (error) {
-            console.warn('Failed to parse userData for startup role restore', error);
-          }
-        }
-
-        if (!role && (counsellorId || counselorId)) {
-          role = 'counselor';
-        }
+        const role = resolveStoredSessionRole({
+          userDataRaw,
+          storedUserRole,
+          storedUserType,
+          counsellorId,
+          counselorId,
+        });
 
         const destination = routeForStoredRole(role);
         if (destination) {
@@ -295,10 +334,22 @@ function App() {
 
           if (hasFreshIncomingCall) {
             setIsLocked(false);
-            const storedRole = String(
-              (await AsyncStorage.getItem('userRole')) || '',
-            ).toLowerCase();
-            const callDashboard = routeForStoredRole(storedRole) || 'UserDashboard';
+            const [storedRole, storedType, userDataRaw, counsellorId, counselorId] =
+              await Promise.all([
+                AsyncStorage.getItem('userRole'),
+                AsyncStorage.getItem('userType'),
+                AsyncStorage.getItem('userData'),
+                AsyncStorage.getItem('counsellorId'),
+                AsyncStorage.getItem('counselorId'),
+              ]);
+            const sessionRole = resolveStoredSessionRole({
+              userDataRaw,
+              storedUserRole: storedRole,
+              storedUserType: storedType,
+              counsellorId,
+              counselorId,
+            });
+            const callDashboard = routeForStoredRole(sessionRole) || 'UserDashboard';
             if (navigationRef.isReady()) {
               navigationRef.navigate(callDashboard as never);
             }

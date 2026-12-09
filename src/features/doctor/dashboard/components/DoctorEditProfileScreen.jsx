@@ -41,6 +41,22 @@ const toConsultationMode = (value) => {
   return list.find((m) => m === 'online' || m === 'offline') || '';
 };
 
+const toLanguageList = (value) => {
+  if (Array.isArray(value)) {
+    return [...new Set(value.map((item) => String(item).trim()).filter(Boolean))];
+  }
+
+  const text = String(value || '').trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return toLanguageList(parsed);
+  } catch {
+    // Older profiles stored languages as comma-separated text.
+  }
+  return [...new Set(text.split(',').map((item) => item.trim()).filter(Boolean))];
+};
+
 // Fees and their currency are set per clinic (Clinic Settings / Edit Clinic),
 // not here.
 
@@ -55,7 +71,7 @@ function toInitial(profile) {
     gender: String(profile?.gender || '').trim().toLowerCase(),
     qualification: profile?.qualification || '',
     experience: profile?.experience != null ? String(profile.experience) : '',
-    languages: Array.isArray(profile?.languages) ? profile.languages.join(', ') : '',
+    languages: toLanguageList(profile?.languages),
     consultationMode: toConsultationMode(profile?.consultationMode ?? profile?.consultation_mode),
     summary: profile?.aboutMe || '',
     location: profile?.location || '',
@@ -140,11 +156,7 @@ export default function DoctorEditProfileScreen({ profile, onBack, onSaved }) {
           if (Number.isFinite(savedFee) && savedFee > 0) formData.append('consultationFee', String(savedFee));
         }
       }
-      const languagesArr = form.languages
-        .split(',')
-        .map((v) => v.trim())
-        .filter(Boolean);
-      if (languagesArr.length) formData.append('languages', JSON.stringify(languagesArr));
+      formData.append('languages', JSON.stringify(toLanguageList(form.languages)));
       if (form.consultationMode) formData.append('consultationMode', JSON.stringify([form.consultationMode]));
       if (specialization.length) formData.append('specialization', JSON.stringify(specialization));
       if (photo?.uri) {
@@ -256,7 +268,11 @@ export default function DoctorEditProfileScreen({ profile, onBack, onSaved }) {
               textStyle={s.selectText}
             />
           </View>
-          <Field label="Languages" value={form.languages} onChangeText={set('languages')} />
+          <ChipEditor
+            label="Languages"
+            items={form.languages}
+            onChange={(languages) => setForm((prev) => ({ ...prev, languages }))}
+          />
           <View style={s.field}>
             <Text style={s.fieldLabel}>Consultation Mode</Text>
             <View style={s.genderRow}>
@@ -384,7 +400,9 @@ function ChipEditor({ label, items, onChange, muted, style, options }) {
   const remove = (item) => onChange(items.filter((i) => i !== item));
   const confirmAdd = () => {
     const value = draft.trim();
-    if (value) onChange([...items, value]);
+    if (value && !items.some((item) => String(item).toLowerCase() === value.toLowerCase())) {
+      onChange([...items, value]);
+    }
     setDraft('');
     setAdding(false);
   };

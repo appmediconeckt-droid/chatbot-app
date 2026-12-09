@@ -1,4 +1,11 @@
 import displayLocale from './displayLocale';
+
+// The DOB calendar must support older professional records as well as new
+// registrations. Keep this in one place so every DOB picker uses the same
+// lower bound.
+export const MIN_DATE_OF_BIRTH_YEAR = 1900;
+export const MIN_DATE_OF_BIRTH = new Date(MIN_DATE_OF_BIRTH_YEAR, 0, 1);
+
 export const parseDateOnly = (value) => {
   if (!value) return null;
 
@@ -50,6 +57,9 @@ export const calculateAgeFromDateOfBirth = (value, todayValue = new Date()) => {
 
   return age >= 0 ? age : null;
 };
+
+export const getMaximumDateOfBirthAge = (todayValue = new Date()) =>
+  calculateAgeFromDateOfBirth(`${MIN_DATE_OF_BIRTH_YEAR}-01-01`, todayValue);
 
 export const getDatePickerValue = (value) => {
   return parseDateOnly(value) || new Date(2000, 0, 1);

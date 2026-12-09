@@ -413,8 +413,15 @@ const Login = ({ navigation, route }) => {
       }
 
       const user = response.data?.user || response.data;
+      const storedUser = {
+        ...(user || {}),
+        role: normalizedUserRole,
+        userRole: normalizedUserRole,
+        userType: normalizedUserRole,
+        email: user?.email || email,
+      };
+      await AsyncStorage.setItem('userData', JSON.stringify(storedUser));
       if (user) {
-        await AsyncStorage.setItem('userData', JSON.stringify(user));
         const id = user._id || user.id;
         if (id) {
           await AsyncStorage.setItem('userId', id);
@@ -580,8 +587,15 @@ const Login = ({ navigation, route }) => {
       }
 
       const user = response.data?.user || response.data;
+      const storedUser = {
+        ...(user || {}),
+        role: resolvedRole,
+        userRole: resolvedRole,
+        userType: resolvedRole,
+        email: user?.email || email,
+      };
+      await AsyncStorage.setItem('userData', JSON.stringify(storedUser));
       if (user) {
-        await AsyncStorage.setItem('userData', JSON.stringify(user));
         const id = user._id || user.id;
         if (id) {
           await AsyncStorage.setItem('userId', id);

@@ -179,11 +179,13 @@ export const blockNoticeKind = (text) => {
   // of these are status notices, not consultant/user chat bubbles.
   if (
     normalized.startsWith('this user has unblocked you') ||
+    /\b(?:user|patient) (?:has )?unblocked you\b/.test(normalized) ||
     /\buser (?:has )?unblocked (?:this|the) chat\b/.test(normalized) ||
     /\bchat (?:has been |was )?unblocked by (?:the )?user\b/.test(normalized)
   ) return 'unblocked';
   if (
     normalized.startsWith('this user has blocked you') ||
+    /\b(?:user|patient) (?:has )?blocked you\b/.test(normalized) ||
     /\buser (?:has )?blocked (?:this|the) chat\b/.test(normalized) ||
     /\bchat (?:has been |was )?blocked by (?:the )?user\b/.test(normalized)
   ) return 'blocked';

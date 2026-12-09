@@ -52,6 +52,7 @@ import {
   calculateAgeFromDateOfBirth,
   formatDateOfBirthDisplay,
   getDatePickerValue,
+  MIN_DATE_OF_BIRTH,
   toDateOnlyString,
 } from '../../../../../../utils/dateOfBirth';
 import displayLocale from '../../../../../../utils/displayLocale';
@@ -1670,6 +1671,7 @@ const CounselorProfile = ({ startEditing = false, onProfileSaved }) => {
                     {showDateOfBirthPicker && (
                       <DateOfBirthPicker
                         value={getDatePickerValue(editedData.dateOfBirth)}
+                        minimumDate={MIN_DATE_OF_BIRTH}
                         maximumDate={new Date()}
                         accentColor={DOCTOR.primary}
                         onChange={handleDateOfBirthChange}

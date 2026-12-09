@@ -23,6 +23,7 @@ import socketService from '../../../../../../services/socketService';
 import axios from "axios";
 import { API_BASE_URL } from "../../../../../../axiosConfig";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import NetInfo from "@react-native-community/netinfo";
 import { useNavigation, useRoute, useFocusEffect } from "@react-navigation/native";
 import { pick } from "@react-native-documents/picker";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -48,6 +49,32 @@ import { useSpeechToText } from "../../../../../../hooks/useSpeechToText";
 const BRAND_GRADIENT = [PATIENT.gradientFrom, PATIENT.gradientTo];
 const GRADIENT_START = { x: 0, y: 0 };
 const GRADIENT_END = { x: 1, y: 1 };
+
+const isNetworkFailure = (error) => {
+  if (!error) return false;
+  if (error.response) return false;
+  return Boolean(
+    error.request ||
+    ["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"].includes(error.code) ||
+    /network request failed|network error|timeout/i.test(String(error.message || ""))
+  );
+};
+
+const toDisplayMessage = (sentMsg, fallback = {}) => ({
+  id: sentMsg?.id || sentMsg?._id || fallback.id,
+  messageId: sentMsg?.messageId,
+  text: sentMsg?.content ?? fallback.text ?? fallback.messageContent ?? "",
+  sender: "user",
+  senderRole: "user",
+  time: new Date(sentMsg?.createdAt || fallback.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  fullTime: sentMsg?.createdAt || fallback.createdAt,
+  contentType: sentMsg?.contentType || fallback.contentType,
+  attachmentType: sentMsg?.attachmentType || sentMsg?.contentType || fallback.attachmentType || null,
+  attachmentUrl: sentMsg?.attachmentUrl || fallback.attachmentUrl || null,
+  attachmentName: sentMsg?.attachmentName || fallback.attachmentName || null,
+  isRead: sentMsg?.isRead,
+  status: "sent",
+});
 
 const normalizePhotoUrl = (photo) => {
   const raw = typeof photo === 'object' && photo
@@ -88,6 +115,21 @@ const normalizeCounselorForChat = (raw = {}) => {
     phoneNumber: raw.phoneNumber || raw.phone || null,
   };
 };
+
+const getChatSearchText = (item = {}) => [
+  item.text,
+  item.content,
+  item.message,
+  item.translatedText,
+  item.attachmentName,
+  item.fileName,
+  item.attachment?.name,
+  item.type,
+  item.status,
+]
+  .filter(Boolean)
+  .join(' ')
+  .toLowerCase();
 
 const parseBlockedStatusValue = (value) => {
   if (typeof value === 'boolean') return value;
@@ -174,6 +216,14 @@ import {
   getPendingCallResponseData,
   isNotificationOnlyCallResponse,
 } from "../../../../../../utils/callRequestStatus";
+import {
+  clearCachedChatMessages,
+  enqueueChatMessage,
+  getCachedChatMessages,
+  getPendingChatMessages,
+  removePendingChatMessage,
+  saveCachedChatMessages,
+} from "../../../../../../utils/chatOfflineStore";
 
 // Professional Incoming Call Modal Component with Serenity design
 const IncomingCallModal = ({
@@ -305,10 +355,11 @@ const IncomingCallModal = ({
 };
 
 // Reusable confirm modal to replace native Alert.confirm
-const ConfirmModal = ({ visible, title, message, onConfirm, onCancel, confirmText = 'Delete', cancelText = 'Cancel', destructive = false }) => {
+const ConfirmModal = ({ visible, title, message, onConfirm, onCancel, confirmText = 'Delete', cancelText = 'Cancel', destructive = false, success = false }) => {
   return (
     <Modal transparent visible={visible} animationType="fade" onRequestClose={onCancel}>
-      <TouchableOpacity style={styles.confirmOverlay} activeOpacity={1} onPress={onCancel}>
+      <View style={styles.confirmOverlay}>
+        <TouchableOpacity style={styles.confirmBackdrop} activeOpacity={1} onPress={onCancel} />
         <View style={styles.confirmBox}>
           <Text style={styles.confirmTitle}>{title}</Text>
           <Text style={styles.confirmMessage}>{message}</Text>
@@ -316,12 +367,21 @@ const ConfirmModal = ({ visible, title, message, onConfirm, onCancel, confirmTex
             <TouchableOpacity style={[styles.confirmBtn, styles.confirmBtnCancel]} onPress={onCancel}>
               <Text style={styles.confirmBtnText}>{cancelText}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.confirmBtn, styles.confirmBtnConfirm, destructive && styles.confirmDestructive]} onPress={onConfirm}>
-              <Text style={[styles.confirmBtnText, destructive && { color: '#fff' }]}>{confirmText}</Text>
+            <TouchableOpacity
+              style={[styles.confirmBtn, !success && styles.confirmBtnConfirm, success && styles.confirmBtnGradient, destructive && styles.confirmDestructive]}
+              onPress={onConfirm}
+            >
+              {success ? (
+                <LinearGradient colors={BRAND_GRADIENT} start={GRADIENT_START} end={GRADIENT_END} style={styles.confirmGradientFill}>
+                  <Text style={[styles.confirmBtnText, { color: '#fff' }]}>{confirmText}</Text>
+                </LinearGradient>
+              ) : (
+                <Text style={[styles.confirmBtnText, destructive && { color: '#fff' }]}>{confirmText}</Text>
+              )}
             </TouchableOpacity>
           </View>
         </View>
-      </TouchableOpacity>
+      </View>
     </Modal>
   );
 };
@@ -445,6 +505,8 @@ const ChatBox = () => {
     clearTranscript: clearVoiceTranscript,
   } = useSpeechToText();
   const [showOptions, setShowOptions] = useState(false);
+  const [showMessageSearch, setShowMessageSearch] = useState(false);
+  const [messageSearch, setMessageSearch] = useState('');
   const [confirmState, setConfirmState] = useState({ visible: false, title: '', message: '', onConfirm: null, onCancel: null, destructive: false });
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [remoteIsTyping, setRemoteIsTyping] = useState(false);
@@ -483,6 +545,7 @@ const ChatBox = () => {
 
   const flatListRef = useRef(null);
   const messageInputRef = useRef(null);
+  const messageSearchInputRef = useRef(null);
   const voiceTypingBaseRef = useRef("");
   const keyboardVisibleRef = useRef(false);
   const sendFocusGuardRef = useRef(false);
@@ -500,6 +563,8 @@ const ChatBox = () => {
   const deletedRecentlyRef = useRef(false);
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const isSendingRef = useRef(false);
+  const isOnlineRef = useRef(true);
+  const pendingSyncRef = useRef(false);
 
   // Get current user from AsyncStorage
   const getCurrentUser = async () => {
@@ -530,6 +595,10 @@ const ChatBox = () => {
       currentCounselor?.id?.toString() ||
       currentCounselor?._id?.toString() ||
       counselorId ||
+      initialCounselor?.id?.toString() ||
+      initialCounselor?._id?.toString() ||
+      initialCounselor?.counselorId?.toString() ||
+      initialCounselor?.counsellorId?.toString() ||
       currentChat?.counselorId?.toString() ||
       null;
 
@@ -537,7 +606,7 @@ const ChatBox = () => {
       console.warn("❌ resolveCounselorId: No counselor ID found!");
     }
     return id;
-  }, [currentCounselor, counselorId, currentChat]);
+  }, [currentCounselor, counselorId, initialCounselor, currentChat]);
 
   // The socket listeners read the ids through refs, so a new currentChat /
   // currentCounselor object does not tear down and reconnect the socket.
@@ -729,6 +798,18 @@ const ChatBox = () => {
       .reverse();
   }, [messages, blockEntry]);
 
+  const searchableMessagesForList = useMemo(() => {
+    const term = messageSearch.trim().toLowerCase();
+    if (!term) return messagesForList;
+    return messagesForList.filter((item) => !item?.isDaySeparator && getChatSearchText(item).includes(term));
+  }, [messageSearch, messagesForList]);
+
+  const closeMessageSearch = useCallback(() => {
+    setMessageSearch('');
+    setShowMessageSearch(false);
+    Keyboard.dismiss();
+  }, []);
+
   // Scroll handling — identical model to the counselor screen (SMSInput).
   // While the user scrolls, remember whether they are near the newest message
   // (inverted list: offset 0 = newest). Content-size changes only re-pin when
@@ -755,6 +836,26 @@ const ChatBox = () => {
 
     return fallbackChatIdRef.current;
   }, [chatId, currentChat, resolveCurrentUserId, resolveCounselorId]);
+
+  // A thread can be opened with its public chat id, Mongo id, or the local
+  // activeChats id depending on which screen launched it. Keep all of those
+  // aliases tied to the same offline cache so going offline never loses the
+  // older transcript just because the route used a different id.
+  const getChatStorageIds = useCallback(() => (
+    Array.from(new Set([
+      getChatIdForAPI(),
+      chatId,
+      chatMongoId,
+      currentChat?.chatId,
+      currentChat?._id,
+      currentChat?.id,
+      currentChat?.counselorId,
+      initialCounselor?.id,
+      initialCounselor?._id,
+      initialCounselor?.counselorId,
+      initialCounselor?.counsellorId,
+    ].filter((value) => value !== null && value !== undefined && String(value) !== '').map(String)))
+  ), [chatId, chatMongoId, currentChat, initialCounselor, getChatIdForAPI]);
 
   const getChatIdForClearAPI = useCallback(() => (
     chatMongoId ||
@@ -972,10 +1073,17 @@ const ChatBox = () => {
         return transformedMessages;
       }
     } catch (error) {
-      console.error("Error fetching messages from API:", error);
-      if (messagesCountRef.current === 0) {
-        await loadMessagesFromLocalStorage();
+      if (isNetworkFailure(error)) {
+        console.info("[Chat offline] Messages fetch skipped; showing local cache.");
+      } else {
+        console.error("Error fetching messages from API:", error);
       }
+      // Always retry local hydration after an offline/API failure. The route
+      // can be opened with a different id alias than the one used by the
+      // outbox/cache, and the loader now resolves all aliases safely. It only
+      // updates the UI when it actually finds messages, so this cannot clear a
+      // thread that is already visible.
+      await loadMessagesFromLocalStorage();
     } finally {
       setIsLoadingMessages(false);
     }
@@ -1012,16 +1120,78 @@ const ChatBox = () => {
   const loadMessagesFromLocalStorage = useCallback(async () => {
     try {
       const savedChats = JSON.parse(await AsyncStorage.getItem("activeChats") || "[]");
-      const chat = savedChats.find(c => c.id === currentChat?.id || c.chatId === getChatIdForAPI());
-      if (chat && chat.messages) {
+      const requestedChatId = chatId || currentChat?.chatId || null;
+      const requestedCounselorId =
+        counselorId ||
+        initialCounselor?.id ||
+        initialCounselor?._id ||
+        initialCounselor?.counselorId ||
+        initialCounselor?.counsellorId ||
+        null;
+      const chat = savedChats.find(c => requestedChatId && String(c.chatId) === String(requestedChatId)) ||
+        savedChats.find(c => currentChat?.id && String(c.id) === String(currentChat.id) || chatMongoId && (String(c.id) === String(chatMongoId) || String(c._id) === String(chatMongoId))) ||
+        savedChats.find(c => requestedCounselorId && (
+          String(c.counselorId) === String(requestedCounselorId) ||
+          String(c.counselor?._id) === String(requestedCounselorId) ||
+          String(c.counselor?.id) === String(requestedCounselorId)
+        ));
+      // When the route only has the Mongo id, prefer the persisted public
+      // chat id so it matches the key used by send/fetch and the outbox.
+      const apiChatId = chat?.chatId || requestedChatId || getChatIdForAPI();
+      const storageIds = Array.from(new Set([
+        apiChatId,
+        chatId,
+        chatMongoId,
+        chat?.chatId,
+        chat?._id,
+        chat?.id,
+        currentChat?.chatId,
+        currentChat?._id,
+        currentChat?.id,
+        requestedCounselorId,
+      ].filter((value) => value !== null && value !== undefined && String(value) !== '').map(String)));
+      const [cachedLists, pendingLists] = await Promise.all([
+        Promise.all(storageIds.map((id) => getCachedChatMessages(id))),
+        Promise.all(storageIds.map((id) => getPendingChatMessages(id))),
+      ]);
+      const cachedMessages = cachedLists.flat().filter((message, index, all) => {
+        const key = String(message?.messageId || message?.id || `${message?.createdAt || ''}:${message?.text || ''}`);
+        return all.findIndex((candidate) => String(candidate?.messageId || candidate?.id || `${candidate?.createdAt || ''}:${candidate?.text || ''}`) === key) === index;
+      });
+      const pendingQueue = pendingLists.flat().filter((item, index, all) => (
+        all.findIndex((candidate) => String(candidate?.id) === String(item?.id)) === index
+      ));
+      const baseMessages = cachedMessages.length > 0 ? cachedMessages : (chat?.messages || []);
+      const existingIds = new Set(baseMessages.map((message) => String(message.id || message.messageId)));
+      const queuedMessages = pendingQueue
+        .filter((item) => !existingIds.has(String(item.id)))
+        .map((item) => ({
+          id: item.id,
+          text: item.messageContent || "",
+          sender: "user",
+          senderRole: "user",
+          time: new Date(item.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          createdAt: item.createdAt || new Date().toISOString(),
+          fullTime: item.createdAt || new Date().toISOString(),
+          status: "queued",
+          isTemporary: true,
+          isQueued: true,
+          attachmentName: item.attachmentName || null,
+          attachmentUrl: item.attachmentUrl || null,
+          attachmentType: item.attachmentType || null,
+        }));
+      const localMessages = [...baseMessages, ...queuedMessages];
+      if (localMessages.length > 0) {
         initialLoadDoneRef.current = false;
         shouldAutoScrollRef.current = true;
-        setMessages(chat.messages);
+        setMessages(localMessages);
       }
+      return localMessages;
     } catch (error) {
       console.error("Error loading messages from localStorage:", error);
+      return [];
     }
-  }, [currentChat, getChatIdForAPI]);
+  }, [chatId, chatMongoId, counselorId, currentChat, initialCounselor, getChatIdForAPI]);
 
   const sendMessageToAPI = useCallback(async ({ messageContent = "", file = null }) => {
     try {
@@ -1067,7 +1237,11 @@ const ChatBox = () => {
       if (response.data && response.data.success) return response.data.message;
       else throw new Error("Invalid API response");
     } catch (error) {
-      console.error("Error sending message to API:", error);
+      if (isNetworkFailure(error)) {
+        console.info("[Chat offline] Message kept in the local outbox.");
+      } else {
+        console.error("Error sending message to API:", error);
+      }
       const backendError =
         error?.response?.data?.error ||
         error?.response?.data?.message ||
@@ -1077,6 +1251,81 @@ const ChatBox = () => {
     }
   }, [getAuthToken, getChatIdForAPI]);
 
+  const refreshPendingMessageCount = useCallback(async () => {
+    const queue = await getPendingChatMessages(getChatIdForAPI());
+    return queue;
+  }, [getChatIdForAPI]);
+
+  const processPendingMessages = useCallback(async () => {
+    if (!isOnlineRef.current || pendingSyncRef.current) return;
+
+    const apiChatId = getChatIdForAPI();
+    if (!apiChatId) return;
+
+    pendingSyncRef.current = true;
+    try {
+      const queue = await refreshPendingMessageCount();
+      for (const queuedMessage of queue) {
+        if (!isOnlineRef.current) break;
+
+        try {
+          const sentMsg = await sendMessageToAPI({
+            messageContent: queuedMessage.messageContent,
+            file: queuedMessage.file || null,
+          });
+          await removePendingChatMessage(apiChatId, queuedMessage.id);
+
+          setMessages((prev) => {
+            const sent = toDisplayMessage(sentMsg, queuedMessage);
+            const index = prev.findIndex((item) => String(item.id) === String(queuedMessage.id));
+            if (index === -1) return [...prev, sent];
+            const next = [...prev];
+            next[index] = sent;
+            return next;
+          });
+        } catch (error) {
+          // Keep the message in the outbox. A server response error is also
+          // kept because the request may have reached the server before the
+          // connection dropped and silently retrying could create a duplicate.
+          if (isNetworkFailure(error)) {
+            isOnlineRef.current = false;
+            console.info("[Chat offline] Retry paused until the network is back.");
+          } else {
+            console.error("Error syncing queued chat message:", error);
+          }
+          break;
+        }
+      }
+    } finally {
+      pendingSyncRef.current = false;
+      await refreshPendingMessageCount();
+    }
+  }, [getChatIdForAPI, refreshPendingMessageCount, sendMessageToAPI]);
+
+  // NetInfo is the trigger for the outbox. Messages are still shown from the
+  // local cache immediately, even when this listener reports no connection.
+  useEffect(() => {
+    const applyNetworkState = (state) => {
+      const online = Boolean(state?.isConnected && state?.isInternetReachable !== false);
+      isOnlineRef.current = online;
+      if (online) processPendingMessages();
+    };
+
+    NetInfo.fetch().then(applyNetworkState).catch(() => {});
+    const unsubscribe = NetInfo.addEventListener(applyNetworkState);
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") NetInfo.fetch().then(applyNetworkState).catch(() => {});
+    });
+    return () => {
+      unsubscribe();
+      appStateSubscription.remove();
+    };
+  }, [processPendingMessages]);
+
+  useEffect(() => {
+    refreshPendingMessageCount();
+  }, [refreshPendingMessageCount]);
+
   const handleSendMessage = useCallback(async () => {
     if ((newMessage.trim() === "" && !pendingAttachment) || isSending || isSendingRef.current) return;
 
@@ -1085,15 +1334,19 @@ const ChatBox = () => {
     );
     const messageText = newMessage.trim();
     const attachmentToSend = pendingAttachment;
+    const queuedOffline = !isOnlineRef.current;
+    const createdAt = new Date().toISOString();
     const tempUserMessage = {
       id: `temp_${Date.now()}`,
       text: messageText || "",
       sender: "user",
       senderRole: "user",
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      createdAt: new Date().toISOString(),
-      status: "sending",
+      createdAt,
+      fullTime: createdAt,
+      status: queuedOffline ? "queued" : "sending",
       isTemporary: true,
+      isQueued: queuedOffline,
       attachmentName: attachmentToSend?.name || null,
       attachmentUrl: attachmentToSend?.uri || null,
       attachmentType: attachmentToSend?.type || null,
@@ -1113,48 +1366,59 @@ const ChatBox = () => {
     // one continuous keyboard session (native chat-app behavior).
     if (keepComposerFocused) preserveComposerFocusForSend();
 
+    const pendingMessage = {
+      id: tempUserMessage.id,
+      messageContent: messageText,
+      createdAt,
+      attachmentName: tempUserMessage.attachmentName,
+      attachmentUrl: tempUserMessage.attachmentUrl,
+      attachmentType: tempUserMessage.attachmentType,
+      file: attachmentToSend
+        ? {
+            uri: attachmentToSend.uri,
+            name: attachmentToSend.name || attachmentToSend.fileName,
+            fileName: attachmentToSend.fileName,
+            type: attachmentToSend.type,
+          }
+        : null,
+    };
+
     try {
+      if (queuedOffline) {
+        await enqueueChatMessage(getChatIdForAPI(), pendingMessage);
+        await refreshPendingMessageCount();
+        return;
+      }
+
       const sentMsg = await sendMessageToAPI({ messageContent: messageText, file: attachmentToSend });
       setMessages(prev => {
-        const withoutTemp = prev.filter(m => !m.isTemporary);
-        if (!sentMsg) return withoutTemp;
-        const alreadyHas = withoutTemp.some(m => m.messageId && sentMsg.messageId && m.messageId === sentMsg.messageId);
-        if (alreadyHas) return withoutTemp;
-        return [...withoutTemp, {
-          id: sentMsg.id || sentMsg._id,
-          messageId: sentMsg.messageId,
-          text: sentMsg.content,
-          sender: "user",
-          senderRole: "user",
-          time: new Date(sentMsg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          fullTime: sentMsg.createdAt,
-          contentType: sentMsg.contentType,
-          attachmentType: sentMsg.attachmentType || sentMsg.contentType || attachmentToSend?.type || null,
-          attachmentUrl: sentMsg.attachmentUrl || null,
-          attachmentName: sentMsg.attachmentName || null,
-          isRead: sentMsg.isRead,
-          status: "sent",
-        }];
+        const sent = toDisplayMessage(sentMsg, tempUserMessage);
+        const index = prev.findIndex((item) => item.id === tempUserMessage.id);
+        if (index === -1) return [...prev, sent];
+        const next = [...prev];
+        next[index] = sent;
+        return next;
       });
     } catch (err) {
-      console.error("Error in message sending flow:", err);
-      setMessages(prev => prev.map(msg => msg.id === tempUserMessage.id ? { ...msg, status: "error", error: "Failed to send message" } : msg));
-      const errorMessage = {
-        id: `error_${Date.now()}`,
-        text: `⚠️ ${err?.message || "Failed to send message. Please try again."}`,
-        sender: "counselor",
-        senderRole: "counsellor",
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        isError: true,
-        status: "error",
-      };
-      setMessages(prev => [...prev, errorMessage]);
+      if (!isNetworkFailure(err)) console.error("Error in message sending flow:", err);
+      if (isNetworkFailure(err) || !isOnlineRef.current) {
+        isOnlineRef.current = false;
+        await enqueueChatMessage(getChatIdForAPI(), pendingMessage);
+        await refreshPendingMessageCount();
+        setMessages(prev => prev.map(msg => (
+          msg.id === tempUserMessage.id
+            ? { ...msg, status: "queued", isQueued: true, error: undefined }
+            : msg
+        )));
+      } else {
+        setMessages(prev => prev.map(msg => msg.id === tempUserMessage.id ? { ...msg, status: "error", error: "Failed to send message" } : msg));
+      }
     } finally {
       isSendingRef.current = false;
       setIsSending(false);
       finishComposerFocusForSend();
     }
-  }, [newMessage, pendingAttachment, isSending, sendMessageToAPI, preserveComposerFocusForSend, finishComposerFocusForSend]);
+  }, [newMessage, pendingAttachment, isSending, sendMessageToAPI, getChatIdForAPI, refreshPendingMessageCount, preserveComposerFocusForSend, finishComposerFocusForSend]);
 
   // Delete any persisted message, matching the web chat behavior.
   const deleteMessage = useCallback(async (messageId) => {
@@ -1180,6 +1444,10 @@ const ChatBox = () => {
     
     const apiChatId = getChatIdForAPI();
     const deleteId = messageToDelete.id || messageToDelete.messageId;
+    const remainingMessages = messages.filter(m =>
+      String(m.id) !== String(messageId) &&
+      String(m.messageId) !== String(messageId)
+    );
 
     // Optimistic delete: add to deletedMessageIds (persistent) and hide immediately.
     // When the server returns from a fetch, we filter out any message with an ID
@@ -1216,6 +1484,9 @@ const ChatBox = () => {
           return c;
         });
         await AsyncStorage.setItem("activeChats", JSON.stringify(updatedChats));
+        if (remainingMessages.length === 0) {
+          await Promise.all(getChatStorageIds().map((id) => clearCachedChatMessages(id)));
+        }
       } catch (e) {
         // ignore storage errors
       }
@@ -1252,7 +1523,7 @@ const ChatBox = () => {
     } finally {
       setDeletingMessageId(null);
     }
-  }, [getAuthToken, getChatIdForAPI, currentChat, messages]);
+  }, [getAuthToken, getChatIdForAPI, getChatStorageIds, currentChat, messages]);
 
   // Set by the conversation-safety code below: after the chat is cleared,
   // re-posts the block notice if this consultant is blocked (clearing deleted
@@ -1290,6 +1561,7 @@ const ChatBox = () => {
           );
 
           setMessages([]);
+          await Promise.all(getChatStorageIds().map((id) => clearCachedChatMessages(id)));
           setCallHistory([]);
           setNewMessage('');
           setChatStatus('active');
@@ -1346,7 +1618,7 @@ const ChatBox = () => {
         }
       }
     });
-  }, [getAuthToken, getChatIdForAPI, getChatIdForClearAPI, currentChat]);
+  }, [getAuthToken, getChatIdForAPI, getChatIdForClearAPI, getChatStorageIds, currentChat]);
 
   const handlePickAttachment = useCallback(async () => {
     if (isSending) return;
@@ -1542,9 +1814,24 @@ const ChatBox = () => {
     const initializeChat = async () => {
       try {
         const savedChats = JSON.parse(await AsyncStorage.getItem("activeChats") || "[]");
-        let chat = savedChats.find(c => c.chatId === chatId) ||
-          savedChats.find(c => c.id === chatMongoId || c._id === chatMongoId) ||
-          savedChats.find(c => c.counselorId === counselorId);
+        const routeCounselorId =
+          counselorId ||
+          initialCounselor?.id ||
+          initialCounselor?._id ||
+          initialCounselor?.counselorId ||
+          initialCounselor?.counsellorId ||
+          null;
+        let chat = savedChats.find(c => chatId && String(c.chatId) === String(chatId)) ||
+          savedChats.find(c => chatMongoId && (
+            String(c.id) === String(chatMongoId) ||
+            String(c._id) === String(chatMongoId) ||
+            String(c.chatId) === String(chatMongoId)
+          )) ||
+          savedChats.find(c => routeCounselorId && (
+            String(c.counselorId) === String(routeCounselorId) ||
+            String(c.counselor?._id) === String(routeCounselorId) ||
+            String(c.counselor?.id) === String(routeCounselorId)
+          ));
 
         if (chat) {
           setCurrentChat(chat);
@@ -1562,12 +1849,14 @@ const ChatBox = () => {
             const updatedChats = savedChats.map(c => c.id === chat.id ? { ...c, unread: false } : c);
             await AsyncStorage.setItem("activeChats", JSON.stringify(updatedChats));
           }
-        } else if (initialCounselor) {
+        } else if (initialCounselor || counselorId || chatId) {
           const newChat = {
             id: Date.now(),
-            chatId: chatId || `chat_${Date.now()}`,
+            // Keep the local chat id stable so cache/outbox keys remain the
+            // same when the screen is reopened without a server chat id.
+            chatId: chatId || getChatIdForAPI(),
             counselorId: counselorId || initialCounselor?.id || initialCounselor?._id || null,
-            counselor: normalizeCounselorForChat(initialCounselor) || initialCounselor,
+            counselor: normalizeCounselorForChat(initialCounselor || { id: counselorId }) || initialCounselor || { id: counselorId },
             user: initialUser || { name: "User", email: "user@example.com" },
             messages: [],
             unread: false,
@@ -1578,7 +1867,12 @@ const ChatBox = () => {
           await AsyncStorage.setItem("activeChats", JSON.stringify(updatedChats));
         }
 
-        const silentFetch = messagesCountRef.current > 0 || (chat && chat.messages && chat.messages.length > 0);
+        // Hydrate from the dedicated per-chat cache before attempting the API.
+        // This makes the thread usable immediately in airplane mode instead of
+        // waiting for the failed request timeout.
+        const localMessages = await loadMessagesFromLocalStorage();
+        if (localMessages.length > 0) setTimelineReady(true);
+        const silentFetch = localMessages.length > 0 || messagesCountRef.current > 0 || (chat && chat.messages && chat.messages.length > 0);
         await fetchMessagesFromAPI(silentFetch);
         setTimelineReady(true);
         
@@ -1608,30 +1902,51 @@ const ChatBox = () => {
   // Save messages to AsyncStorage
   useEffect(() => {
     const saveMessages = async () => {
-      if (currentChat && messages.length > 0) {
-        try {
-          const savedChats = JSON.parse(await AsyncStorage.getItem("activeChats") || "[]");
-          const updatedChats = savedChats.map(chat => {
-            if (chat.id === currentChat.id) {
-              return {
-                ...chat,
-                messages: messages,
-                lastMessage: messages[messages.length - 1]?.text,
-                lastMessageTime: messages[messages.length - 1]?.time,
-                unread: false,
-                chatStatus: chatStatus,
-              };
-            }
-            return chat;
-          });
-          await AsyncStorage.setItem("activeChats", JSON.stringify(updatedChats));
-        } catch (error) {
-          console.error("Error saving messages:", error);
+      // Do not let the first render overwrite an existing offline cache with
+      // an empty array before initializeChat has hydrated it.
+      if (!timelineReady) return;
+
+      const apiChatId = getChatIdForAPI();
+      if (!apiChatId) return;
+
+      try {
+        const storageIds = getChatStorageIds();
+        // A failed/offline bootstrap can briefly render an empty state before
+        // hydration completes. Never replace a known transcript with [] in
+        // that race; explicit delete actions clear the cache themselves.
+        if (messages.length === 0) {
+          const existingCaches = await Promise.all(storageIds.map((id) => getCachedChatMessages(id)));
+          if (existingCaches.some((cached) => cached.length > 0)) return;
         }
+        await Promise.all(storageIds.map((id) => saveCachedChatMessages(id, messages)));
+
+        if (!currentChat) return;
+
+        const savedChats = JSON.parse(await AsyncStorage.getItem("activeChats") || "[]");
+        const updatedChats = savedChats.map(chat => {
+          if (
+            chat.id === currentChat.id ||
+            String(chat.chatId) === String(apiChatId) ||
+            String(chat._id) === String(apiChatId)
+          ) {
+            return {
+              ...chat,
+              messages,
+              lastMessage: messages[messages.length - 1]?.text || null,
+              lastMessageTime: messages[messages.length - 1]?.time || null,
+              unread: false,
+              chatStatus,
+            };
+          }
+          return chat;
+        });
+        await AsyncStorage.setItem("activeChats", JSON.stringify(updatedChats));
+      } catch (error) {
+        console.error("Error saving messages:", error);
       }
     };
     saveMessages();
-  }, [messages, currentChat, chatStatus]);
+  }, [messages, currentChat, chatStatus, timelineReady, getChatIdForAPI, getChatStorageIds]);
 
   // Socket connection for real-time chat
   useEffect(() => {
@@ -1682,10 +1997,10 @@ const ChatBox = () => {
         unsubscribers.push(await socketService.on('chats:updated', () => refreshServerBlockRef.current()));
         unsubscribers.push(await socketService.on('disconnect', () => setIsSocketConnected(false)));
 
-        unsubscribers.push(await socketService.on('presence-update', ({ userId, isOnline, lastSeen }) => {
+        unsubscribers.push(await socketService.on('presence-update', ({ userId, isOnline: presenceOnline, lastSeen }) => {
           const counselorKey = resolveCounselorIdRef.current();
           if (!counselorKey || String(userId) !== String(counselorKey)) return;
-          setCurrentCounselor((prev) => prev ? { ...prev, online: !!isOnline, status: isOnline ? 'online' : 'offline', lastSeen: lastSeen || prev.lastSeen || null } : prev);
+          setCurrentCounselor((prev) => prev ? { ...prev, online: !!presenceOnline, status: presenceOnline ? 'online' : 'offline', lastSeen: lastSeen || prev.lastSeen || null } : prev);
         }));
 
         unsubscribers.push(await socketService.on('new-message', (messageData) => {
@@ -2015,6 +2330,7 @@ const ChatBox = () => {
         title: `Unblock ${counselorName}?`,
         message: 'You will be able to message and call them again.',
         destructive: false,
+        success: true,
         confirmText: 'Unblock',
         onCancel: () => setConfirmState(s => ({ ...s, visible: false })),
         onConfirm: async () => {
@@ -2256,7 +2572,9 @@ const ChatBox = () => {
     const metaRow = (
       <View style={[styles.metaRow, isUser && styles.metaRowRight]}>
         <Text style={styles.metaTime}>{item.time}</Text>
-        {isUser && item.status === "sending" && <Text style={styles.metaStatus}>⌛</Text>}
+        {isUser && (item.status === "sending" || item.status === "queued") && (
+          <Ionicons name="time-outline" size={14} color="#64748B" />
+        )}
         {isUser && item.status === "sent" && (
           <Ionicons
             name={item.isRead ? "checkmark-done" : "checkmark"}
@@ -2266,7 +2584,9 @@ const ChatBox = () => {
             color={item.isRead ? "#1687D9" : "#64748B"}
           />
         )}
-        {isUser && item.status === "error" && <Text style={styles.metaError}>⚠️ Failed</Text>}
+        {isUser && item.status === "error" && (
+          <Ionicons name="alert-circle-outline" size={15} color="#EF4444" />
+        )}
       </View>
     );
 
@@ -2407,16 +2727,46 @@ const ChatBox = () => {
             </View>
           </View>
 
+          {showMessageSearch && (
+            <View style={styles.messageSearchBar}>
+              <Ionicons name="search-outline" size={18} color="#111827" />
+              <TextInput
+                autoFocus
+                ref={messageSearchInputRef}
+                style={styles.messageSearchInput}
+                value={messageSearch}
+                onChangeText={setMessageSearch}
+                placeholder="Search messages..."
+                placeholderTextColor="#94A3B8"
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {messageSearch.length > 0 && (
+                <Text style={styles.messageSearchCount}>
+                  {searchableMessagesForList.length} {searchableMessagesForList.length === 1 ? 'result' : 'results'}
+                </Text>
+              )}
+              <TouchableOpacity onPress={closeMessageSearch} style={styles.messageSearchClose} accessibilityLabel="Close message search">
+                <Ionicons name="close-circle" size={19} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Options Modal */}
           <Modal transparent visible={showOptions} animationType="fade" onRequestClose={() => setShowOptions(false)}>
             <TouchableOpacity style={styles.optionsOverlay} activeOpacity={1} onPress={() => setShowOptions(false)}>
               <View style={styles.optionsMenu}>
                 <Text style={styles.optionSection}>{t('Conversation')}</Text>
+                <TouchableOpacity style={styles.optionItem} onPress={() => { setShowOptions(false); setShowMessageSearch(true); }}>
+                  <Ionicons name="search-outline" size={18} color="#111827" />
+                  <Text style={styles.optionText}>{t('Search Messages')}</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.optionItem} onPress={() => { setShowOptions(false); setShowProfile(true); }}>
                   <Ionicons name="person-circle-outline" size={18} color="#526071" />
                   <Text style={styles.optionText}>{t('View Profile')}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.optionItem} onPress={() => { fetchMessagesFromAPI(); setShowOptions(false); }}>
+                <TouchableOpacity style={styles.optionItem} onPress={() => { processPendingMessages(); fetchMessagesFromAPI(); setShowOptions(false); }}>
                   <Ionicons name="refresh" size={18} color="#526071" />
                   <Text style={styles.optionText}>{t('Refresh Messages')}</Text>
                 </TouchableOpacity>
@@ -2457,7 +2807,7 @@ const ChatBox = () => {
             <FlatList
               ref={flatListRef}
               style={styles.messagesArea}
-              data={messagesForList}
+              data={searchableMessagesForList}
               keyExtractor={(item, index) => item.id?.toString() || index.toString()}
               renderItem={renderMessage}
               contentContainerStyle={styles.messagesList}
@@ -2495,6 +2845,15 @@ const ChatBox = () => {
                   </View>
                 </View>
               }
+              ListEmptyComponent={messageSearch.trim() ? (
+                <View style={styles.searchEmptyState}>
+                  <View style={styles.searchEmptyIcon}>
+                    <Ionicons name="search-outline" size={24} color="#111827" />
+                  </View>
+                  <Text style={styles.searchEmptyTitle}>No messages found</Text>
+                  <Text style={styles.searchEmptyText}>Try another keyword in this conversation.</Text>
+                </View>
+              ) : null}
             />
           )}
 
@@ -2528,6 +2887,7 @@ const ChatBox = () => {
             title={confirmState.title}
             message={confirmState.message}
             destructive={confirmState.destructive}
+            success={confirmState.success}
             onCancel={confirmState.onCancel || (() => setConfirmState(s => ({ ...s, visible: false })))}
             onConfirm={confirmState.onConfirm || (() => setConfirmState(s => ({ ...s, visible: false })))}
             confirmText={confirmState.confirmText}
@@ -2550,7 +2910,9 @@ const ChatBox = () => {
                   {t('You blocked')} <Text translate={false} style={styles.blockedBarBold}>{counselorName}</Text>. {t('Unblock to send messages or call.')}
                 </Text>
                 <TouchableOpacity style={styles.unblockBtn} onPress={toggleBlock} activeOpacity={0.85}>
-                  <Text style={styles.unblockBtnText}>{t('Unblock')}</Text>
+                  <LinearGradient colors={BRAND_GRADIENT} start={GRADIENT_START} end={GRADIENT_END} style={styles.unblockBtnGradient}>
+                    <Text style={styles.unblockBtnText}>{t('Unblock')}</Text>
+                  </LinearGradient>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -2829,6 +3191,61 @@ const styles = StyleSheet.create({
   disabledBtn: {
     opacity: 0.5,
   },
+  messageSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    minHeight: 42,
+    borderRadius: 14,
+    backgroundColor: '#F4F8F5',
+    borderWidth: 1,
+    borderColor: '#DCEFE2',
+  },
+  messageSearchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 8,
+    color: '#1F2937',
+    fontSize: 14,
+  },
+  messageSearchCount: {
+    color: PATIENT.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  messageSearchClose: {
+    padding: 2,
+  },
+  searchEmptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    paddingVertical: 56,
+  },
+  searchEmptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E8F8EE',
+    marginBottom: 12,
+  },
+  searchEmptyTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1F2937',
+    marginBottom: 4,
+  },
+  searchEmptyText: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+  },
   // Options Modal
   optionsOverlay: {
     flex: 1,
@@ -2943,10 +3360,15 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   unblockBtn: {
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  unblockBtnGradient: {
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: PATIENT.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   unblockBtnText: {
     fontSize: 13,
@@ -3243,14 +3665,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: "#94a3b8",
     fontWeight: "500",
-  },
-  metaStatus: {
-    fontSize: 11,
-  },
-  metaError: {
-    fontSize: 11,
-    color: "#ef4444",
-    fontWeight: "600",
   },
   incomingMetaRow: {
     flexDirection: "row",
@@ -3561,37 +3975,42 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  confirmBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
   confirmBox: {
-    width: '86%',
+    width: '88%',
+    maxWidth: 420,
     backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 18,
+    borderRadius: 20,
+    padding: 22,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 10,
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    elevation: 12,
   },
   confirmTitle: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: '800',
     color: '#081625',
-    marginBottom: 8,
+    marginBottom: 7,
   },
   confirmMessage: {
-    fontSize: 14,
+    fontSize: 13.5,
     color: '#526071',
-    marginBottom: 16,
+    marginBottom: 22,
     lineHeight: 20,
   },
   confirmButtonsRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'stretch',
     gap: 10,
   },
   confirmBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
     borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
@@ -3601,6 +4020,19 @@ const styles = StyleSheet.create({
   },
   confirmBtnConfirm: {
     backgroundColor: '#6366f1',
+  },
+  confirmBtnGradient: {
+    padding: 0,
+    overflow: 'hidden',
+  },
+  confirmGradientFill: {
+    flex: 1,
+    width: '100%',
+    paddingHorizontal: 14,
+    minHeight: 46,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmBtnText: {
     fontSize: 14,

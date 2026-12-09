@@ -20,6 +20,7 @@ import {
   Keyboard,
   Platform,
 } from "react-native";
+import Ionicons from 'react-native-vector-icons/Ionicons';
 import TextInput from '../../../../../../components/TranslatedTextInput';
 import Text from '../../../../../../components/TranslatedText';
 import { useContentDimensions } from '../../../../../../components/common/ResponsiveLayout';
@@ -46,6 +47,9 @@ import {
 } from '../../../../../../utils/nearby';
 import { nextSlotTime } from '../../../../../../utils/appointmentTime';
 import { isPsychiatristSpecialization } from '../../../../../../components/common/PsychiatristDirectory';
+import ConsultantProfileSheet from '../ChatBox/ConsultantProfileSheet';
+import DoctorBookingModal from '../Appointment/DoctorBookingModal';
+import ZoomableImageViewer from '../../../../../../components/common/ZoomableImageViewer';
 
 // Same gradient and direction as the wallet balance card.
 const WALLET_GRADIENT = ["#006B2C", "#01CE54"];
@@ -167,8 +171,11 @@ const CounselorDirectoryScreen = ({ navigation }) => {
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [selectedCounselor, setSelectedCounselor] = useState(null);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [zoomImageUrl, setZoomImageUrl] = useState(null);
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [showChatModal, setShowChatModal] = useState(false);
+  const [showDoctorBookingModal, setShowDoctorBookingModal] = useState(false);
   // Offered booking time starts on a clean slot (:00/:15/:30/:45) about an
   // hour ahead, not "now" — that saved odd times like 14:33.
   const [bookingDate, setBookingDate] = useState(() => nextSlotTime(60));
@@ -746,6 +753,33 @@ const CounselorDirectoryScreen = ({ navigation }) => {
     setSelectedCounselor(null);
   };
 
+  const openCounselorProfile = (counselor) => {
+    setSelectedCounselor(counselor);
+    setShowProfileModal(true);
+  };
+
+  const closeProfileThen = (action) => {
+    const counselor = selectedCounselor;
+    setShowProfileModal(false);
+    setTimeout(() => {
+      if (!counselor) return;
+      setSelectedCounselor(counselor);
+      action(counselor);
+    }, 320);
+  };
+
+  const openChatFromProfile = () => closeProfileThen(() => setShowChatModal(true));
+
+  const openScheduleFromProfile = () => closeProfileThen((counselor) => {
+    if (counselor.isDoctor) setShowDoctorBookingModal(true);
+    else setShowBookingModal(true);
+  });
+
+  const openDoctorBooking = (counselor) => {
+    setSelectedCounselor(counselor);
+    setShowDoctorBookingModal(true);
+  };
+
   const renderCounselorCard = ({ item: counselor }) => {
     const name = counselor.name || "Consultant";
     const location = counselor.location || "Online";
@@ -758,7 +792,13 @@ const CounselorDirectoryScreen = ({ navigation }) => {
 
     return (
       <View style={styles.card}>
-        <View style={styles.cardHeader}>
+        <TouchableOpacity
+          style={styles.cardHeader}
+          onPress={() => openCounselorProfile(counselor)}
+          activeOpacity={0.82}
+          accessibilityRole="button"
+          accessibilityLabel={`View ${name} profile`}
+        >
           <View style={styles.avatarContainer}>
             {profilePhotoUrl ? (
               <Image 
@@ -808,7 +848,7 @@ const CounselorDirectoryScreen = ({ navigation }) => {
               {statusMeta.label}
             </Text>
           </View>
-        </View>
+        </TouchableOpacity>
 
         <View style={styles.tagsContainer}>
           {counselor.expertise && counselor.expertise.slice(0, 3).map((spec, idx) => (
@@ -839,15 +879,9 @@ const CounselorDirectoryScreen = ({ navigation }) => {
           </View>
           <View style={styles.actionButtons}>
             {counselor.isDoctor ? (
-              // Doctors: no chat (same as web). Clinic/slot booking is not in the app yet.
               <TouchableOpacity
                 style={[styles.actionBtn, styles.bookBtn]}
-                onPress={() =>
-                  Alert.alert(
-                    "Doctor appointment",
-                    "Booking an appointment with a doctor will be available in the app soon."
-                  )
-                }
+                onPress={() => openDoctorBooking(counselor)}
               >
                 <Text style={styles.actionBtnText}>📅 Book</Text>
               </TouchableOpacity>
@@ -1047,6 +1081,51 @@ const CounselorDirectoryScreen = ({ navigation }) => {
         }
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+      />
+
+      <ConsultantProfileSheet
+        visible={showProfileModal}
+        consultant={selectedCounselor}
+        online={Boolean(selectedCounselor?.online)}
+        isDoctor={Boolean(selectedCounselor?.isDoctor)}
+        scheduleLabel={selectedCounselor?.isDoctor ? 'Book Appointment' : 'Schedule Appointment'}
+        canChat={Boolean(selectedCounselor?.available)}
+        canSchedule={selectedCounselor?.canSchedule !== false}
+        onClose={() => {
+          setShowProfileModal(false);
+          setSelectedCounselor(null);
+        }}
+        onViewPhoto={(uri) => {
+          setShowProfileModal(false);
+          if (uri) setZoomImageUrl(uri);
+        }}
+        onChatNow={selectedCounselor?.isDoctor ? undefined : openChatFromProfile}
+        onSchedule={openScheduleFromProfile}
+      />
+
+      <ZoomableImageViewer
+        visible={Boolean(zoomImageUrl)}
+        uri={zoomImageUrl}
+        onClose={() => setZoomImageUrl(null)}
+      />
+
+      <DoctorBookingModal
+        visible={showDoctorBookingModal}
+        doctorData={selectedCounselor ? {
+          ...selectedCounselor,
+          avatar: selectedCounselor.profilePhoto,
+          fullName: selectedCounselor.name,
+          specialty: selectedCounselor.specialization,
+        } : null}
+        onClose={() => {
+          setShowDoctorBookingModal(false);
+          setSelectedCounselor(null);
+        }}
+        onBooked={() => {
+          setShowDoctorBookingModal(false);
+          setSelectedCounselor(null);
+          fetchCounselors(false);
+        }}
       />
 
       {/* Booking Modal */}

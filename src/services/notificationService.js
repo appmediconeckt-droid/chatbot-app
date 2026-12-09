@@ -452,7 +452,14 @@ export const displaySystemNotification = async remoteMessage => {
   ({ title, body } = await withDoctorRealPatientName(remoteMessage?.data, title, body));
   // The patient's block / unblock notice travels as a chat message only so the
   // consultant's app can read it — it is never shown as a notification.
-  if (blockNoticeKind(body) || blockNoticeKind(rawData.message) || blockNoticeKind(rawData.content)) return;
+  if (
+    blockNoticeKind(title) ||
+    blockNoticeKind(body) ||
+    blockNoticeKind(rawData.heading) ||
+    blockNoticeKind(rawData.message) ||
+    blockNoticeKind(rawData.content) ||
+    blockNoticeKind(rawData.text)
+  ) return;
 
   const data = Object.fromEntries(
     Object.entries(remoteMessage?.data || {}).map(([key, value]) => [

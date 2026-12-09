@@ -220,7 +220,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
       if (response.status === 401) return handleSessionExpired();
       const data = await response.json();
 
-   const transformed = (data.chats || []).map((chat) => {
+  const transformed = (data.chats || []).map((chat) => {
   const otherParty = chat.otherParty || {};
 
   const anonymousUser =
@@ -236,6 +236,12 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
     chat.lastMessage?.createdAt ||
     chat.updatedAt ||
     chat.startedAt;
+  const lastMessageText =
+    chat.lastMessage?.content ||
+    chat.lastMessage?.text ||
+    chat.lastMessage?.message ||
+    '';
+  const hiddenBlockNotice = blockNoticeKind(lastMessageText);
 
   return {
     id: chat.chatId,
@@ -261,15 +267,17 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
     avatarUrl: anonymousUser.avatarUrl,
 
     // The patient's hidden block / unblock notice never shows as the preview.
-    lastMessage: blockNoticeKind(chat.lastMessage?.content)
+    lastMessage: hiddenBlockNotice
       ? ''
-      : chat.lastMessage?.content || t('messages:noMessages'),
+      : lastMessageText || t('messages:noMessages'),
 
     time: formatTime(lastMessageTime),
 
     lastActivityAt: lastMessageTime,
 
-    unread: chat.unreadCount || 0,
+    // A block/unblock signal is not an incoming chat message. Do not let it
+    // create a badge in the consultant inbox after the patient unblocks.
+    unread: hiddenBlockNotice ? 0 : Number(chat.unreadCount) || 0,
 
     status: String(
       chat.status || 'pending'
@@ -411,9 +419,13 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
     return [who, tail].filter(Boolean).join('  •  ');
   };
 
-  const searchMatched = users.filter((u) =>
-    u.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const searchMatched = users.filter((u) => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return true;
+    return [u.name, u.lastMessage, u.topic, u.age, u.gender, u.chatId]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(term));
+  });
 
   const filteredUsers = searchMatched.filter((u) => {
     if (activeFilter === 'online') return u.online;
@@ -659,7 +671,7 @@ const SMSList = ({ counselorData, notifCount = 0, onBellPress, onCompleteProfile
             </View>
             <TextInput
               style={styles.searchInput}
-              placeholder={t('messages:searchMessages')}
+              placeholder={t('messages:searchChats', 'Search chats or patients...')}
               placeholderTextColor="#9CA3AF"
               value={searchTerm}
               onChangeText={setSearchTerm}

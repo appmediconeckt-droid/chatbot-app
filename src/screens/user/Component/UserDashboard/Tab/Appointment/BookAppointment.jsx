@@ -31,6 +31,7 @@ import PATIENT from '../../../../../../theme/palette';
 import PatientGradientButton from '../../../../../../components/common/PatientGradientButton';
 import { displayLocalAlertNotification } from '../../../../../../services/notificationService';
 import DoctorBookingModal from './DoctorBookingModal';
+import ConsultantProfileSheet from '../ChatBox/ConsultantProfileSheet';
 import ZoomableImageViewer from '../../../../../../components/common/ZoomableImageViewer';
 import { toImageUri } from '../../../../../../utils/imageUri';
 import { getCachedLocationSummary } from '../../../../../../utils/locationHelper';
@@ -200,6 +201,7 @@ const CounselorRequestChat = ({
   const [showBookingModal, setShowBookingModal] = useState(false);
   // Doctors book through the web's clinic / slot flow (DoctorBookingModal).
   const [doctorForBooking, setDoctorForBooking] = useState(null);
+  const [profileForView, setProfileForView] = useState(null);
   const [photoViewerUri, setPhotoViewerUri] = useState(null);
   const [bookingDateTime, setBookingDateTime] = useState(() => {
     const nextSlot = new Date();
@@ -692,6 +694,16 @@ const CounselorRequestChat = ({
     setShowBookingModal(true);
   };
 
+  const openProfile = (counselor) => setProfileForView(counselor);
+
+  const closeProfileThen = (action) => {
+    const counselor = profileForView;
+    setProfileForView(null);
+    setTimeout(() => {
+      if (counselor) action(counselor);
+    }, 280);
+  };
+
   const bookingDateLabel = bookingDateTime.toLocaleDateString(displayLocale('en-US'), {
     weekday: 'short',
     month: 'short',
@@ -961,42 +973,49 @@ const CounselorRequestChat = ({
         <View style={styles.cardTop}>
           <View style={styles.cardAvatarWrap}>
             {item.avatarType === 'image' ? (
-              // Tap the photo to see it full screen (WhatsApp-style).
-              <TouchableOpacity activeOpacity={0.8} onPress={() => setPhotoViewerUri(toImageUri(item.avatar))} accessibilityLabel="View profile photo">
+              <TouchableOpacity activeOpacity={0.8} onPress={() => openProfile(item)} accessibilityLabel={`View ${item.name} profile`}>
                 <Image source={{ uri: toImageUri(item.avatar) }} style={styles.cardAvatar} />
               </TouchableOpacity>
             ) : (
-              <LinearGradient
-                colors={[PATIENT.gradientFrom, PATIENT.gradientTo]}
-                style={styles.cardAvatarPlaceholder}
-              >
-                <Text style={styles.cardAvatarText}>{item.avatar}</Text>
-              </LinearGradient>
+              <TouchableOpacity activeOpacity={0.8} onPress={() => openProfile(item)} accessibilityLabel={`View ${item.name} profile`}>
+                <LinearGradient
+                  colors={[PATIENT.gradientFrom, PATIENT.gradientTo]}
+                  style={styles.cardAvatarPlaceholder}
+                >
+                  <Text style={styles.cardAvatarText}>{item.avatar}</Text>
+                </LinearGradient>
+              </TouchableOpacity>
             )}
           </View>
 
-          <View style={styles.cardInfo}>
-            <View style={styles.cardNameRow}>
-              <Text style={[styles.cardName, { flexShrink: 1 }]} numberOfLines={1}>{t(item.name)}</Text>
-              <View style={[styles.roleBadge, item.role === 'doctor' ? styles.roleBadgeDoctor : styles.roleBadgeConsultant]}>
-                <Text style={[styles.roleBadgeText, item.role === 'doctor' ? styles.roleBadgeTextDoctor : styles.roleBadgeTextConsultant]}>
-                  {item.role === 'doctor' ? 'Doctor' : 'Consultant'}
-                </Text>
+          <TouchableOpacity
+            style={styles.cardInfo}
+            onPress={() => openProfile(item)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`View ${item.name} profile`}
+          >
+              <View style={styles.cardNameRow}>
+                <Text style={[styles.cardName, { flexShrink: 1 }]} numberOfLines={1}>{t(item.name)}</Text>
+                <View style={[styles.roleBadge, item.role === 'doctor' ? styles.roleBadgeDoctor : styles.roleBadgeConsultant]}>
+                  <Text style={[styles.roleBadgeText, item.role === 'doctor' ? styles.roleBadgeTextDoctor : styles.roleBadgeTextConsultant]}>
+                    {item.role === 'doctor' ? 'Doctor' : 'Consultant'}
+                  </Text>
+                </View>
               </View>
-            </View>
-            <Text style={styles.cardSpec} numberOfLines={1}>{item.specialization}</Text>
-            <View style={styles.cardMetaRow}>
-              <Ionicons name="briefcase-outline" size={12.5} color={PATIENT.textSecondary} />
-              <Text style={styles.cardMetaText}>{item.experience}</Text>
-              {/* Unrated counselors show no rating rather than 0.0. */}
-              {Number(item.rating) > 0 && (
-                <>
-                  <Ionicons name="star" size={12.5} color="#F5A623" style={{ marginLeft: 12 }} />
-                  <Text style={styles.cardMetaText}>{Number(item.rating).toFixed(1)}</Text>
-                </>
-              )}
-            </View>
-          </View>
+              <Text style={styles.cardSpec} numberOfLines={1}>{item.specialization}</Text>
+              <View style={styles.cardMetaRow}>
+                <Ionicons name="briefcase-outline" size={12.5} color={PATIENT.textSecondary} />
+                <Text style={styles.cardMetaText}>{item.experience}</Text>
+                {/* Unrated counselors show no rating rather than 0.0. */}
+                {Number(item.rating) > 0 && (
+                  <>
+                    <Ionicons name="star" size={12.5} color="#F5A623" style={{ marginLeft: 12 }} />
+                    <Text style={styles.cardMetaText}>{Number(item.rating).toFixed(1)}</Text>
+                  </>
+                )}
+              </View>
+          </TouchableOpacity>
 
           <View style={styles.cardStatusActions}>
             <View style={[styles.statusPill, online ? styles.statusPillOn : styles.statusPillOff]}>
@@ -1631,6 +1650,23 @@ const CounselorRequestChat = ({
           </View>
         </View>
       </Modal>
+
+      <ConsultantProfileSheet
+        visible={Boolean(profileForView)}
+        consultant={profileForView}
+        online={Boolean(profileForView?.available)}
+        isDoctor={profileForView?.role === 'doctor'}
+        scheduleLabel={profileForView?.role === 'doctor' ? 'Book Appointment' : 'Schedule Appointment'}
+        canChat={Boolean(profileForView && (profileForView.available || acceptedChatsByCounselorId[String(profileForView.id)]?.chatId))}
+        canSchedule
+        onClose={() => setProfileForView(null)}
+        onViewPhoto={(uri) => {
+          setProfileForView(null);
+          if (uri) setPhotoViewerUri(uri);
+        }}
+        onChatNow={profileForView?.role === 'doctor' ? undefined : () => closeProfileThen(handleChatNow)}
+        onSchedule={() => closeProfileThen(handleBookAppointment)}
+      />
 
       <DoctorBookingModal
         visible={Boolean(doctorForBooking)}

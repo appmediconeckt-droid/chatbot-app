@@ -195,24 +195,47 @@ const aiServerMessage = (body) => {
 };
 const INCOMING_CALL_POLL_TABS = new Set(["Chat", "Counselor", "Appointment"]);
 
-const isGeneratedUserAvatarUrl = (raw) => {
-  const url = typeof raw === "string" ? raw : raw?.url || raw?.secure_url || "";
-  const value = String(url || "").trim();
-  if (!value) return false;
-  return (
-    value.startsWith("data:image/") ||
-    /^https:\/\/api\.dicebear\.com\//i.test(value)
-  );
-};
+const getUserRecord = (source) => (
+  source?.user ||
+  source?.data?.user ||
+  source?.profile ||
+  source?.data?.profile ||
+  source ||
+  {}
+);
 
-const getGeneratedUserAvatarUri = (...values) => {
-  for (const value of values) {
-    if (isGeneratedUserAvatarUrl(value)) {
-      const uri = toImageUri(value);
-      if (uri) return uri;
-    }
-  }
-  return "";
+const normalizeUserSidebarData = (source = {}) => {
+  const user = getUserRecord(source);
+  const composedName = [
+    user.firstName || user.first_name,
+    user.lastName || user.last_name,
+  ].filter(Boolean).join(' ').trim();
+  const email = user.email || user.emailAddress || '';
+  return {
+    name:
+      user.fullName ||
+      user.full_name ||
+      user.name ||
+      user.displayName ||
+      user.username ||
+      user.userName ||
+      composedName ||
+      (email ? email.split('@')[0] : ''),
+    email,
+    phone: user.phoneNumber || user.phone || user.mobile || '',
+    // Accept uploaded Cloudinary photos as well as generated avatars. The old
+    // generated-only filter made a valid profile photo disappear in the drawer.
+    profilePhoto:
+      toImageUri(user.profilePhoto) ||
+      toImageUri(user.profilePic) ||
+      toImageUri(user.profileImage) ||
+      toImageUri(user.profile_image) ||
+      toImageUri(user.avatar) ||
+      toImageUri(user.photo) ||
+      toImageUri(user.image) ||
+      toImageUri(user.imageUrl) ||
+      '',
+  };
 };
 
 // Improved ChatPopup Component
@@ -3807,33 +3830,61 @@ export default function UserDashboard() {
   }, [showCallModal, callerInfo.callId]);
 
   const fetchUserData = async () => {
+    const applySidebarUser = (source) => {
+      const normalized = normalizeUserSidebarData(source);
+      if (!normalized.name && !normalized.email && !normalized.phone && !normalized.profilePhoto) return;
+      setUserData((previous) => ({
+        ...previous,
+        ...normalized,
+        name: normalized.name || previous.name,
+        email: normalized.email || previous.email,
+        phone: normalized.phone || previous.phone,
+        profilePhoto: normalized.profilePhoto || previous.profilePhoto,
+      }));
+    };
+
     try {
       // Clear any previous image-load failure so a freshly uploaded photo gets
       // a fair attempt instead of staying on initials.
       setAvatarFailed(false);
-      const storedUserId = await AsyncStorage.getItem("userId");
-      if (!storedUserId) return;
+      const [storedUserId, storedUserRaw] = await Promise.all([
+        AsyncStorage.getItem("userId"),
+        AsyncStorage.getItem("userData"),
+      ]);
 
-      setUserId(storedUserId);
+      // Hydrate the drawer immediately from the login cache. This keeps the
+      // name/avatar visible during API startup and when the phone is offline.
+      let storedUser = null;
+      if (storedUserRaw) {
+        try {
+          storedUser = JSON.parse(storedUserRaw);
+          applySidebarUser(storedUser);
+        } catch (_) {
+          // The API response below can still repair the sidebar state.
+        }
+      }
 
-      const response = await axiosInstance.get(`/api/auth/getUser/${storedUserId}`);
+      const resolvedUserId =
+        storedUserId ||
+        getUserRecord(storedUser)?._id ||
+        getUserRecord(storedUser)?.id ||
+        null;
+      if (!resolvedUserId) return;
+
+      setUserId(resolvedUserId);
+
+      const response = await axiosInstance.get(`/api/auth/getUser/${resolvedUserId}`);
 
       if (response.data.success) {
-        const user = response.data.user;
-        setUserData({
-          name: user.fullName || "",
-          email: user.email || "",
-          phone: user.phoneNumber || "",
-          // Field name varies by endpoint/record in this backend, and reading only
-          // `profilePhoto` left the sidebar avatar blank while the profile page
-          // (which also falls back to its own local state) showed one. Each is
-          // run through toImageUri, so any string / {url} / {secure_url} /
-          // {publicId} shape resolves.
-          profilePhoto: getGeneratedUserAvatarUri(user.profilePhoto, user.profilePic, user.avatar, user.photo),
-        });
+        const user = getUserRecord(response.data);
+        applySidebarUser(user);
+        // Keep the latest profile fields available for the next offline boot.
+        await AsyncStorage.setItem('userData', JSON.stringify(user));
       }
     } catch (error) {
-      console.error("Error fetching user:", error);
+      // Cached profile data is already rendered; a network failure should not
+      // blank the sidebar or turn it into a generic anonymous user.
+      console.info("User profile refresh skipped:", error?.message || error);
     }
   };
 

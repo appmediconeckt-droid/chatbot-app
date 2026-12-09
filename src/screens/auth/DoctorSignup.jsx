@@ -31,6 +31,8 @@ import {
   calculateAgeFromDateOfBirth,
   formatDateOfBirthDisplay,
   getDatePickerValue,
+  getMaximumDateOfBirthAge,
+  MIN_DATE_OF_BIRTH,
   toDateOnlyString,
 } from '../../utils/dateOfBirth';
 import logo from '../../image/HumaeliIcon.png';
@@ -243,7 +245,9 @@ const DoctorSignup = ({ navigation, route }) => {
 
     const calculatedAge = calculateAgeFromDateOfBirth(formData.dateOfBirth);
     if (!formData.dateOfBirth || calculatedAge === null) next.dateOfBirth = 'Date of birth is required';
-    else if (calculatedAge < 21 || calculatedAge > 100) next.dateOfBirth = 'Must be 21-100';
+    else if (calculatedAge < 21 || calculatedAge > getMaximumDateOfBirthAge()) {
+      next.dateOfBirth = `Must be 21-${getMaximumDateOfBirthAge()}`;
+    }
 
     if (!formData.gender) next.gender = 'Gender is required';
     if (!formData.qualification) next.qualification = 'Qualification required';
@@ -680,6 +684,7 @@ const DoctorSignup = ({ navigation, route }) => {
       {showDateOfBirthPicker && (
         <DateOfBirthPicker
           value={getDatePickerValue(formData.dateOfBirth)}
+          minimumDate={MIN_DATE_OF_BIRTH}
           maximumDate={new Date()}
           accentColor={CLINICIAN.primary}
           onChange={handleDateOfBirthChange}

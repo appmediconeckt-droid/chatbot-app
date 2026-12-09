@@ -81,7 +81,10 @@ import {
   isNotificationOnlyCallResponse,
 } from "../../../../../utils/callRequestStatus";
 import displayLocale from '../../../../../utils/displayLocale';
-import { isOrdinaryChatMessageNotification } from '../../../../../utils/bellNotifications';
+import {
+  isBlockStatusNotification,
+  isOrdinaryChatMessageNotification,
+} from '../../../../../utils/bellNotifications';
 
 const normalizeCallType = (value) => {
   const type = String(value || '').trim().toLowerCase();
@@ -1921,7 +1924,9 @@ export default function CounselorDashboard() {
         : Array.isArray(payload?.data)
         ? payload.data
         : [];
-      const notifications = list.filter((item) => !isOrdinaryChatMessageNotification(item));
+      const notifications = list.filter(
+        (item) => !isOrdinaryChatMessageNotification(item) && !isBlockStatusNotification(item),
+      );
       const requests = pendingRequests.map((request) => ({
         ...request,
         id: request.id || request._id || request.chatId,

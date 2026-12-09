@@ -38,6 +38,16 @@ const initials = (name = '') =>
 
 const profileId = (person) => String(person?._id || person?.id || person?.counselorId || '');
 
+const formatLastSeen = (value) => {
+  const timestamp = typeof value === 'number' ? value : Date.parse(value);
+  if (!Number.isFinite(timestamp)) return 'Offline';
+  const diffMinutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+  if (diffMinutes < 1) return 'Last seen just now';
+  if (diffMinutes < 60) return `Last seen ${diffMinutes} min ago`;
+  if (diffMinutes < 1440) return `Last seen ${Math.floor(diffMinutes / 60)} hr ago`;
+  return `Last seen ${Math.floor(diffMinutes / 1440)} day${Math.floor(diffMinutes / 1440) === 1 ? '' : 's'} ago`;
+};
+
 export default function ConsultantProfileSheet({
   visible,
   consultant,
@@ -47,6 +57,12 @@ export default function ConsultantProfileSheet({
   onViewPhoto,
   onReport,
   onToggleBlock,
+  onChatNow,
+  onSchedule,
+  isDoctor = false,
+  scheduleLabel = 'Schedule Appointment',
+  canChat = true,
+  canSchedule = true,
 }) {
   const insets = useSafeAreaInsets();
   const [full, setFull] = useState(null);
@@ -83,6 +99,7 @@ export default function ConsultantProfileSheet({
   const sessions = Number(person.totalSessions || 0);
   const location = locationText(person.location) || locationText(person.locationData?.address);
   const about = String(person.aboutMe || person.bio || person.about || '').trim();
+  const lastSeen = person.lastSeen || person.last_seen || null;
 
   useEffect(() => { setPhotoFailed(false); }, [photo]);
 
@@ -98,7 +115,7 @@ export default function ConsultantProfileSheet({
         <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           <View style={styles.handle} />
           <View style={styles.topBar}>
-            <Text style={styles.topTitle}>Consultant profile</Text>
+            <Text style={styles.topTitle}>{isDoctor ? 'Doctor profile' : 'Consultant profile'}</Text>
             <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Close">
               <Ionicons name="close" size={24} color="#475569" />
             </TouchableOpacity>
@@ -126,18 +143,21 @@ export default function ConsultantProfileSheet({
               <View style={styles.roleRow}>
                 <View style={styles.roleChip}>
                   <Ionicons name="shield-checkmark" size={12} color={GREEN} />
-                  <Text style={styles.roleText}>{isPsychiatrist ? 'Psychiatrist' : 'Counsellor'}</Text>
+                  <Text style={styles.roleText}>{isDoctor ? 'Doctor' : (isPsychiatrist ? 'Psychiatrist' : 'Counsellor')}</Text>
                 </View>
               </View>
               {ratingCount > 0 && (
                 <StarRating rating={rating} size={15} showValue style={styles.rating} />
               )}
+              <Text style={[styles.statusText, online && styles.statusOnline]}>
+                {online ? 'Online now' : formatLastSeen(lastSeen)}
+              </Text>
             </View>
 
             {stats.length > 0 && (
-              <View style={styles.stats}>
+              <View style={[styles.stats, stats.length === 1 && styles.statsSingle]}>
                 {stats.map((stat) => (
-                  <View key={stat.label} style={styles.stat}>
+                  <View key={stat.label} style={[styles.stat, stats.length === 1 && styles.statSingle]}>
                     <Ionicons name={stat.icon} size={18} color={GREEN} />
                     <Text translate={false} style={styles.statValue}>{stat.value}</Text>
                     <Text style={styles.statLabel}>{stat.label}</Text>
@@ -186,18 +206,46 @@ export default function ConsultantProfileSheet({
 
             {loading && <ActivityIndicator color={GREEN} style={styles.loader} />}
 
-            {/* Conversation safety, right on the profile too. */}
-            <View style={styles.safety}>
-              <TouchableOpacity style={styles.safetyBtn} onPress={onReport} activeOpacity={0.85}>
-                <Ionicons name="flag-outline" size={17} color="#B45309" />
-                <Text style={[styles.safetyText, styles.reportText]}>Report</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.safetyBtn} onPress={onToggleBlock} activeOpacity={0.85}>
-                <Ionicons name={blocked ? 'lock-open-outline' : 'ban-outline'} size={17} color={blocked ? GREEN : '#DC2626'} />
-                <Text style={[styles.safetyText, blocked ? styles.unblockText : styles.blockText]}>{blocked ? 'Unblock' : 'Block'}</Text>
-              </TouchableOpacity>
-            </View>
+            {/* Conversation safety is shown by the chat profile flow only. */}
+            {(onReport || onToggleBlock) && (
+              <View style={styles.safety}>
+                <TouchableOpacity style={styles.safetyBtn} onPress={onReport} activeOpacity={0.85}>
+                  <Ionicons name="flag-outline" size={17} color="#B45309" />
+                  <Text style={[styles.safetyText, styles.reportText]}>Report</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.safetyBtn} onPress={onToggleBlock} activeOpacity={0.85}>
+                  <Ionicons name={blocked ? 'lock-open-outline' : 'ban-outline'} size={17} color={blocked ? GREEN : '#DC2626'} />
+                  <Text style={[styles.safetyText, blocked ? styles.unblockText : styles.blockText]}>{blocked ? 'Unblock' : 'Block'}</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </ScrollView>
+          {(onChatNow || onSchedule) && (
+            <View style={styles.actionBar}>
+              {onChatNow && (
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.chatBtn, !canChat && styles.actionBtnDisabled]}
+                  onPress={onChatNow}
+                  disabled={!canChat}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="chatbubble-ellipses-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.actionBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{canChat ? 'Chat Now' : 'Offline'}</Text>
+                </TouchableOpacity>
+              )}
+              {onSchedule && (
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.scheduleBtn, !canSchedule && styles.actionBtnDisabled]}
+                  onPress={onSchedule}
+                  disabled={!canSchedule}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="calendar-outline" size={18} color={GREEN} />
+                  <Text style={styles.scheduleBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>{scheduleLabel}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
         </View>
       </View>
     </Modal>
@@ -237,8 +285,10 @@ const styles = StyleSheet.create({
   statusOnline: { color: '#16A34A' },
   rating: { marginTop: 8 },
 
-  stats: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  stats: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 12 },
+  statsSingle: { alignSelf: 'center', width: '52%' },
   stat: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 10, borderRadius: 14, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' },
+  statSingle: { flex: 0, width: '100%' },
   statValue: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
   statLabel: { fontSize: 11, color: '#64748B', fontWeight: '600' },
 
@@ -261,4 +311,11 @@ const styles = StyleSheet.create({
   unblockText: { color: GREEN },
   dotOnline: { backgroundColor: '#22C55E' },
   dotOffline: { backgroundColor: '#94A3B8' },
+  actionBar: { flexDirection: 'row', gap: 12, paddingHorizontal: 22, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#E2E8F0', backgroundColor: '#FFFFFF' },
+  actionBtn: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 14 },
+  chatBtn: { backgroundColor: GREEN },
+  scheduleBtn: { backgroundColor: GREEN_SOFT, borderWidth: 1, borderColor: '#B7E5C5' },
+  actionBtnDisabled: { opacity: 0.55 },
+  actionBtnText: { flexShrink: 1, color: '#FFFFFF', fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  scheduleBtnText: { flexShrink: 1, color: GREEN, fontSize: 13, fontWeight: '800', textAlign: 'center' },
 });

@@ -12,6 +12,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
 import Text from '../TranslatedText';
+import { MIN_DATE_OF_BIRTH } from '../../utils/dateOfBirth';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -22,7 +23,6 @@ const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const YEAR_COLUMNS = 4;
 const YEAR_ROW_HEIGHT = 46;
-const YEAR_SPAN = 120;
 // How far ahead a future-date picker (one given a minimumDate) goes.
 const FUTURE_YEARS = 2;
 const DAY_ROW_HEIGHT = 40;
@@ -65,7 +65,7 @@ const DateOfBirthPicker = ({
   );
   const min = isValidDate(minimumDate)
     ? startOfDay(minimumDate)
-    : new Date(max.getFullYear() - YEAR_SPAN, 0, 1);
+    : startOfDay(MIN_DATE_OF_BIRTH);
   const maxYear = max.getFullYear();
   const minYear = Math.min(min.getFullYear(), maxYear);
   const clamp = (date) => (date > max ? max : date < min ? min : date);

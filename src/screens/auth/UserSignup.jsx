@@ -828,6 +828,16 @@ const UserSignup = ({ navigation, route }) => {
     const token = data?.token || data?.accessToken || data?.data?.token;
     if (!token) return false;
     const user = data?.user || data?.data?.user || null;
+    // Always replace the previous account snapshot. If the API response uses
+    // a different envelope (or omits `user`), retaining an older consultant
+    // record makes App.tsx restore the wrong dashboard after reload.
+    const userRecord = {
+      ...(user || {}),
+      role: 'user',
+      userRole: 'user',
+      userType: 'user',
+      email: user?.email || formData.email.trim().toLowerCase(),
+    };
 
     await AsyncStorage.setItem('token', token);
     await AsyncStorage.setItem('accessToken', token);
@@ -841,11 +851,9 @@ const UserSignup = ({ navigation, route }) => {
     await AsyncStorage.setItem('userEmail', formData.email.trim().toLowerCase());
     await AsyncStorage.multiRemove(['counsellorId', 'counselorId']);
 
-    if (user) {
-      await AsyncStorage.setItem('userData', JSON.stringify(user));
-      const id = user._id || user.id;
-      if (id) await AsyncStorage.setItem('userId', String(id));
-    }
+    await AsyncStorage.setItem('userData', JSON.stringify(userRecord));
+    const id = userRecord._id || userRecord.id || data?.userId || data?.data?.userId;
+    if (id) await AsyncStorage.setItem('userId', String(id));
     sendLocationSilently('login');
     await socketService.connect().catch(() => {});
     return true;

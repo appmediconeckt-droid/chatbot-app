@@ -36,6 +36,7 @@ import PATIENT from '../../../../../../theme/palette';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import PatientGradientButton from '../../../../../../components/common/PatientGradientButton';
 import { formatLocationLabel, getCachedLocationSummary } from '../../../../../../utils/locationHelper';
+import { getCachedChatMessages, saveCachedChatMessages } from '../../../../../../utils/chatOfflineStore';
 import {
   CHAT_BLOCK_EVENT,
   blockNoticeKind,
@@ -106,6 +107,67 @@ const resolveOnlineStatus = (person) => {
   if (typeof explicitOnline === 'string') return ['online', 'true', '1', 'yes'].includes(explicitOnline.toLowerCase());
   return false;
 };
+
+// Keep a local transcript for every conversation returned by the chat list,
+// not only for the conversation the patient happened to open last. This is
+// what makes switching between chats in airplane mode behave like WhatsApp.
+const normalizeMessagesForOfflineCache = (messages = []) => messages.map((message, index) => {
+  const senderRole = message?.senderRole ||
+    (message?.sender === 'user' ? 'user' : message?.sender === 'counselor' ? 'counselor' : 'counselor');
+  const createdAt = message?.createdAt || message?.fullTime || new Date().toISOString();
+  return {
+    id: message?.id || message?._id || message?.messageId || `cached-${index}-${createdAt}`,
+    messageId: message?.messageId,
+    text: message?.content ?? message?.text ?? message?.message ?? '',
+    sender: senderRole === 'user' ? 'user' : 'counselor',
+    senderRole,
+    time: new Date(createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    fullTime: createdAt,
+    contentType: message?.contentType,
+    attachmentType: message?.attachmentType || message?.contentType || null,
+    attachmentUrl: message?.attachmentUrl || null,
+    attachmentName: message?.attachmentName || null,
+    isRead: message?.isRead,
+    status: 'sent',
+  };
+});
+
+const cachedMessageText = (message) =>
+  message?.text || message?.content || message?.message || message?.attachmentName || '';
+
+const hydrateChatListFromOfflineCache = async (chatList = []) => Promise.all(
+  chatList.map(async (chat) => {
+    const aliases = Array.from(new Set([
+      chat?.chatId,
+      chat?.chatMongoId,
+      chat?.id,
+    ].filter((value) => value !== null && value !== undefined && String(value) !== '').map(String)));
+
+    try {
+      const cachedLists = await Promise.all(aliases.map((alias) => getCachedChatMessages(alias)));
+      const cachedMessages = cachedLists.flat().filter((message, index, all) => {
+        const key = String(message?.messageId || message?.id || `${message?.fullTime || ''}:${cachedMessageText(message)}`);
+        return all.findIndex((candidate) => String(candidate?.messageId || candidate?.id || `${candidate?.fullTime || ''}:${cachedMessageText(candidate)}`) === key) === index;
+      });
+      if (!cachedMessages.length) return chat;
+
+      const sortedCachedMessages = [...cachedMessages].sort((a, b) => (
+        new Date(a?.fullTime || a?.createdAt || 0).getTime() -
+        new Date(b?.fullTime || b?.createdAt || 0).getTime()
+      ));
+      const latest = sortedCachedMessages[sortedCachedMessages.length - 1];
+      const latestText = cachedMessageText(latest);
+      return latestText ? {
+        ...chat,
+        lastMessage: latestText,
+        lastMessageTime: latest?.fullTime || latest?.createdAt || chat.lastMessageTime,
+        lastMessageId: latest?.messageId || latest?.id || chat.lastMessageId,
+      } : chat;
+    } catch (_) {
+      return chat;
+    }
+  })
+);
 
 const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
   const navigation = useNavigation();
@@ -207,6 +269,44 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
     }
   };
 
+  const cacheAllChatHistories = useCallback(async (chatsArray, token) => {
+    if (!Array.isArray(chatsArray) || !token) return;
+
+    const cacheOneChat = async (chat) => {
+      const publicChatId = chat?.chatId || chat?.id || chat?._id;
+      if (!publicChatId) return;
+
+      try {
+        const response = await axios.get(`${API_BASE_URL}/api/chat/chat/${publicChatId}/messages`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const messages =
+          response.data?.messages ||
+          response.data?.data?.messages ||
+          (Array.isArray(response.data) ? response.data : []);
+        if (!Array.isArray(messages)) return;
+
+        const cachedMessages = normalizeMessagesForOfflineCache(messages);
+        const aliases = Array.from(new Set([
+          chat?.chatId,
+          chat?.id,
+          chat?._id,
+        ].filter((value) => value !== null && value !== undefined && String(value) !== '').map(String)));
+        await Promise.all(aliases.map((alias) => saveCachedChatMessages(alias, cachedMessages)));
+      } catch (error) {
+        // One unavailable/expired chat must not prevent the other chats from
+        // being cached for offline use.
+        console.info('[Chat offline] Could not pre-cache one chat:', publicChatId, error?.message || error);
+      }
+    };
+
+    // Limit parallel requests so a large chat list does not overwhelm the
+    // backend or delay the visible chat list.
+    for (let index = 0; index < chatsArray.length; index += 4) {
+      await Promise.all(chatsArray.slice(index, index + 4).map(cacheOneChat));
+    }
+  }, []);
+
   const fetchChats = useCallback(async (isInitial = false) => {
     const resolveLastMessage = (chat) => {
       const latestFromArray = Array.isArray(chat?.messages) && chat.messages.length > 0
@@ -229,7 +329,7 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
         // the request below quietly replaces it.
         const cached = await readScreenCache('patient-chat-list');
         if (Array.isArray(cached) && cached.length) {
-          setCounselors(cached);
+          setCounselors(await hydrateChatListFromOfflineCache(cached));
           setInitialLoading(false);
         } else {
           setInitialLoading(true);
@@ -302,22 +402,37 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
           return timeB - timeA;
         });
 
-        setCounselors(counselorList);
-        writeScreenCache('patient-chat-list', counselorList);
+        const hydratedCounselorList = await hydrateChatListFromOfflineCache(counselorList);
+        setCounselors(hydratedCounselorList);
+        writeScreenCache('patient-chat-list', hydratedCounselorList);
 
         try {
           await AsyncStorage.setItem('activeChats', JSON.stringify(chatsArray));
         } catch (storageError) {
           console.warn('Could not cache active chats:', storageError);
         }
+
+        // Do not block rendering the list. In the background, cache every
+        // conversation's full transcript while the network is available so a
+        // later offline switch can open any chat, not just the last opened one.
+        cacheAllChatHistories(chatsArray, token);
       } else {
         setCounselors([]);
       }
     } catch (error) {
       console.error('Error fetching chats:', error);
-      setError(error.message);
+      let loadedLocalChats = false;
 
       try {
+        // The screen cache is the fastest fallback after a cold app restart.
+        // Keep rendering it instead of replacing the whole chat list with a
+        // full-page Network Error when the API is unavailable.
+        const cachedList = await readScreenCache('patient-chat-list');
+        if (Array.isArray(cachedList) && cachedList.length > 0) {
+          setCounselors(await hydrateChatListFromOfflineCache(cachedList));
+          loadedLocalChats = true;
+        }
+
         const savedChats = JSON.parse(await AsyncStorage.getItem('activeChats') || '[]');
         if (Array.isArray(savedChats) && savedChats.length > 0) {
           const counselorList = savedChats.map((chat) => {
@@ -350,17 +465,20 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
               phoneNumber: otherParty.phoneNumber,
             };
           });
-          setCounselors(counselorList);
+          setCounselors(await hydrateChatListFromOfflineCache(counselorList));
+          loadedLocalChats = true;
         }
       } catch (storageError) {
         console.warn('Could not load cached chats:', storageError);
       }
+
+      setError(loadedLocalChats ? null : error.message);
     } finally {
       setLoading(false);
       setInitialLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [cacheAllChatHistories]);
 
   const markChatAsRead = useCallback(async (chatIdentifier) => {
     try {
@@ -917,7 +1035,7 @@ const ChatInterface = ({ setActiveTab, onOpenCounselor }) => {
           <Ionicons name="search" size={18} color={PATIENT.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder={t('messages:searchCounselors', 'Search consultants...')}
+            placeholder={t('messages:searchChats', 'Search chats or consultants...')}
             placeholderTextColor={PATIENT.textMuted}
             value={searchTerm}
             onChangeText={setSearchTerm}

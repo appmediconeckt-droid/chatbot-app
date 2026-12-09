@@ -81,6 +81,30 @@ import { DEFAULT_PRESCRIPTION_THEME_ID } from '../../../../../../utils/prescript
 import { DEFAULT_PRESCRIPTION_VALID_DAYS } from '../../../../../../utils/prescriptionValidity';
 import { KeyboardSheet, KeyboardSheetOverlay, KeyboardSheetScroll } from '../../../../../../components/common/KeyboardSheet';
 
+const isPatientBlockError = (error) => {
+  const data = error?.response?.data || {};
+  const text = [
+    data.message,
+    data.error,
+    data.reason,
+    data.code,
+    error?.message,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const code = String(data.code || data.reason || '').toLowerCase();
+
+  return Boolean(
+    data.blockedByUser === true ||
+    data.isBlockedByUser === true ||
+    data.blocked_by_user === true ||
+    ['user_blocked', 'blocked_by_user', 'patient_blocked'].includes(code) ||
+    error?.response?.status === 403 ||
+    /(?:user|patient).{0,32}blocked|blocked.{0,32}(?:user|patient)/i.test(text),
+  );
+};
+
 
 
 const getPrescriptionAssetUri = (source, keys) => {
@@ -90,6 +114,21 @@ const getPrescriptionAssetUri = (source, keys) => {
   }
   return '';
 };
+
+const getChatSearchText = (item = {}) => [
+  item.text,
+  item.content,
+  item.message,
+  item.translatedText,
+  item.attachmentName,
+  item.fileName,
+  item.attachment?.name,
+  item.type,
+  item.status,
+]
+  .filter(Boolean)
+  .join(' ')
+  .toLowerCase();
 
 // ─── Sent-bubble gradient ─────────────────────────────────────────────────
 // EXACT same gradient as the counselor Earnings "Available Balance" box
@@ -492,12 +531,14 @@ const SMSInput = ({ navigation, route }) => {
     clearTranscript: clearVoiceTranscript,
   } = useSpeechToText();
   const messageInputRef = useRef(null);
+  const messageSearchInputRef = useRef(null);
   const voiceTypingBaseRef = useRef("");
   const keyboardVisibleRef = useRef(false);
   const sendFocusGuardRef = useRef(false);
   const focusRestoreTimersRef = useRef([]);
   const messagesContainerRef = useRef(null);
   const chatSocketRef = useRef(null);
+  const remoteTypingTimeoutRef = useRef(null);
   const fallbackChatIdRef = useRef(null);
 
   const initialLoadDoneRef = useRef(false);
@@ -515,6 +556,8 @@ const SMSInput = ({ navigation, route }) => {
   const [isInitiatingCall, setIsInitiatingCall] = useState(false);
   const [callError, setCallError] = useState(null);
   const [showOptions, setShowOptions] = useState(false);
+  const [showMessageSearch, setShowMessageSearch] = useState(false);
+  const [messageSearch, setMessageSearch] = useState('');
   const [showPrescriptionModal, setShowPrescriptionModal] = useState(false);
   const [showPsychiatristPicker, setShowPsychiatristPicker] = useState(false);
   const [recommendingPsychiatrist, setRecommendingPsychiatrist] = useState(false);
@@ -1097,7 +1140,11 @@ const SMSInput = ({ navigation, route }) => {
         });
       }
       if (response.data && response.data.success) return response.data.message;
-      throw new Error("Invalid API response");
+      const responseError = new Error(
+        response.data?.message || response.data?.error || "Invalid API response",
+      );
+      responseError.response = { data: response.data, status: response.status };
+      throw responseError;
     } catch (error) {
       throw error;
     }
@@ -1443,9 +1490,37 @@ const SMSInput = ({ navigation, route }) => {
       ],
     );
   };
+  const addBlockedLocalMessage = (text, attachment) => {
+    const now = new Date();
+    const timestamp = now.toISOString();
+    shouldAutoScrollRef.current = true;
+    setMessages(prev => [...prev, {
+      id: `blocked_${Date.now()}`,
+      text: text || `📎 ${attachment?.name || "Attachment"}`,
+      sender: "me",
+      senderRole: "counsellor",
+      time: now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      createdAt: timestamp,
+      fullTime: timestamp,
+      status: "blocked",
+      isTemporary: false,
+      isBlockedFailure: true,
+    }]);
+    setMessage("");
+    setPendingAttachment(null);
+  };
+
   const handleSendMessage = async () => {
     if ((message.trim() === "" && !pendingAttachment) || !selectedUser || isSending) return;
-    // Blocked by the patient: the message is not sent; it shows as failed.
+    // The block notice can arrive after this screen rendered, so always ask
+    // the server before attempting a send when the local state is not blocked.
+    const freshBlockedByUser = blockedByUser ? true : await refreshBlockStatus();
+    if (freshBlockedByUser) {
+      addBlockedLocalMessage(message.trim(), pendingAttachment);
+      return;
+    }
+    // Blocked by the patient: keep the message local. It must never hit the
+    // send API or appear in the patient's chat.
     if (blockedByUser) {
       const attachment = pendingAttachment;
       shouldAutoScrollRef.current = true;
@@ -1517,6 +1592,19 @@ const SMSInput = ({ navigation, route }) => {
         }];
       });
     } catch (err) {
+      // Older backend versions reject the request instead of exposing the
+      // block status endpoint. Keep this message local and show one tick.
+      if (isPatientBlockError(err)) {
+        setMessages(prev => prev.map(msg => msg.id === tempMessage.id ? {
+          ...msg,
+          status: "blocked",
+          isTemporary: false,
+          isBlockedFailure: true,
+        } : msg));
+        setServerBlockedByUser(true);
+        setError(null);
+        return;
+      }
       setMessages(prev => prev.map(msg => msg.id === tempMessage.id ? { ...msg, status: "error" } : msg));
       setError("Failed to send message");
       setTimeout(() => setMessages(prev => prev.filter(msg => msg.id !== tempMessage.id)), 3000);
@@ -1955,6 +2043,11 @@ const SMSInput = ({ navigation, route }) => {
         }));
         unsubscribers.push(await socketService.on('new-message', (messageData) => {
           if (!isCurrentChatEvent(messageData)) return;
+          if (remoteTypingTimeoutRef.current) {
+            clearTimeout(remoteTypingTimeoutRef.current);
+            remoteTypingTimeoutRef.current = null;
+          }
+          setRemoteIsTyping(false);
           shouldAutoScrollRef.current = true;
           // Skip if this message was deleted locally
           if (deletedMessageIdsRef.current.has(String(messageData.messageId || messageData.id || messageData._id))) return;
@@ -1998,8 +2091,41 @@ const SMSInput = ({ navigation, route }) => {
             }];
           });
         }));
-        unsubscribers.push(await socketService.on('user-typing', ({ userRole, isTyping }) => {
-          if (userRole === 'user') setRemoteIsTyping(isTyping);
+        const handleRemoteTyping = ({ userRole, isTyping, ...payload } = {}) => {
+          if (userRole !== 'user') return;
+          // Some backend/socket versions broadcast only { userRole,
+          // isTyping } without the chat id. Filter when an id is supplied,
+          // but do not drop an otherwise valid typing event when it is absent.
+          const hasChatId = [
+            payload.publicChatId,
+            payload.chatId,
+            payload._id,
+            payload.id,
+          ].some(Boolean);
+          if (hasChatId && !isCurrentChatEvent(payload)) return;
+          if (remoteTypingTimeoutRef.current) {
+            clearTimeout(remoteTypingTimeoutRef.current);
+            remoteTypingTimeoutRef.current = null;
+          }
+          if (!isTyping) {
+            setRemoteIsTyping(false);
+            return;
+          }
+          setRemoteIsTyping(true);
+          // A lost `typing: false` event must not leave the indicator visible.
+          remoteTypingTimeoutRef.current = setTimeout(() => {
+            remoteTypingTimeoutRef.current = null;
+            setRemoteIsTyping(false);
+          }, 2500);
+        };
+        unsubscribers.push(await socketService.on('user-typing', handleRemoteTyping));
+        unsubscribers.push(await socketService.on('messages-read', (payload = {}) => {
+          if (!isCurrentChatEvent(payload)) return;
+          // The patient has opened/read the conversation. Update every
+          // consultant message immediately so single ticks become double ticks.
+          setMessages(prev => prev.map(msg => (
+            msg.sender === 'me' ? { ...msg, isRead: true } : msg
+          )));
         }));
         unsubscribers.push(await socketService.on('connect_error', (err) => console.error("Socket error", err)));
         chatSocketRef.current._unsubscribers = unsubscribers;
@@ -2009,6 +2135,11 @@ const SMSInput = ({ navigation, route }) => {
     };
     setupSocket();
     return () => {
+      if (remoteTypingTimeoutRef.current) {
+        clearTimeout(remoteTypingTimeoutRef.current);
+        remoteTypingTimeoutRef.current = null;
+      }
+      setRemoteIsTyping(false);
       try { chatSocketRef.current?._unsubscribers?.forEach(fn => fn()); } catch(e) {}
       chatSocketRef.current = null;
     };
@@ -2130,6 +2261,18 @@ const SMSInput = ({ navigation, route }) => {
     });
     return [...withDays].reverse();
   }, [getMergedTimeline]);
+
+  const searchableMessagesForList = useMemo(() => {
+    const term = messageSearch.trim().toLowerCase();
+    if (!term) return messagesForList;
+    return messagesForList.filter((item) => !item?.isDaySeparator && getChatSearchText(item).includes(term));
+  }, [messageSearch, messagesForList]);
+
+  const closeMessageSearch = useCallback(() => {
+    setMessageSearch('');
+    setShowMessageSearch(false);
+    Keyboard.dismiss();
+  }, []);
   const scrollToBottom = useCallback((animated = true) => {
     messagesContainerRef.current?.scrollToOffset({ offset: 0, animated });
   }, []);
@@ -2194,6 +2337,13 @@ const SMSInput = ({ navigation, route }) => {
   // ─── Render functions ────────────────────────────────────────────────────
   const renderMessageStatus = (msg) => {
     if (msg.sender !== "me") return null;
+    if (msg.isBlockedFailure || msg.status === "blocked") {
+      return (
+        <View style={styles.messageStatusIconWrap}>
+          <Ionicons name="checkmark" size={15} color="#64748B" />
+        </View>
+      );
+    }
     switch (msg.status) {
       case "sending": return <Text style={styles.messageStatusSending}>⌛</Text>;
       case "sent": return (
@@ -2206,9 +2356,14 @@ const SMSInput = ({ navigation, route }) => {
         </View>
       );
       case "error": return <Text style={styles.messageStatusError}>⚠️ Failed</Text>;
-      // Not sent because the patient blocked this consultant (the banner above
-      // the thread says why; the bubble only says it failed).
-      case "blocked": return <Text style={styles.messageStatusError}>⚠️ Failed</Text>;
+      // Kept locally because the patient blocked this consultant. It is never
+      // sent to the patient, so show WhatsApp-style single delivery tick
+      // instead of a failed-message error.
+      case "blocked": return (
+        <View style={styles.messageStatusIconWrap}>
+          <Ionicons name="checkmark" size={15} color="#64748B" />
+        </View>
+      );
       default: return null;
     }
   };
@@ -2445,16 +2600,12 @@ const SMSInput = ({ navigation, route }) => {
                 <View style={styles.userDetails}>
                   <Text style={styles.userName} numberOfLines={1}>{USER_NAME}</Text>
                   <Text style={styles.profileStatus}>
-                    {remoteIsTyping ? (
-                      <Text style={styles.typingText}>{t('Typing...')}</Text>
-                    ) : (
-                      <Text style={[
-                        styles.statusText,
-                        resolveOnlineStatus(selectedUser) && styles.statusTextOnline,
-                      ]}>
-                        {resolveOnlineStatus(selectedUser) ? "Online" : "Offline"}
-                      </Text>
-                    )}
+                    <Text style={[
+                      styles.statusText,
+                      resolveOnlineStatus(selectedUser) && styles.statusTextOnline,
+                    ]}>
+                      {resolveOnlineStatus(selectedUser) ? "Online" : "Offline"}
+                    </Text>
                   </Text>
                 </View>
               </Pressable>
@@ -2471,6 +2622,32 @@ const SMSInput = ({ navigation, route }) => {
               </TouchableOpacity>
             </View>
           </View>
+
+          {showMessageSearch && (
+            <View style={styles.messageSearchBar}>
+              <Ionicons name="search-outline" size={18} color="#111827" />
+              <TextInput
+                autoFocus
+                ref={messageSearchInputRef}
+                style={styles.messageSearchInput}
+                value={messageSearch}
+                onChangeText={setMessageSearch}
+                placeholder="Search messages..."
+                placeholderTextColor="#94A3B8"
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+              />
+              {messageSearch.length > 0 && (
+                <Text style={styles.messageSearchCount}>
+                  {searchableMessagesForList.length} {searchableMessagesForList.length === 1 ? 'result' : 'results'}
+                </Text>
+              )}
+              <TouchableOpacity onPress={closeMessageSearch} style={styles.messageSearchClose} accessibilityLabel="Close message search">
+                <Ionicons name="close-circle" size={19} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+          )}
 
           {callError && (
             <View style={styles.errorBanner}>
@@ -2493,6 +2670,10 @@ const SMSInput = ({ navigation, route }) => {
           <Modal transparent visible={showOptions} animationType="fade" onRequestClose={() => setShowOptions(false)}>
             <TouchableOpacity style={styles.optionsOverlay} activeOpacity={1} onPress={() => setShowOptions(false)}>
               <View style={styles.optionsMenu}>
+                <TouchableOpacity style={styles.optionItem} onPress={() => { setShowOptions(false); setShowMessageSearch(true); }}>
+                  <Ionicons name="search-outline" size={18} color="#111827" />
+                  <Text style={styles.optionText}>{t('Search Messages')}</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.optionItem} onPress={() => { fetchMessagesFromAPI(); setShowOptions(false); }}>
                   <Ionicons name="refresh" size={18} color="#526071" />
                   <Text style={styles.optionText}>{t('Refresh Messages')}</Text>
@@ -2722,7 +2903,7 @@ const SMSInput = ({ navigation, route }) => {
             <FlatList
               ref={messagesContainerRef}
               style={styles.messagesArea}
-              data={messagesForList}
+              data={searchableMessagesForList}
               keyExtractor={(item, idx) => item.id?.toString() || idx.toString()}
               renderItem={renderMessage}
               contentContainerStyle={styles.messagesList}
@@ -2739,15 +2920,25 @@ const SMSInput = ({ navigation, route }) => {
                 </View>
               ) : null}
               ListEmptyComponent={
-                // Empty thread (new or cleared chat): a centred card with a
-                // vector icon in the consultant blue, not a faded emoji.
-                <View style={styles.emptyMessages}>
-                  <View style={styles.emptyMessagesIconCircle}>
-                    <Ionicons name="chatbubbles-outline" size={34} color="#1D4ED8" />
+                messageSearch.trim() ? (
+                  <View style={styles.searchEmptyState}>
+                    <View style={styles.searchEmptyIcon}>
+                      <Ionicons name="search-outline" size={24} color="#111827" />
+                    </View>
+                    <Text style={styles.searchEmptyTitle}>No messages found</Text>
+                    <Text style={styles.searchEmptyText}>Try another keyword in this conversation.</Text>
                   </View>
-                  <Text style={styles.emptyMessagesText}>{t('No messages yet')}</Text>
-                  <Text style={styles.emptyMessagesSubtext}>{t('Start a conversation by sending a message')}</Text>
-                </View>
+                ) : (
+                  // Empty thread (new or cleared chat): a centred card with a
+                  // vector icon in the consultant blue, not a faded emoji.
+                  <View style={styles.emptyMessages}>
+                    <View style={styles.emptyMessagesIconCircle}>
+                      <Ionicons name="chatbubbles-outline" size={34} color="#1D4ED8" />
+                    </View>
+                    <Text style={styles.emptyMessagesText}>{t('No messages yet')}</Text>
+                    <Text style={styles.emptyMessagesSubtext}>{t('Start a conversation by sending a message')}</Text>
+                  </View>
+                )
               }
             />
           )}
@@ -2869,6 +3060,14 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   callButtons: { flexDirection: 'row', gap: 4 },
   actionBtn: { width: 38, height: 38, borderRadius: 19, justifyContent: 'center', alignItems: 'center' },
   actionBtnDisabled: { opacity: 0.4 },
+  messageSearchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 12, marginTop: 8, paddingHorizontal: 12, minHeight: 42, borderRadius: 14, backgroundColor: '#F4F7FF', borderWidth: 1, borderColor: '#D9E5FF' },
+  messageSearchInput: { flex: 1, minWidth: 0, paddingVertical: 8, color: '#1E293B', fontSize: 14 },
+  messageSearchCount: { color: '#64748B', fontSize: 11, fontWeight: '600' },
+  messageSearchClose: { padding: 2 },
+  searchEmptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 56 },
+  searchEmptyIcon: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DBEAFE', marginBottom: 12 },
+  searchEmptyTitle: { fontSize: 15, fontWeight: '700', color: '#1E293B', marginBottom: 4 },
+  searchEmptyText: { fontSize: 13, color: '#64748B', textAlign: 'center' },
   errorBanner: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FEF2F2', paddingHorizontal: 16, paddingVertical: 10, marginHorizontal: 16, marginTop: 12, marginBottom: 4, borderRadius: 12, gap: 8 },
   errorIcon: { fontSize: 16, marginRight: 6 },
   errorText: { flex: 1, color: '#DC2626', fontSize: 12, fontWeight: '500' },
@@ -2959,7 +3158,7 @@ const makeResponsiveScreenStyles = (screenWidth) => StyleSheet.create({
   emptyMessagesIconCircle: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DBEAFE', borderWidth: 1, borderColor: '#BFDBFE', marginBottom: 16 },
   emptyMessagesText: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginBottom: 6, textAlign: 'center' },
   emptyMessagesSubtext: { fontSize: 13, lineHeight: 19, color: '#64748B', textAlign: 'center' },
-  typingContainer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginBottom: 4, marginLeft: 38, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FFFFFF', alignSelf: 'flex-start', borderRadius: 18, borderBottomLeftRadius: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3, elevation: 1 },
+  typingContainer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginBottom: 4, marginLeft: 4, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FFFFFF', alignSelf: 'flex-start', borderRadius: 18, borderBottomLeftRadius: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3, elevation: 1 },
   typingDots: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   typingDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB', opacity: 0.6 },
   typingDotDelay1: { opacity: 0.4 },

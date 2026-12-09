@@ -19,7 +19,10 @@ import socketService from '../../../../../../services/socketService';
 import useLanguageRender from '../../../../../../hooks/useLanguageRender';
 import { respondToChatRequest } from '../../../../../../utils/chatRequestActions';
 import { blockNoticeKind } from '../../../../../../utils/chatSafety';
-import { isOrdinaryChatMessageNotification } from '../../../../../../utils/bellNotifications';
+import {
+  isBlockStatusNotification,
+  isOrdinaryChatMessageNotification,
+} from '../../../../../../utils/bellNotifications';
 
 // Counselor-side palette (blue).
 const C = {
@@ -166,7 +169,10 @@ const CounselorNotifications = ({ onClose, onChanged, onOpenChat, onAction }) =>
         // notification for the consultant to read.
         setNotifications(
           list
-            .filter((notification) => !isOrdinaryChatMessageNotification(notification))
+            .filter((notification) => (
+              !isOrdinaryChatMessageNotification(notification) &&
+              !isBlockStatusNotification(notification)
+            ))
             .map(normalizeNotification)
             .filter((n) => !blockNoticeKind(n.body))
         );

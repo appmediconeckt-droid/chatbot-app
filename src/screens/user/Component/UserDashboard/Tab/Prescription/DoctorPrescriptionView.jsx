@@ -87,7 +87,7 @@ const prescriptionText = rx => {
     `Patient: ${data.patient}`,
     `Age / Gender: ${[data.age && `${data.age} years`, data.gender].filter(Boolean).join(' / ')}`,
     `Contact No.: ${data.phone || '—'}`,
-    `Weight: ${data.weight || '—'}`,
+    data.weight && String(data.weight).trim() !== '—' && `Weight: ${data.weight}`,
     `Consultation for: ${data.issue}`,
     `Diagnosis: ${data.diagnosis}`,
     'Medicines:',
@@ -115,18 +115,17 @@ function PrescriptionContent({ rx: group, onClose }) {
   const scrollRef = useRef(null);
   const visits = group.visits?.length ? group.visits : [group];
   const [visitIndex, setVisitIndex] = useState(0);
-  // A psychiatrist's record may lack the patient's age / gender / contact:
-  // they come from the patient's own profile (page, PDF, print and share).
-  const fromPsychiatrist = group.kind === 'psychiatrist';
+  // The appointment payload may not include the patient's profile weight (or
+  // other patient details), so use the signed-in patient's profile as a
+  // fallback for every prescription type, including doctor prescriptions.
   const [ownProfile, setOwnProfile] = useState(null);
   useEffect(() => {
-    if (!fromPsychiatrist) return undefined;
     let active = true;
     loadOwnProfileDetails().then(details => { if (active) setOwnProfile(details || {}); });
     return () => { active = false; };
-  }, [fromPsychiatrist]);
+  }, []);
   const visit = visits[visitIndex] || visits[0];
-  const rx = fromPsychiatrist && ownProfile ? { ...visit, patientProfile: ownProfile } : visit;
+  const rx = ownProfile ? { ...visit, patientProfile: ownProfile } : visit;
   const selectVisit = index => {
     setVisitIndex(index);
     scrollRef.current?.scrollTo({ y: 0, animated: true });

@@ -70,8 +70,13 @@ export default function VitalsForm({ initialVitals, onSubmit, onInputFocus, onBu
 
   const save = async () => {
     if (saving.current) return;
-    if (!VITAL_DISPLAY_FIELDS.some(([key]) => String(draft[key] ?? '').trim())) {
+    const hasRecordedVital = VITAL_DISPLAY_FIELDS.some(([key]) => String(draft[key] ?? '').trim());
+    if (!hasRecordedVital) {
       setError('Enter at least one measured vital or the blood group.');
+      return;
+    }
+    if (!String(draft.weight ?? '').trim()) {
+      setError('Weight is required when recording vitals.');
       return;
     }
     saving.current = true;

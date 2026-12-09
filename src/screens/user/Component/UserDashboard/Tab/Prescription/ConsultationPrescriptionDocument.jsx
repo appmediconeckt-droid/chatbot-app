@@ -111,12 +111,16 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
   const showIdentity = consultant && typeof data.identityVerified === 'boolean';
   // A consultant page lists only what was recorded (two cells a row); the
   // doctor page keeps every row, with "-" for anything missing.
+  const doctorPatientRows = [
+    [['Patient name', data.patient], ['Date', data.date]],
+    [['Age / Gender', ageGender], ['Contact No.', data.phone]],
+    ...(has(weight) ? [[['Weight', weight]]] : []),
+  ];
   const patientRows = consultant
     ? pairs([['Patient name', data.patient], ['Date', data.date], ['Age / Gender', ageGender],
-      ['Contact No.', data.phone], ['Weight', weight], ['OPD / Token No.', data.opd],
-      ['Prescription No.', data.prescriptionId]].filter(([, value]) => has(value) && value !== '—'))
-    : [[['Patient name', data.patient], ['Date', data.date]], [['Age / Gender', ageGender], ['OPD / Token No.', data.opd]],
-      [['Weight', weight], ['Prescription No.', data.prescriptionId]], [['Contact No.', data.phone]]];
+      ['Contact No.', data.phone], ['Weight', weight],
+      ].filter(([, value]) => has(value) && value !== '—'))
+    : doctorPatientRows;
   const issue = recorded(data.issue);
   const diagnosis = recorded(data.diagnosis);
   const clinicalCells = consultant
@@ -336,14 +340,54 @@ export default function ConsultationPrescriptionDocument({ data, bleed = 0 }) {
 function PatientRow({ s, cells, first, stacked }) {
   return (
     <View style={[s.patientRow, first && s.patientRowFirst, !first && s.patientRowRule]}>
-      {cells.map(([label, value], index) => (
-        <View key={label} style={[s.patientCell, stacked && s.patientCellStacked, index > 0 && s.patientCellRule]}>
+      {cells.map(([label, value], index) => {
+        const sideBySide = !stacked && cells.length === 2;
+        const contactPair = sideBySide && cells.some(([cellLabel]) => cellLabel === 'Contact No.');
+        const isContact = label === 'Contact No.';
+        const isPrescription = label === 'Prescription No.';
+        return (
+        <View key={label} style={[
+          s.patientCell,
+          stacked && s.patientCellStacked,
+          index > 0 && s.patientCellRule,
+          sideBySide && isContact && s.patientContactCell,
+          sideBySide && isPrescription && s.patientPrescriptionCell,
+          contactPair && s.patientContactPairCell,
+          contactPair && isPrescription && s.patientPrescriptionPairCell,
+        ]}>
           {/* Side-by-side labels sit in a 64dp column: on a 360dp phone one
               line cut them to "Patient na…" / "Prescriptio…", so they wrap. */}
-          <Text style={[s.patientLabel, stacked && s.patientLabelStacked]} numberOfLines={stacked ? 1 : 2}>{label}</Text>
-          <Text translate={false} style={[s.patientValue, first && index === 0 && s.patientValueStrong]}>{has(value) ? value : '-'}</Text>
+          {contactPair && isPrescription ? (
+            <View style={s.prescriptionPairContent}>
+              <View style={s.prescriptionPairLine}>
+                <Text style={s.prescriptionPairLabel} numberOfLines={1}>Prescription</Text>
+                <Text translate={false} style={s.prescriptionPairNumber} numberOfLines={1}>
+                  {has(value) ? value : '-'}
+                </Text>
+              </View>
+              <Text style={s.prescriptionPairSuffix}>No.</Text>
+            </View>
+          ) : (
+            <>
+              <Text
+                style={[s.patientLabel, stacked && s.patientLabelStacked, contactPair && s.patientContactPairLabel, label === 'Prescription No.' && s.patientPrescriptionLabel]}
+                numberOfLines={stacked || label === 'Prescription No.' ? 1 : 2}
+              >
+                {label}
+              </Text>
+              <Text
+                translate={false}
+                numberOfLines={label === 'Contact No.' ? 1 : undefined}
+                ellipsizeMode={label === 'Contact No.' ? 'tail' : undefined}
+                style={[s.patientValue, label === 'Contact No.' && s.patientPhoneValue, contactPair && s.patientContactPairValue, first && index === 0 && s.patientValueStrong]}
+              >
+                {has(value) ? value : '-'}
+              </Text>
+            </>
+          )}
         </View>
-      ))}
+        );
+      })}
     </View>
   );
 }
@@ -395,11 +439,25 @@ const makeStyles = (p) => StyleSheet.create({
   patientRowFirst: { backgroundColor: p.soft },
   patientRowRule: { borderTopWidth: 1, borderTopColor: RULE },
   patientCell: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 6, paddingVertical: 6, paddingHorizontal: 8 },
+  patientContactCell: { flex: 1 },
+  patientPrescriptionCell: { flex: 1 },
+  patientContactPairCell: { flexDirection: 'row', gap: 4, paddingHorizontal: 6 },
+  patientPrescriptionPairCell: { flexDirection: 'column', gap: 1, paddingHorizontal: 8 },
   patientCellRule: { borderLeftWidth: 1, borderLeftColor: RULE },
   patientLabel: { width: 64, fontSize: 11, lineHeight: 15, color: MUTED },
+  patientContactPairLabel: { width: 58 },
+  patientPrescriptionLabel: { width: '100%', fontSize: 11, alignSelf: 'stretch' },
+  prescriptionPairContent: { alignSelf: 'stretch', gap: 1 },
+  prescriptionPairLine: { flexDirection: 'row', alignItems: 'baseline', gap: 4, minWidth: 0 },
+  prescriptionPairLabel: { flexShrink: 0, fontSize: 11, lineHeight: 15, color: MUTED },
+  prescriptionPairNumber: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 15, fontWeight: '600', color: p.ink },
+  prescriptionPairSuffix: { fontSize: 11, lineHeight: 15, color: MUTED },
   patientCellStacked: { flexDirection: 'column', gap: 1 },
   patientLabelStacked: { width: 'auto', fontSize: 10, lineHeight: 13 },
   patientValue: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 15, fontWeight: '600', color: p.ink },
+  patientPhoneValue: { fontSize: 11, letterSpacing: 0 },
+  patientContactPairValue: { flex: 1, minWidth: 0 },
+  patientPrescriptionPairValue: { flex: 0, minWidth: 0, alignSelf: 'stretch' },
   patientValueStrong: { fontWeight: '700' },
 
   title: {
