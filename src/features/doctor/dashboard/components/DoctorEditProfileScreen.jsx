@@ -272,6 +272,7 @@ export default function DoctorEditProfileScreen({ profile, onBack, onSaved }) {
             label="Languages"
             items={form.languages}
             onChange={(languages) => setForm((prev) => ({ ...prev, languages }))}
+            style={s.languagesEditor}
           />
           <View style={s.field}>
             <Text style={s.fieldLabel}>Consultation Mode</Text>
@@ -503,6 +504,7 @@ const s = createDoctorStyles({
   summaryInput: { minHeight: 90, borderWidth: 1, borderColor: '#D5DAE3', borderRadius: 10, padding: 12, fontSize: 13.5, lineHeight: 19, color: '#17243A', textAlignVertical: 'top' },
 
   subLabel: { fontSize: 12.5, fontWeight: '700', color: '#344054', marginBottom: 8 },
+  languagesEditor: { marginBottom: 24 },
   chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: '#B7ECE7', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: '#F0FDFA' },
   chipText: { fontSize: 11.5, fontWeight: '700', color: '#0D9488' },
