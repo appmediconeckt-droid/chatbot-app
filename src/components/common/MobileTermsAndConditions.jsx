@@ -30,8 +30,8 @@ const TERMS_SECTIONS = [
     title: 'Services and feature availability',
     paragraphs: [
       'Humaeli provides access to the features shown in the applicable app version, which may include consultant discovery, appointments, text conversations, profile information, selected file sharing and an in-app notification inbox.',
-      'Features vary by platform, release and service availability. The current iOS release supports text-based interactions and does not offer audio/video calls, QR scanning, GPS updates, push delivery or biometric App Lock. It can let you select individual photos or documents using system selection tools. Features available on Android may differ from the iOS release; the features shown in your installed version determine what is available.',
-      'Do not assume that a feature advertised for the website or another Humaeli service is available in your mobile release. AI functionality on other clients is outside the current iOS release and requires its own applicable disclosures and permissions. These Terms do not authorize undisclosed AI processing of your conversations.',
+      'Features vary by platform, release and service availability. Your installed Humaeli release determines which features are available, and may include text conversations, audio/video calls, QR scanning, location, push notifications, biometric App Lock, selected file or document sharing, AI chat and wallet or payment flows. A feature shown on another platform or release may not be available in yours.',
+      'Do not assume that a feature advertised for the website or another Humaeli service is available in your mobile release. AI functionality is available only where it is shown and enabled in the installed release, with its applicable disclosures and permissions. These Terms do not authorize undisclosed AI processing of your conversations.',
       'We do not guarantee continuous availability, an immediate consultant response, a particular appointment slot, or a specific wellness outcome. We will take reasonable care in providing the service. Material service changes should be communicated where appropriate, and any rights you have under applicable law remain unaffected.',
     ],
   },
@@ -53,7 +53,7 @@ const TERMS_SECTIONS = [
   {
     title: 'Appointments, fees and cancellations',
     paragraphs: [
-      'In the current mobile service, appointment booking is free and ordinary user chat is free. The current iOS release has no wallet, earnings screen, payment gateway, withdrawal facility or payment step. Booking does not create a charge or an entitlement to earnings.',
+      'In the current mobile service, appointment booking and ordinary user chat are free unless the app clearly shows a paid service before you confirm it. Where wallet, earnings, payment or withdrawal features are enabled, the app displays the applicable amount, status and terms. Booking does not create a charge or an entitlement to earnings by itself.',
       'Any test or demonstration balances or transactions shown outside these public mobile workflows have no monetary value and cannot be withdrawn or redeemed. Historical records do not establish that a payment service is currently available.',
       'Confirm the appointment details shown in the app and use available controls to cancel, reject or update an appointment when your plans change. An appointment request is not confirmation of acceptance until the app indicates the applicable status. Contact support if a status appears incorrect.',
       'These Terms do not introduce a cancellation fee or subscription. Any future paid service must present its price, applicable payment terms and required acceptance before a charge is incurred, and must comply with the relevant app-store rules and applicable law. We do not obtain authorization to charge you merely through acceptance of these Terms.',
@@ -93,7 +93,7 @@ const TERMS_SECTIONS = [
   {
     title: 'Privacy and security',
     paragraphs: [
-      'Read the Humaeli mobile Privacy Policy separately from these Terms. The currently published iOS-specific policy is available at https://chatbot-backend-production-82fb.up.railway.app/privacy/ios. The Privacy Policy explains the personal information, health-related information, conversations and selected files processed to provide the service and the relevant provider and retention practices.',
+      'Read the Humaeli mobile Privacy Policy separately from these Terms. The currently published mobile policy is available at https://chatbot-backend-production-82fb.up.railway.app/privacy/ios. The Privacy Policy explains the personal information, health-related information, conversations and selected files processed to provide the service and the relevant provider and retention practices.',
       'The absence of camera, microphone, location or notification permission prompts does not mean that the app collects no personal data. App-store privacy disclosures must remain accurate for the actual release and its SDKs.',
       'Use of HTTPS and secure account-token storage does not mean that stored conversations are end-to-end encrypted. No internet service can promise absolute security. Report suspected security or privacy issues to support@humaeli.com. Withdrawing a device permission or uninstalling the app does not itself delete your account or existing server records.',
     ],

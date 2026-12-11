@@ -42,9 +42,14 @@ const TYPE_META = {
   urgent: { label: 'Urgent', fg: '#BE123C', bg: '#FFE4E6' },
   consultation: { label: 'Consultation', fg: '#6D28D9', bg: '#EDE9FE' },
 };
+const VISIT_META = {
+  online: { label: 'Online', fg: '#0F766E', bg: '#CCFBF1', icon: 'globe' },
+  clinic: { label: 'Clinic', fg: '#C2410C', bg: '#FFEDD5', icon: 'home' },
+};
 const STATUS_LABEL = Object.fromEntries(Object.entries(STATUS_META).map(([key, meta]) => [key, meta.label]));
 const STATUS_FILTERS = [['all', 'All'], ...Object.entries(STATUS_META).map(([key, meta]) => [key, meta.label])];
 const TYPE_FILTERS = [['all', 'All Types'], ['routine', 'Routine'], ['urgent', 'Urgent'], ['consultation', 'Consultation']];
+const VISIT_FILTERS = [['all', 'All Visits'], ['online', 'Online'], ['clinic', 'Clinic']];
 
 const getInitials = (name = '') => name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '??';
 
@@ -69,6 +74,7 @@ const toCard = (fu) => {
     time: formatTime(fu.followUpTime),
     notes: fu.notes && fu.notes !== 'N/A' ? fu.notes : '',
     typeMeta: TYPE_META[fu.followUpType] || TYPE_META.routine,
+    visitMeta: VISIT_META[fu.visitType] || VISIT_META.online,
     statusMeta: STATUS_META[fu.followUpStatus] || { ...STATUS_META.pending, label: fu.followUpStatus || 'Pending' },
     clinicName: fu.clinicName || '',
     completed: fu.followUpStatus === 'completed',
@@ -85,9 +91,10 @@ export default function FollowUpsScreen({ onBack }) {
   const [clinics, setClinics] = useState([]);
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterType, setFilterType] = useState('all');
+  const [filterVisit, setFilterVisit] = useState('all');
   const [filterClinic, setFilterClinic] = useState('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  // Which filter dropdown sheet is open: 'status' | 'type' | null.
+  // Which filter dropdown sheet is open: 'status' | 'type' | 'visit' | 'clinic' | null.
   const [openFilter, setOpenFilter] = useState(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -202,6 +209,7 @@ export default function FollowUpsScreen({ onBack }) {
   const visible = followUps.filter((x) => {
     if (filterStatus !== 'all' && x.followUpStatus !== filterStatus) return false;
     if (filterType !== 'all' && x.followUpType !== filterType) return false;
+    if (filterVisit !== 'all' && x.visitType !== filterVisit) return false;
     if (filterClinic !== 'all' && x.clinicName !== filterClinic) return false;
     if (term && !(x.name.toLowerCase().includes(term) || String(x.phone).includes(term) || String(x.doctor).toLowerCase().includes(term))) return false;
     return true;
@@ -214,12 +222,13 @@ export default function FollowUpsScreen({ onBack }) {
 
   const statusCount = (value) => (value === 'all' ? followUps.length : followUps.filter((x) => x.followUpStatus === value).length);
   const missedCount = followUps.filter((x) => x.followUpStatus === 'missed').length;
-  const hasActiveFilters = Boolean(query.trim()) || filterStatus !== 'all' || filterType !== 'all' || filterClinic !== 'all';
-  const activeFilterCount = [filterStatus !== 'all', filterType !== 'all', filterClinic !== 'all'].filter(Boolean).length;
+  const hasActiveFilters = Boolean(query.trim()) || filterStatus !== 'all' || filterType !== 'all' || filterVisit !== 'all' || filterClinic !== 'all';
+  const activeFilterCount = [filterStatus !== 'all', filterType !== 'all', filterVisit !== 'all', filterClinic !== 'all'].filter(Boolean).length;
   const clearFilters = () => {
     setQuery('');
     setFilterStatus('all');
     setFilterType('all');
+    setFilterVisit('all');
     setFilterClinic('all');
     setOpenFilter(null);
   };
@@ -316,6 +325,13 @@ export default function FollowUpsScreen({ onBack }) {
             dotColor={TYPE_META[filterType]?.fg}
             active={filterType !== 'all'}
             onPress={() => setOpenFilter('type')}
+          />
+          <FilterDropdown
+            label="Visit"
+            value={VISIT_FILTERS.find(([value]) => value === filterVisit)?.[1] || 'All Visits'}
+            dotColor={VISIT_META[filterVisit]?.fg}
+            active={filterVisit !== 'all'}
+            onPress={() => setOpenFilter('visit')}
           />
           <FilterDropdown
             label="Clinic"
@@ -435,16 +451,25 @@ export default function FollowUpsScreen({ onBack }) {
         <Pressable style={s.sheetOverlay} onPress={() => setOpenFilter(null)}>
           <View style={[s.sheet, { paddingBottom: 28 + insets.bottom }]}>
             <View style={s.sheetHandle} />
-            <Text style={s.sheetTitle}>{openFilter === 'type' ? 'Follow-up type' : openFilter === 'clinic' ? 'Clinic' : 'Follow-up status'}</Text>
-            {(openFilter === 'type' ? TYPE_FILTERS : openFilter === 'clinic' ? clinicFilters : STATUS_FILTERS).map(([value, label]) => {
-              const selected = openFilter === 'type' ? filterType === value : openFilter === 'clinic' ? filterClinic === value : filterStatus === value;
-              const dot = openFilter === 'type' ? TYPE_META[value]?.fg : openFilter === 'clinic' ? '#0D9488' : STATUS_META[value]?.strip;
+            <Text style={s.sheetTitle}>{openFilter === 'type' ? 'Follow-up type' : openFilter === 'visit' ? 'Visit type' : openFilter === 'clinic' ? 'Clinic' : 'Follow-up status'}</Text>
+            {(openFilter === 'type' ? TYPE_FILTERS : openFilter === 'visit' ? VISIT_FILTERS : openFilter === 'clinic' ? clinicFilters : STATUS_FILTERS).map(([value, label]) => {
+              const selected = openFilter === 'type'
+                ? filterType === value
+                : openFilter === 'visit'
+                  ? filterVisit === value
+                  : openFilter === 'clinic' ? filterClinic === value : filterStatus === value;
+              const dot = openFilter === 'type'
+                ? TYPE_META[value]?.fg
+                : openFilter === 'visit'
+                  ? VISIT_META[value]?.fg
+                  : openFilter === 'clinic' ? '#0D9488' : STATUS_META[value]?.strip;
               return (
                 <Pressable
                   key={value}
                   style={({ pressed }) => [s.sheetOption, pressed && s.pressed]}
                   onPress={() => {
                     if (openFilter === 'type') setFilterType(value);
+                    else if (openFilter === 'visit') setFilterVisit(value);
                     else if (openFilter === 'clinic') setFilterClinic(value);
                     else setFilterStatus(value);
                     setOpenFilter(null);
@@ -492,7 +517,7 @@ function HeroStat({ label, value }) {
 }
 
 function PatientCard({ card, onPress, onMore, onEdit }) {
-  const { statusMeta, typeMeta } = card;
+  const { statusMeta, typeMeta, visitMeta } = card;
   const interactive = card.canEdit;
   return (
     <Pressable disabled={!interactive} onPress={interactive ? onPress : undefined} style={({ pressed }) => [s.card, pressed && s.pressed]}>
@@ -526,6 +551,10 @@ function PatientCard({ card, onPress, onMore, onEdit }) {
           )}
           <View style={[s.chip, { backgroundColor: typeMeta.bg }]}>
             <Text style={[s.chipText, { color: typeMeta.fg }]}>{typeMeta.label}</Text>
+          </View>
+          <View style={[s.visitBadge, { backgroundColor: visitMeta.bg }]} accessibilityLabel={`Visit type: ${visitMeta.label}`}>
+            <AppIcon name={visitMeta.icon} size={12} color={visitMeta.fg} strokeWidth={2.1} />
+            <Text style={[s.visitBadgeText, { color: visitMeta.fg }]}>{visitMeta.label}</Text>
           </View>
           {!!card.clinicName && (
             <View style={s.clinicBadge} accessibilityLabel={`Clinic: ${card.clinicName}`}>
@@ -652,6 +681,8 @@ const s = createDoctorStyles({
   chipTextToday: { color: '#FFF' },
   clinicBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%', backgroundColor: '#E6FBF8', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 },
   clinicBadgeText: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: '#0F766E' },
+  visitBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 },
+  visitBadgeText: { fontSize: 12, fontWeight: '800' },
   notes: { fontSize: 12.5, lineHeight: 18, color: '#475467', marginTop: 10 },
   cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF3F2' },
   statusPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },

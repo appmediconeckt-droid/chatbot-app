@@ -435,8 +435,7 @@ const GlobalIncomingCallController = ({ exitOnDismiss = false }) => {
     if (showIncoming || isVideoOpen || isVoiceOpen) return;
     if (!claimIncomingCallPresentation(intent.callId)) return;
 
-    // Present immediately from the push payload. Waiting for pending/details
-    // APIs here used to consume most of the short ringing window on cold start.
+
     const immediateCall = {
       ...emptyIncomingCall,
       ...intent,

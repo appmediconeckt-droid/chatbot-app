@@ -7,7 +7,8 @@ export const APP_VERSION_CODE = packageJson.versionCode;
 export const LAST_UPDATED = 'October 2026';
 // One label for every role's Help / Settings / Privacy footer.
 export const APP_VERSION_LABEL = `${APP_DISPLAY_NAME} · Version ${APP_VERSION}`;
-export const PLAY_STORE_ID = 'com.mindcrawller.humaeli';
+export const ANDROID_APPLICATION_ID = 'com.mindcrawller.humaeli';
+export const PLAY_STORE_ID = ANDROID_APPLICATION_ID;
 export const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${PLAY_STORE_ID}`;
 
 // The real Play Store "is there an update" check (Play Core) can only ever

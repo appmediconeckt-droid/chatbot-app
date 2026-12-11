@@ -115,6 +115,7 @@ const normalizeClinic = (clinic, index = 0) => {
   const location = typeof clinic.location === 'string' ? clinic.location : '';
   const address = pickFirst(location, clinic.address, clinic.clinic_address, FALLBACK.address);
   const specialties = toList(pickFirst(clinic.specialties, clinic.key_specialties, clinic.departments, clinic.services));
+  const logo = getAssetUrl(pickFirst(clinic.clinic_logo, clinic.clinicLogo, clinic.logo));
   return {
     raw: clinic,
     id: pickFirst(clinic.id, clinic.clinic_id, clinic._id, index),
@@ -128,6 +129,7 @@ const normalizeClinic = (clinic, index = 0) => {
     email: pickFirst(clinic.email, clinic.clinic_email, ''),
     website: pickFirst(clinic.website, clinic.web_url, ''),
     image: photos[0] || DEFAULT_CLINIC_IMAGE,
+    logo,
     mapUrl: buildMapUrl(clinic, address),
     about: pickFirst(clinic.about, clinic.description, clinic.about_hospital, FALLBACK.about),
     mission: pickFirst(clinic.mission, clinic.our_mission, FALLBACK.mission),
@@ -325,7 +327,7 @@ export default function ClinicPageScreen({ onBack }) {
   const hasRating = clinic.stats.ratingCount > 0 && clinic.stats.rating > 0;
   const ratingText = clinic.stats.rating.toFixed(1);
   const ratingSummary = hasRating
-    ? `${ratingText} (${clinic.stats.ratingCount} ${clinic.stats.ratingCount === 1 ? 'rating' : 'ratings'})`
+    ? ratingText
     : 'No ratings yet';
 
   const stats = [
@@ -421,6 +423,7 @@ export default function ClinicPageScreen({ onBack }) {
       openingTime: savedClinic.openingTime,
       closingTime: savedClinic.closingTime,
       photoUrl: clinic.image !== DEFAULT_CLINIC_IMAGE ? clinic.image : '',
+      logoUrl: clinic.logo || '',
       fee: clinicFeeOf(clinic.raw),
     });
   };
@@ -621,7 +624,7 @@ export default function ClinicPageScreen({ onBack }) {
                   <View style={s.metaRow}>
                     {!!doctor.experience && <MetaBadge icon="briefcase-outline" text={doctor.experience} tone={TONES.blue} />}
                     {doctor.rating > 0 && (
-                      <MetaBadge icon="star" text={`${doctor.rating.toFixed(1)}${doctor.ratingCount ? ` (${doctor.ratingCount})` : ''}`} tone={TONES.amber} />
+                      <MetaBadge icon="star" text={doctor.rating.toFixed(1)} tone={TONES.amber} />
                     )}
                   </View>
                 </View>
@@ -692,7 +695,7 @@ export default function ClinicPageScreen({ onBack }) {
                     })}
                   </View>
                   <Text translate={false} style={s.muted}>
-                    Average from {clinic.stats.ratingCount} patient {clinic.stats.ratingCount === 1 ? 'rating' : 'ratings'}
+                    Average rating
                   </Text>
                 </View>
               </View>
@@ -818,7 +821,7 @@ function DoctorDetailSheet({ doctor, clinicName, onClose }) {
                   icon="star"
                   tone={TONES.amber}
                   value={doctor.rating > 0 ? doctor.rating.toFixed(1) : '—'}
-                  label={doctor.rating > 0 && doctor.ratingCount ? `${doctor.ratingCount} ratings` : 'Rating'}
+                  label="Rating"
                 />
                 <View style={s.sheetStatDivider} />
                 <SheetStat icon="layers-outline" tone={TONES.indigo} value={String(doctor.specialties.length || '—')} label="Specialties" />

@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
-
 const CallContext = createContext({
   isCallOpen: false,
   activeMode: null,

@@ -56,7 +56,23 @@ export const normalizeClinic = (clinic, index = 0) => ({
   name: pickFirst(clinic.clinic_name, clinic.clinicName, clinic.hospital_name, clinic.hospitalName, clinic.name, 'Unnamed Clinic'),
   location: pickFirst(clinic.location, clinic.address, clinic.clinic_address, clinic.hospital_address, 'Address not available'),
   phone: formatPhoneNumber(pickFirst(clinic.phone_number, clinic.phone, clinic.contact_number, ''), clinic.phoneCountryCode),
-  photo: pickFirst(clinic.clinic_photo?.url, clinic.clinic_photo, clinic.photo?.url, clinic.photo, clinic.image, clinic.logo, ''),
+  photo: pickFirst(clinic.clinic_photo?.url, clinic.clinic_photo, clinic.photo?.url, clinic.photo, clinic.image, ''),
+  logo: pickFirst(
+    clinic.clinic_logo?.url,
+    clinic.clinic_logo?.path,
+    clinic.clinic_logo,
+    clinic.clinicLogo?.url,
+    clinic.clinicLogo?.path,
+    clinic.clinicLogo,
+    clinic.clinic_logo_url,
+    clinic.clinicLogoUrl,
+    clinic.logo_url,
+    clinic.logoUrl,
+    clinic.logo?.url,
+    clinic.logo?.path,
+    clinic.logo,
+    '',
+  ),
   doctorId: pickFirst(clinic.doctor_id, clinic.doctorId, clinic.doctor?.id, clinic.doctor?._id, ''),
   fee: clinicFeeOf(clinic),
   openingTime: clinicTimeOf(clinic, 'opening'),
@@ -74,7 +90,10 @@ export const loadDoctorClinics = async (doctorId, role = 'doctor') => {
 // A clinic photo as an image URL: the server stores "/uploads/<file>".
 const apiOrigin = API_BASE_URL.replace(/\/api\/?$/, '');
 export const clinicPhotoUrl = (value) => {
-  const path = String(value || '').trim().replace(/\\/g, '/');
+  const source = value && typeof value === 'object'
+    ? pickFirst(value.url, value.path, value.secure_url, value.location, '')
+    : value;
+  const path = String(source || '').trim().replace(/\\/g, '/');
   if (!path) return '';
   if (/^(https?:|data:|file:|content:)/.test(path)) return path;
   return `${apiOrigin}/${path.replace(/^\/+/, '')}`;
@@ -92,7 +111,7 @@ const photoPart = (photo) => {
 // Saves the edited name / phone / address / fee and, when one was picked, the
 // new photo (the server keeps one clinic photo). `fee` '' clears the clinic's
 // own fee so it charges the profile fee again. Resolves to the updated clinic.
-export const updateClinic = async (clinicId, { name, phone, location, openingTime, closingTime, fee, photo }) => {
+export const updateClinic = async (clinicId, { name, phone, location, openingTime, closingTime, fee, photo, logo, removeLogo }) => {
   if (!clinicId) throw new Error('Clinic ID is required');
   const formData = new FormData();
   formData.append('clinic_name', name);
@@ -102,6 +121,8 @@ export const updateClinic = async (clinicId, { name, phone, location, openingTim
   formData.append('closing_time', closingTime || '');
   if (fee !== undefined) appendClinicFee(formData, fee);
   if (photo?.uri) formData.append('clinic_photo', photoPart(photo));
+  if (logo?.uri) formData.append('clinic_logo', photoPart(logo));
+  if (removeLogo) formData.append('remove_logo', 'true');
   const response = await axiosInstance.patch(`/api/clinics/${encodeURIComponent(String(clinicId))}`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     transformRequest: (data) => data,
@@ -109,6 +130,25 @@ export const updateClinic = async (clinicId, { name, phone, location, openingTim
   });
   const updated = response.data?.clinic || response.data?.data?.clinic || response.data?.data;
   return updated && typeof updated === 'object' ? normalizeClinic(updated) : null;
+};
+
+export const deleteClinicLogo = async (clinicId) => {
+  if (!clinicId) throw new Error('Clinic ID is required');
+  const id = encodeURIComponent(String(clinicId));
+  let response;
+  try {
+    // The clinic API exposes a dedicated logo route. This also prevents a
+    // logo delete from ever being interpreted as a full clinic delete.
+    response = await axiosInstance.delete(`/api/clinics/${id}/logo`);
+  } catch (err) {
+    // Keep compatibility with the older Railway deployment, which accepted
+    // the same operation through DELETE /api/clinics/:id?asset=logo.
+    const status = err?.response?.status;
+    if (status !== 404 && status !== 405) throw err;
+    response = await axiosInstance.delete(`/api/clinics/${id}`, { params: { asset: 'logo' } });
+  }
+  const deleted = response.data?.clinic || response.data?.data?.clinic || response.data?.data;
+  return deleted && typeof deleted === 'object' ? normalizeClinic(deleted) : null;
 };
 
 export const deleteDoctorClinic = async (clinicId) => {
@@ -125,7 +165,7 @@ const errorText = (err) => {
 // photo: { uri, type, fileName } from an image picker (optional).
 // Resolves to the new clinic (or null) with `photoSkipped: true` when the
 // server refused the photo and the clinic was saved without it.
-export const createClinic = async (doctorId, { name, phone, location, openingTime, closingTime, fee, photo }) => {
+export const createClinic = async (doctorId, { name, phone, location, openingTime, closingTime, fee, photo, logo }) => {
   const buildFormData = (withPhoto) => {
     const formData = new FormData();
     formData.append('doctor_id', String(doctorId));
@@ -136,6 +176,7 @@ export const createClinic = async (doctorId, { name, phone, location, openingTim
     formData.append('closing_time', closingTime || '');
     if (fee !== undefined && fee !== '') appendClinicFee(formData, fee);
     if (withPhoto && photo?.uri) formData.append('clinic_photo', photoPart(photo));
+    if (logo?.uri) formData.append('clinic_logo', photoPart(logo));
     return formData;
   };
   const post = (formData) => axiosInstance.post('/api/clinics', formData, {

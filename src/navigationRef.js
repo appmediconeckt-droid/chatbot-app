@@ -1,14 +1,9 @@
 import { createNavigationContainerRef, CommonActions } from '@react-navigation/native';
 
-/**
- * Navigation handle usable from outside React — the axios interceptor needs to
- * send the user to the login screen when the backend says the session is dead,
- * and it has no component to call navigation from.
- */
+
 export const navigationRef = createNavigationContainerRef();
 
-// Several requests usually fail at once when a session dies, and every one of
-// them tries to bounce the user out. Only the first should actually navigate.
+
 let resetting = false;
 let pendingLoginReset = false;
 

@@ -77,6 +77,7 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
   const [timePickerField, setTimePickerField] = useState(null);
   const [fee, setFee] = useState('');
   const [photos, setPhotos] = useState([]);
+  const [logo, setLogo] = useState(null);
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
   const [clinicsOpen, setClinicsOpen] = useState(false);
@@ -120,6 +121,25 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
     setPhotos(result.assets);
   };
 
+  const pickLogo = async () => {
+    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, quality: 0.9, maxWidth: 1200, maxHeight: 1200 });
+    if (result.didCancel || !result.assets?.length) return;
+    const asset = result.assets[0];
+    if (asset.type && !/image\/(jpe?g|png|webp)/i.test(asset.type)) {
+      setStatus('failed');
+      setMessage('Please choose a JPG, PNG or WebP logo.');
+      return;
+    }
+    if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) {
+      setStatus('failed');
+      setMessage('Logo is too large. Please choose one under 5 MB.');
+      return;
+    }
+    setLogo(asset);
+    setStatus('idle');
+    setMessage('');
+  };
+
   const reset = () => {
     setClinicName('');
     setPhone('');
@@ -129,6 +149,7 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
     setClosingTime('');
     setFee('');
     setPhotos([]);
+    setLogo(null);
   };
 
   const handleSave = async () => {
@@ -178,6 +199,15 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
           name: photo.fileName || `clinic-${Date.now()}-${index}.${ext}`,
         });
       });
+      if (logo?.uri) {
+        const type = logo.type || 'image/png';
+        const ext = (type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        formData.append('clinic_logo', {
+          uri: logo.uri,
+          type,
+          name: logo.fileName || `clinic-logo-${Date.now()}.${ext}`,
+        });
+      }
       return formData;
     };
     const post = (formData) =>
@@ -203,7 +233,7 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
         const savedCurrency = await saveDoctorFeeCurrency(feeState.user, feeCountry);
         setFeeState((prev) => ({ ...prev, country: feeCountry, currency, savedCurrency }));
       }
-      setMessage(photos.length ? 'Uploading clinic and photos...' : 'Creating clinic...');
+      setMessage(photos.length || logo ? 'Uploading clinic media...' : 'Creating clinic...');
       let uploadedCount = 0;
       let created = null;
       for (let i = 0; i < attempts.length; i += 1) {
@@ -227,11 +257,11 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
       const feeDropped = !!created && typeof created === 'object' && clinicFeeOf(created) !== Number(fee);
       setStatus('succeeded');
       setMessage([
-        uploadedCount === photos.length
-          ? 'Clinic created successfully.'
+          uploadedCount === photos.length
+            ? 'Clinic created successfully.'
           : uploadedCount > 0
             ? `Clinic created with ${uploadedCount} photo — the server accepts only one clinic photo.`
-            : 'Clinic created, but photos were not uploaded — the server did not accept the photo.',
+          : 'Clinic created, but photos were not uploaded — the server did not accept the photo.',
         feeDropped ? 'The server did not save the clinic fee. Fee support is needed on the backend.' : '',
       ].filter(Boolean).join(' '));
       showToast('Clinic created');
@@ -253,7 +283,10 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
     return (
       <EditClinicScreen
         clinic={editingClinic}
-        onBack={() => setEditingClinic(null)}
+        onBack={() => {
+          setEditingClinic(null);
+          refreshClinics();
+        }}
         onSaved={() => {
           setEditingClinic(null);
           refreshClinics();
@@ -308,13 +341,15 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
                 // the clinic photo) only; here each clinic can be edited.
                 clinics.map((clinic, index) => {
                   const photoUrl = clinicPhotoUrl(typeof clinic.photo === 'string' ? clinic.photo : '');
-                  const showPhoto = !!photoUrl && !failedThumbs[clinic.id];
+                  const logoUrl = clinicPhotoUrl(typeof clinic.logo === 'string' ? clinic.logo : '');
+                  const thumbUrl = logoUrl || photoUrl;
+                  const showPhoto = !!thumbUrl && !failedThumbs[clinic.id];
                   return (
                     <View key={clinic.id} style={[s.clinicItem, index === clinics.length - 1 && s.clinicRowLast]}>
                       <View style={s.clinicRow}>
                         {showPhoto ? (
                           <Image
-                            source={{ uri: photoUrl }}
+                            source={{ uri: thumbUrl }}
                             style={s.logoThumb}
                             onError={() => setFailedThumbs((prev) => ({ ...prev, [clinic.id]: true }))}
                           />
@@ -341,7 +376,8 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
                             location: clinic.location,
                             openingTime: clinic.openingTime,
                             closingTime: clinic.closingTime,
-                            photoUrl: showPhoto ? photoUrl : '',
+                            photoUrl,
+                            logoUrl,
                             fee: clinic.fee,
                           })}
                           style={({ pressed }) => [s.editBtn, pressed && s.editBtnPressed]}
@@ -397,6 +433,30 @@ export default function DoctorClinicSettingsScreen({ onBack }) {
                 <Image key={photo.uri} source={{ uri: photo.uri }} style={s.preview} />
               ))}
             </ScrollView>
+          )}
+          <Text style={[s.fieldLabel, s.logoLabel]}>Clinic Logo</Text>
+          <Pressable onPress={pickLogo} style={s.logoPicker} accessibilityRole="button" accessibilityLabel="Choose clinic logo">
+            {logo?.uri ? (
+              <Image source={{ uri: logo.uri }} style={s.logoPreview} resizeMode="contain" />
+            ) : (
+              <View style={s.logoEmpty}>
+                <AppIcon name="briefcase" size={24} color="#0D9488" strokeWidth={1.8} />
+                <Text style={s.uploadTitle}>Add clinic logo</Text>
+                <Text style={s.uploadHint}>Shown on the clinic QR card</Text>
+              </View>
+            )}
+            {!!logo?.uri && (
+              <View style={s.logoChangeBadge}>
+                <AppIcon name="pencil" size={13} color="#FFFFFF" strokeWidth={2.2} />
+                <Text style={s.photoBadgeText}>Change Logo</Text>
+              </View>
+            )}
+          </Pressable>
+          {!!logo?.uri && (
+            <Pressable onPress={() => setLogo(null)} style={s.removeLogoBtn} accessibilityRole="button">
+              <AppIcon name="trash" size={14} color="#B42318" strokeWidth={2} />
+              <Text style={s.removeLogoText}>Remove selected logo</Text>
+            </Pressable>
           )}
           {!!message && (
             <Text translate={false} style={[s.message, status === 'failed' && s.messageError, status === 'succeeded' && s.messageOk]}>{message}</Text>
@@ -526,6 +586,13 @@ const s = createDoctorStyles({
   uploadHint: { fontSize: 11.5, color: '#94A3B8' },
   previews: { gap: 8, paddingTop: 10 },
   preview: { width: 72, height: 72, borderRadius: 8 },
+  logoLabel: { marginTop: 8 },
+  logoPicker: { height: 150, borderRadius: 12, overflow: 'hidden', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CCEFEA', borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center' },
+  logoPreview: { width: '100%', height: '100%', padding: 12 },
+  logoEmpty: { alignItems: 'center', justifyContent: 'center', gap: 6 },
+  logoChangeBadge: { position: 'absolute', right: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(15, 23, 42, 0.78)', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 6 },
+  removeLogoBtn: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, paddingVertical: 3 },
+  removeLogoText: { fontSize: 12, fontWeight: '700', color: '#B42318' },
   message: { fontSize: 13, color: '#344054', marginTop: 12 },
   messageError: { color: '#DC2626' },
   messageOk: { color: '#16A36A' },

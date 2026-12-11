@@ -6,7 +6,7 @@
 //   PUT    /api/followups/:id
 //   DELETE /api/followups/:id  { doctor_id }
 import axiosInstance from '../../../../axiosConfig';
-import { formatLocalDateKey, getDoctorIdFromUser, getStoredDoctorUser, normalizeApiList, pickFirst } from './doctorAppointments';
+import { formatLocalDateKey, getAppointmentSource, getDoctorIdFromUser, getStoredDoctorUser, normalizeApiList, pickFirst } from './doctorAppointments';
 import { stripEmergencyTag } from '../../../../utils/emergencyTag';
 import { formatPhoneNumber } from '../../../../utils/countryCodes';
 import { normalizeBackendFollowUpStatus } from '../../../../services/followUps';
@@ -20,6 +20,48 @@ const getPatientId = (record) => {
 const getDoctorIdOf = (record) => {
   const doctor = getDoctor(record);
   return pickFirst(record?.doctor_id, record?.doctorId, doctor.id, doctor._id);
+};
+
+// Follow-ups can be linked to either an online appointment or a clinic/walk-in
+// visit. Keep one display value for the card badge and filter, even though the
+// backend has used several names for the source over time.
+const normalizeVisitType = (value) => {
+  const source = String(value || '').toLowerCase().replace(/[_\s]+/g, '-');
+  if (source.includes('walk') || source.includes('clinic') || source === 'qr') return 'clinic';
+  if (source.includes('online') || source.includes('video') || source.includes('tele')) return 'online';
+  return '';
+};
+
+const getFollowUpVisitType = (followUp, matched) => {
+  const appointment = followUp?.appointment || followUp?.appointment_details || followUp?.appointmentDetails || {};
+  const explicit = [
+    followUp?.appointmentSource,
+    followUp?.appointment_source,
+    followUp?.bookingSource,
+    followUp?.booking_source,
+    followUp?.source,
+    followUp?.appointmentType,
+    followUp?.appointment_type,
+    appointment.appointmentSource,
+    appointment.appointment_source,
+    appointment.bookingSource,
+    appointment.booking_source,
+    appointment.source,
+    appointment.appointmentType,
+    appointment.appointment_type,
+  ].map(normalizeVisitType).find(Boolean);
+  if (explicit) return explicit;
+  if (followUp?.walkinId || followUp?.walkin_id || followUp?.follow_up_walkin_id) return 'clinic';
+  if (matched?.appointmentSource === 'walkin' || matched?.walkinId) return 'clinic';
+  if (matched?.appointmentSource === 'online') return 'online';
+  const modeType = normalizeVisitType(pickFirst(
+    followUp?.consultationMode,
+    followUp?.consultation_mode,
+    appointment.consultationMode,
+    appointment.consultation_mode,
+  ));
+  if (modeType) return modeType;
+  return getAppointmentSource(followUp) === 'walkin' ? 'clinic' : 'online';
 };
 
 const clinicDetails = (record = {}, clinicDirectory = {}, fallback = {}) => {
@@ -98,6 +140,7 @@ const buildAppointmentPatients = (appointments) => {
       phone: formatPhoneNumber(pickFirst(appointment.phone_number, appointment.phoneNumber, appointment.phone, appointment.patient_phone, patient.phoneNumber, patient.phone_number, patient.phone, patient.mobile, patient.patient_phone, 'N/A'), appointment.phoneCountryCode || patient.phoneCountryCode),
       lastVisit: appointmentDate,
       issue: pickFirst(stripEmergencyTag(appointment.symptoms), appointment.health_issue, appointment.problem, appointment.reason, appointment.notes, 'N/A'),
+      appointmentSource: getAppointmentSource(appointment),
       ...clinicDetails(appointment),
     };
     const existing = map.get(String(patientId));
@@ -146,6 +189,7 @@ export const normalizeFollowUp = (followUp, index, appointmentPatients = [], doc
     followUpTime: pickFirst(followUp.followup_time, followUp.follow_up_time, followUp.followUpTime, followUp.time, ''),
     followUpStatus: isPastOpenFollowUp ? 'missed' : normalizedStatus,
     followUpType: normalizeFollowUpType(pickFirst(followUp.follow_up_type, followUp.type, followUp.followup_type, followUp.followUpType)),
+    visitType: getFollowUpVisitType(followUp, matched),
     notes: pickFirst(followUp.notes, followUp.reason, followUp.description, matched?.issue, 'N/A'),
     doctor: pickFirst(followUp.doctor_name, doctor.name, doctor.full_name, doctorName),
     ...clinic,

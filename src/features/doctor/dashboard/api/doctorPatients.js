@@ -159,6 +159,26 @@ const getMedicineDuration = (a, medicines) => {
 
 const text = (value) => (value === undefined || value === null ? '' : String(value).trim());
 
+const visitTypeOf = (raw, appointment) => {
+  const source = String(pickFirst(
+    raw?.__appointmentSource,
+    raw?.appointmentSource,
+    raw?.appointment_source,
+    appointment?.__appointmentSource,
+    appointment?.appointmentSource,
+    appointment?.appointment_source,
+    appointment?.booking_source,
+    appointment?.bookingSource,
+    appointment?.source,
+    '',
+  )).toLowerCase();
+  const hasWalkInId = Boolean(
+    raw?.walkin_appointment_id || raw?.walkinAppointmentId || raw?.walkin_id || raw?.walkinId
+    || appointment?.walkin_appointment_id || appointment?.walkinAppointmentId || appointment?.walkin_id || appointment?.walkinId,
+  );
+  return source.includes('walk') || source === 'qr' || hasWalkInId ? 'walkin' : 'online';
+};
+
 const hasFollowUp = (a) => {
   const v = pickFirst(a.follow_up_required, a.followUpRequired);
   return v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true' || Boolean(a.follow_up_date || a.followUpDate);
@@ -198,6 +218,7 @@ const normalizeRecord = (raw, doctorName, clinicDirectory = {}) => {
     prescription: advice || 'N/A',
     followUp: hasFollowUp(a) ? formatDate(pickFirst(a.follow_up_date, a.followUpDate, a.follow_up, a.followUp)) : 'Not required',
     consultationMode: text(pickFirst(a.consultation_mode, a.consultationMode, a.mode)),
+    visitType: visitTypeOf(raw, a),
     tokenNumber: text(pickFirst(a.token_number, a.tokenNumber, a.token_no, a.token)),
     isEmergency: priority === 'emergency' || a.is_emergency === true || String(a.is_emergency) === 'true'
       || parseEmergencySymptoms(a.symptoms).isEmergency,

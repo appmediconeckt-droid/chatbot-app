@@ -13,8 +13,9 @@ import QrCardPreview from './QrCardPreview';
 import { useToast } from '../../../../components/common/ToastProvider';
 import { createDoctorStyles } from '../theme';
 import { CLINICIAN_GRADIENT } from '../../../../theme/palette';
-import axiosInstance, { API_BASE_URL } from '../../../../axiosConfig';
+import axiosInstance, { API_BASE_URL, TUNNEL_HEADERS } from '../../../../axiosConfig';
 import { getStoredDoctorUser } from '../api/doctorAppointments';
+import { clinicPhotoUrl, loadDoctorClinics } from '../api/doctorClinics';
 import { PUBLIC_WEB_APP_URL } from '../../../../config';
 
 const SERVER_ROOT = API_BASE_URL.replace(/\/+$/, '').replace(/\/api$/, '');
@@ -31,10 +32,37 @@ const publicWalkinUrl = (url) => {
 const QR_CARD_TEXT = {
   caption: "Scan to join today's queue",
   hint: 'Open your phone camera or any QR scanner and point it at the code.',
-  footer: 'Walk-in booking · Powered by Humaeli',
+  footer: 'Walk-in booking  |  Provided by Humaeli',
 };
 // The LED page refreshes every 3s; the in-app preview only needs to look live.
 const PREVIEW_POLL_MS = 5000;
+
+const clinicLogoUrl = (value) => clinicPhotoUrl(value);
+const clinicLogoValue = (item) => (
+  item?.clinic?.logo
+  || item?.clinic?.clinic_logo
+  || item?.clinic?.clinicLogo
+  || item?.clinic?.clinic_logo_url
+  || item?.clinic?.clinicLogoUrl
+  || item?.clinic?.logo_url
+  || item?.clinic?.logoUrl
+  || item?.logo
+  || item?.clinic_logo
+  || item?.clinicLogo
+  || item?.clinic_logo_url
+  || item?.clinicLogoUrl
+  || item?.logo_url
+  || item?.logoUrl
+  || ''
+);
+const cacheClinicLogo = async (value, fileName) => {
+  const url = clinicLogoUrl(value);
+  if (!url) return '';
+  if (/^(file:|content:|data:)/i.test(url)) return url.replace(/^file:\/\//i, '');
+  const target = `${RNFS.CachesDirectoryPath}/${fileName}`;
+  await RNFS.downloadFile({ fromUrl: url, toFile: target, headers: TUNNEL_HEADERS }).promise;
+  return target;
+};
 
 const errorMessage = (err, fallback) => err?.response?.data?.message || fallback;
 
@@ -82,9 +110,41 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
     try {
       const response = await axiosInstance.get(`/api/qr/doctors/${encodeURIComponent(doctorId)}/clinics`);
       const items = response.data?.data?.clinics || [];
-      setClinics(items);
+      // Some Railway deployments return the QR mapping before the newer logo
+      // field is included in that response. Merge the canonical clinic list as
+      // a fallback so the logo still reaches the QR preview and native card.
+      let clinicLogoFallback = [];
+      try {
+        const clinicRows = await loadDoctorClinics(doctorId);
+        clinicLogoFallback = clinicRows.filter((clinic) => clinic.logo);
+      } catch {
+        // The QR endpoint remains the source of truth if the fallback call is unavailable.
+      }
+      const mergedItems = items.map((item) => {
+        const clinicId = item?.clinic?.id
+          || item?.clinic?._id
+          || item?.clinic?.clinic_id
+          || item?.clinic?.clinicId
+          || item?.clinicId
+          || item?.doctorClinicId;
+        const clinicName = String(
+          item?.clinic?.name
+          || item?.clinic?.clinic_name
+          || item?.clinic?.clinicName
+          || '',
+        ).trim().toLowerCase();
+        const fallbackClinic = clinicLogoFallback.find((clinic) => (
+          String(clinic.id) === String(clinicId)
+          || (clinicName && String(clinic.name || '').trim().toLowerCase() === clinicName)
+        ));
+        const fallbackLogo = fallbackClinic?.logo;
+        return fallbackLogo
+          ? { ...item, clinic: { ...item.clinic, logo: fallbackLogo } }
+          : item;
+      });
+      setClinics(mergedItems);
       setSelectedId((current) =>
-        items.some((c) => c.doctorClinicId === current) ? current : items[0]?.doctorClinicId || '');
+        mergedItems.some((c) => c.doctorClinicId === current) ? current : mergedItems[0]?.doctorClinicId || '');
     } catch (err) {
       setClinics([]);
       setError(errorMessage(err, 'Unable to load clinics. Please retry.'));
@@ -102,6 +162,7 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
   }, [idChecked, doctorId]);
 
   const selected = clinics.find((c) => c.doctorClinicId === selectedId);
+  const selectedLogoUrl = clinicLogoUrl(clinicLogoValue(selected));
   const ledUrl = selected?.ledPath ? `${SERVER_ROOT}${selected.ledPath}` : '';
 
   useEffect(() => {
@@ -162,14 +223,16 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
     const safeName = String(selected.clinic?.name || 'clinic').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     try {
       const { clinicName, link } = shareMessage();
+      const logoPath = selectedLogoUrl
+        ? await cacheClinicLogo(clinicLogoValue(selected), `${safeName}-logo.png`)
+        : '';
       await saveQrCard(selected.walkinQrCode, `${safeName}-walkin-qr`, {
-        brand: 'Humaeli',
         clinicName,
         doctorName: selected.doctor?.name || '',
-        room: selected.clinic?.room ? String(selected.clinic.room) : '',
         caption: QR_CARD_TEXT.caption,
         hint: QR_CARD_TEXT.hint,
         footer: QR_CARD_TEXT.footer,
+        logoPath,
         gradientFrom: CLINICIAN_GRADIENT[0],
         gradientTo: CLINICIAN_GRADIENT[1],
         message: `Scan this QR to book your walk-in token at ${clinicName}.${link ? `\nOr open: ${link}` : ''}`,
@@ -212,15 +275,17 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
       const safeName = String(clinicName).replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'clinic';
       const qrPath = `${RNFS.CachesDirectoryPath}/${safeName}-qr-raw.png`;
       await RNFS.writeFile(qrPath, base64, 'base64');
+      const logoPath = selectedLogoUrl
+        ? await cacheClinicLogo(clinicLogoValue(selected), `${safeName}-logo.png`)
+        : '';
       await native.shareQrCard({
         qrPath,
-        brand: 'Humaeli',
         clinicName,
         doctorName: selected.doctor?.name || '',
-        room: selected.clinic?.room ? String(selected.clinic.room) : '',
         caption: QR_CARD_TEXT.caption,
         hint: QR_CARD_TEXT.hint,
         footer: QR_CARD_TEXT.footer,
+        logoPath,
         gradientFrom: CLINICIAN_GRADIENT[0],
         gradientTo: CLINICIAN_GRADIENT[1],
         fileName: `${safeName}-walkin-qr`,
@@ -308,9 +373,9 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
           <QrCardPreview
             width={150}
             qrUri={selected.walkinQrCode}
+            logoUri={selectedLogoUrl}
             clinicName={selected.clinic?.name || 'Clinic'}
             doctorName={selected.doctor?.name || ''}
-            room={selected.clinic?.room ? String(selected.clinic.room) : ''}
             caption={QR_CARD_TEXT.caption}
             hint={QR_CARD_TEXT.hint}
             footer={QR_CARD_TEXT.footer}
@@ -363,6 +428,7 @@ export default function ClinicQrLedSection({ doctorId: doctorIdProp }) {
         <>
           <View style={s.qrCard}>
             <LinearGradient colors={CLINICIAN_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.qrHeader}>
+              {!!selectedLogoUrl && <Image source={{ uri: selectedLogoUrl, headers: TUNNEL_HEADERS }} style={s.qrLogo} resizeMode="contain" />}
               <Text translate={false} style={s.clinicName} numberOfLines={2}>{selected.clinic?.name}</Text>
               <Text translate={false} style={s.doctorName}>{selected.doctor?.name}</Text>
               {!!selected.clinic?.room && (
@@ -641,6 +707,7 @@ const s = createDoctorStyles({
   pickerRowSub: { fontSize: 12, color: '#667085', marginTop: 1 },
   qrCard: { backgroundColor: '#FFF', borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: '#C8D1DF', shadowColor: '#17243A', shadowOpacity: 0.08, shadowRadius: 8, elevation: 3 },
   qrHeader: { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 18, alignItems: 'center' },
+  qrLogo: { width: 58, height: 58, borderRadius: 12, backgroundColor: '#FFFFFF', padding: 5, marginBottom: 8 },
   clinicName: { fontSize: 19, fontWeight: '800', color: '#FFF', textAlign: 'center' },
   doctorName: { fontSize: 14, color: 'rgba(255,255,255,0.9)', marginTop: 3 },
   roomBadge: { marginTop: 10, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.22)' },

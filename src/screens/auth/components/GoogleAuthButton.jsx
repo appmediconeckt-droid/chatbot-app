@@ -22,6 +22,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import { API_BASE_URL } from '../../../axiosConfig';
 import { GOOGLE_WEB_CLIENT_ID } from '../../../config';
+import { ANDROID_APPLICATION_ID } from '../../../constants/appInfo';
 import { sendLocationSilently } from '../../../utils/locationHelper';
 import socketService from '../../../services/socketService';
 import { syncPushNotificationToken } from '../../../services/notificationService';
@@ -348,7 +349,7 @@ const GoogleAuthButton = ({
       }
       if (code === 'DEVELOPER_ERROR') {
         onError?.(
-          'DEVELOPER_ERROR: SHA-1 or package name does not match Google Cloud Console. Add the Android OAuth client with package com.chatbots and the debug SHA-1.',
+          `DEVELOPER_ERROR: SHA-1 or package name does not match Google Cloud Console. Add the Android OAuth client with package ${ANDROID_APPLICATION_ID} and the debug SHA-1.`,
         );
         return;
       }

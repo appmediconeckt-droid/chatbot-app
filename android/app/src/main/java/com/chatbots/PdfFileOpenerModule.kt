@@ -168,35 +168,50 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
       val muted = Color.parseColor("#64748B")
 
       val w = 1080
-      val h = 1560
+      val h = 1600
       val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
       val canvas = Canvas(bitmap)
       canvas.drawColor(Color.parseColor("#F1F5F9"))
 
       // Header
-      val headerH = 470f
+      val headerH = 548f
       val header = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(0f, 0f, w.toFloat(), headerH, from, to, Shader.TileMode.CLAMP)
+        shader = LinearGradient(0f, 0f, w.toFloat(), 0f, from, to, Shader.TileMode.CLAMP)
       }
       canvas.drawRect(0f, 0f, w.toFloat(), headerH, header)
 
-      val brand = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; alpha = 220; textSize = 34f; letterSpacing = 0.3f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      val logoFile = File(opt(options, "logoPath").removePrefix("file://"))
+      val logo = if (logoFile.isFile) BitmapFactory.decodeFile(logoFile.absolutePath) else null
+      if (logo != null) {
+        val logoWidth = 216f
+        val logoHeight = 160f
+        val logoTop = 36f
+        val logoRect = RectF((w - logoWidth) / 2f, logoTop, (w + logoWidth) / 2f, logoTop + logoHeight)
+        val logoBackground = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawRoundRect(logoRect, 24f, 24f, logoBackground)
+        val scale = minOf((logoWidth - 20f) / logo.width, (logoHeight - 20f) / logo.height)
+        val scaledWidth = logo.width * scale
+        val scaledHeight = logo.height * scale
+        val destination = RectF(
+          (w - scaledWidth) / 2f,
+          logoTop + (logoHeight - scaledHeight) / 2f,
+          (w + scaledWidth) / 2f,
+          logoTop + (logoHeight + scaledHeight) / 2f,
+        )
+        canvas.drawBitmap(logo, null, destination, Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true })
       }
-      var y = 70f
-      y += drawCentered(canvas, opt(options, "brand").ifBlank { "HUMAELI" }.uppercase(), brand, w - 160, y, 1) + 26f
       val title = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textSize = 62f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
       }
-      y += drawCentered(canvas, opt(options, "clinicName"), title, w - 160, y, 2) + 14f
+      var y = 220f
+      y += drawCentered(canvas, opt(options, "clinicName"), title, w - 140, y, 2) + 14f
       val sub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 230; textSize = 38f }
-      drawCentered(canvas, opt(options, "doctorName"), sub, w - 160, y, 1)
+      drawCentered(canvas, opt(options, "doctorName"), sub, w - 140, 314f, 1)
 
       // QR box overlapping the header, with a soft shadow.
       val box = 800f
       val boxLeft = (w - box) / 2f
-      val boxTop = 330f
+      val boxTop = 402f
       val boxRect = RectF(boxLeft, boxTop, boxLeft + box, boxTop + box)
       val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -236,7 +251,7 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
       drawCentered(canvas, opt(options, "hint"), hint, w - 160, y, 2)
 
       // Footer
-      val footerTop = h - 96f
+      val footerTop = h - 80f
       val line = Paint().apply { color = Color.parseColor("#E2E8F0"); strokeWidth = 2f }
       canvas.drawLine(80f, footerTop, w - 80f, footerTop, line)
       val footer = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = muted; textSize = 30f }
@@ -247,6 +262,7 @@ class PdfFileOpenerModule(private val reactContext: ReactApplicationContext) :
       val out = File(dir, "$name.png")
       FileOutputStream(out).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
       if (scaled !== qr) scaled.recycle()
+      logo?.recycle()
       qr.recycle()
       bitmap.recycle()
 

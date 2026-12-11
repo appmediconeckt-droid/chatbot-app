@@ -21,8 +21,8 @@ const API_ENDPOINTS = {
 
 
 export const API_BASE_URL = __DEV__
-  ? API_ENDPOINTS.RAILWAY
-  : API_ENDPOINTS.RAILWAY;
+  ? API_ENDPOINTS.DEVTUNNEL_5006
+  : API_ENDPOINTS.DEVTUNNEL_5006;
 export const AI_REALTIME_BASE_URL = API_BASE_URL.replace(/\/+$/, '');
 export const TUNNEL_HEADERS = API_BASE_URL.includes('devtunnels.ms')
   ? { 'X-Tunnel-Skip-AntiPhishing-Page': 'true' }

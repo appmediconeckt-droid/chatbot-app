@@ -12,6 +12,11 @@ import DateCalendarModal from './DateCalendarModal';
 
 const PAGE_SIZE = 10;
 const IST_OFFSET_MS = 330 * 60 * 1000;
+const VISIT_META = {
+  online: { label: 'Online', icon: 'globe', color: '#0F766E', background: '#CCFBF1' },
+  walkin: { label: 'Walk-in', icon: 'walk', color: '#C2410C', background: '#FFEDD5' },
+};
+const VISIT_FILTERS = [['all', 'All Visits'], ['online', 'Online'], ['walkin', 'Walk-in']];
 
 // The visit's day as YYYY-MM-DD in India time (matches how visits are dated).
 const recordDayKey = (record) => {
@@ -25,10 +30,12 @@ const dateFilterLabel = (filter) => {
   if (filter.mode === 'range' && filter.from && filter.to) return `${dayKeyLabel(filter.from)} - ${dayKeyLabel(filter.to)}`;
   return filter.from ? dayKeyLabel(filter.from) : 'All dates';
 };
+const visitMeta = (record) => VISIT_META[record?.visitType] || VISIT_META.online;
 
 export default function PatientDetailScreen({ patient, clinicFilter = 'All', onBack, onVisitPress }) {
   const [page, setPage] = useState(1);
   const [dateFilter, setDateFilter] = useState({ mode: 'all', from: '', to: '' });
+  const [visitFilter, setVisitFilter] = useState('all');
   const [pickerOpen, setPickerOpen] = useState(false);
   const allRecords = patient?.records;
   const records = useMemo(
@@ -43,12 +50,13 @@ export default function PatientDetailScreen({ patient, clinicFilter = 'All', onB
 
   const filtered = useMemo(
     () => records.filter((record) => {
+      if (visitFilter !== 'all' && record.visitType !== visitFilter) return false;
       if (dateFilter.mode === 'all' || !dateFilter.from) return true;
       const key = recordDayKey(record);
       if (dateFilter.mode === 'range') return key >= dateFilter.from && key <= dateFilter.to;
       return key === dateFilter.from;
     }),
-    [records, dateFilter],
+    [records, dateFilter, visitFilter],
   );
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -59,6 +67,16 @@ export default function PatientDetailScreen({ patient, clinicFilter = 'All', onB
     setDateFilter(nextFilter);
     setPage(1);
   };
+  const changeVisitFilter = (nextFilter) => {
+    setVisitFilter(nextFilter);
+    setPage(1);
+  };
+  const clearFilters = () => {
+    setDateFilter({ mode: 'all', from: '', to: '' });
+    setVisitFilter('all');
+    setPage(1);
+  };
+  const hasActiveFilter = dateFilter.mode !== 'all' || visitFilter !== 'all';
 
   return (
     <View style={s.screen}>
@@ -101,12 +119,41 @@ export default function PatientDetailScreen({ patient, clinicFilter = 'All', onB
           )}
         </View>
 
-        {dateFilter.mode !== 'all' && (
-          <Text style={s.resultLine}>
+        <View style={s.visitFilterSection}>
+          <Text style={s.visitFilterLabel}>Visit type</Text>
+          <View style={s.visitFilterRow}>
+            {VISIT_FILTERS.map(([value, label]) => {
+              const active = visitFilter === value;
+              const meta = VISIT_META[value];
+              return (
+                <Pressable
+                  key={value}
+                  onPress={() => changeVisitFilter(value)}
+                  style={[s.visitFilter, active && (meta ? { backgroundColor: meta.background, borderColor: meta.color } : s.visitFilterActive)]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Show ${label}`}
+                >
+                  {meta && <AppIcon name={meta.icon} size={13} color={active ? meta.color : '#667085'} strokeWidth={2.1} />}
+                  <Text style={[s.visitFilterText, active && { color: meta?.color || '#0F766E' }]}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {hasActiveFilter && (
+          <View style={s.resultRow}>
+            <Text style={s.resultLine}>
             {filtered.length === 0
-              ? 'No visits in this date range'
-              : `${filtered.length} ${filtered.length === 1 ? 'visit' : 'visits'} from ${dateFilterLabel(dateFilter)}`}
-          </Text>
+                ? 'No visits match these filters'
+                : `${filtered.length} ${filtered.length === 1 ? 'visit' : 'visits'} shown`}
+            </Text>
+            <Pressable onPress={clearFilters} hitSlop={8} style={s.clearBtn} accessibilityRole="button" accessibilityLabel="Clear visit filters">
+              <AppIcon name="x" size={14} color="#0F766E" strokeWidth={2.4} />
+              <Text style={s.clearText}>Clear</Text>
+            </Pressable>
+          </View>
         )}
 
         {records.length === 0 ? (
@@ -126,6 +173,10 @@ export default function PatientDetailScreen({ patient, clinicFilter = 'All', onB
                   <View style={s.timeBox}>
                     <AppIcon name="clock" size={12} color="#667085" />
                     <Text style={s.timeText}>{record.time}</Text>
+                  </View>
+                  <View style={[s.visitTypeBadge, { backgroundColor: visitMeta(record).background }]} accessibilityLabel={`Visit type: ${visitMeta(record).label}`}>
+                    <AppIcon name={visitMeta(record).icon} size={12} color={visitMeta(record).color} strokeWidth={2.1} />
+                    <Text style={[s.visitTypeText, { color: visitMeta(record).color }]}>{visitMeta(record).label}</Text>
                   </View>
                 </View>
                 <View style={s.problemRow}>
@@ -208,6 +259,13 @@ const s = createDoctorStyles({
   clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, height: 40, borderRadius: 999, backgroundColor: '#E6FBF8' },
   clearText: { fontSize: 13, fontWeight: '800', color: '#0F766E' },
   resultLine: { fontSize: 12.5, fontWeight: '700', color: '#0F766E', marginBottom: 10 },
+  resultRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 },
+  visitFilterSection: { marginBottom: 10 },
+  visitFilterLabel: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.3, color: '#667085', textTransform: 'uppercase', marginBottom: 6 },
+  visitFilterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  visitFilter: { minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderColor: '#CDE7E3', borderRadius: 999, backgroundColor: '#F6FBFA', paddingHorizontal: 12 },
+  visitFilterActive: { backgroundColor: '#E6FBF8', borderColor: '#0D9488' },
+  visitFilterText: { fontSize: 12.5, fontWeight: '800', color: '#667085' },
 
   empty: { alignItems: 'center', gap: 8, paddingVertical: 36 },
   emptyText: { fontSize: 13, color: '#667085' },
@@ -215,6 +273,8 @@ const s = createDoctorStyles({
   dateText: { fontSize: 12.5, fontWeight: '800', color: '#0F766E' },
   timeBox: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   timeText: { fontSize: 12.5, color: '#667085' },
+  visitTypeBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  visitTypeText: { fontSize: 11, fontWeight: '800' },
   visit: { backgroundColor: '#FFF', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8, borderWidth: 1, borderColor: '#E3EEEC' },
   visitTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   problemRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },

@@ -131,13 +131,28 @@ const formatFilterDateLabel = (key) => {
   return `${day}-${month}-${year}`;
 };
 
-// Same day: by token; otherwise keep the API order.
-const byToken = (x, y) => {
-  const tx = Number(x.apt.token);
-  const ty = Number(y.apt.token);
-  if (x.apt.rawDate === y.apt.rawDate && x.apt.token && y.apt.token && Number.isFinite(tx) && Number.isFinite(ty)) {
-    return tx - ty;
-  }
+const timeToMinutes = (value) => {
+  const match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})(?:\s*([AP]M))?/i);
+  if (!match) return -1;
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3]?.toUpperCase();
+  if (meridiem === 'PM' && hours !== 12) hours += 12;
+  if (meridiem === 'AM' && hours === 12) hours = 0;
+  return hours * 60 + minutes;
+};
+
+// Newest appointment date/time first in the doctor's Appointments tab.
+const byNewestAppointment = (x, y) => {
+  const dateDifference = String(y.apt.rawDate || '').localeCompare(String(x.apt.rawDate || ''));
+  if (dateDifference !== 0) return dateDifference;
+
+  const timeDifference = timeToMinutes(y.apt.time) - timeToMinutes(x.apt.time);
+  if (timeDifference !== 0) return timeDifference;
+
+  const creationDifference = (Number(y.apt.createdMs) || 0) - (Number(x.apt.createdMs) || 0);
+  if (creationDifference !== 0) return creationDifference;
+
   return x.index - y.index;
 };
 
@@ -184,15 +199,8 @@ export default function AppointmentsListScreen({ onBack, focusAppointmentId = nu
         rows
           .map((row) => mapAppointment(row, clinicList))
           .filter((apt) => !apt.doctorId || String(apt.doctorId) === String(doctorId))
-          // Open emergencies on top (oldest request first), then by token.
           .map((apt, index) => ({ apt, index }))
-          .sort((x, y) => {
-            const ex = x.apt.isEmergency && x.apt.status === 'Pending';
-            const ey = y.apt.isEmergency && y.apt.status === 'Pending';
-            if (ex !== ey) return ex ? -1 : 1;
-            if (ex && ey) return x.apt.createdMs - y.apt.createdMs;
-            return byToken(x, y);
-          })
+          .sort(byNewestAppointment)
           .map(({ apt }) => apt),
       );
     } catch (err) {
